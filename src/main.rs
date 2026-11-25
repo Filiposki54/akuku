@@ -1,0 +1,176 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod adb;
+#[cfg(target_os = "linux")]
+mod audio;
+#[cfg(not(target_os = "linux"))]
+#[path = "audio_none.rs"]
+mod audio;
+mod cameras;
+mod draw;
+mod fast;
+mod output;
+mod rtc;
+mod server;
+mod setup;
+mod shared;
+mod sink;
+mod tools;
+mod window;
+
+use std::sync::Arc;
+use std::thread;
+
+pub const USB_PORT: u16 = 8765;
+pub const WIFI_PORT: u16 = 8443;
+pub const PAGE: &str = "https://filiposki54.github.io/akuku/cam/";
+
+pub struct Config {
+    pub size: Option<(u32, u32)>,
+    pub device: Option<String>,
+    pub ip: Option<std::net::Ipv4Addr>,
+    pub window: bool,
+    pub usb: bool,
+}
+
+fn usage() -> ! {
+    #[cfg(target_os = "linux")]
+    eprintln!(
+        "Usage: akuku [options]\n\n\
+         --size WIDTHxHEIGHT  camera resolution (default: last chosen on the phone, 1280x720)\n\
+         --device PATH        v4l2loopback device (default: found by name)\n\
+         --ip ADDRESS         local network address (default: detected)\n\
+         --no-window          virtual camera only, no preview window\n\
+         --no-usb             do not connect phones over adb"
+    );
+    #[cfg(not(target_os = "linux"))]
+    eprintln!(
+        "Usage: akuku [options]\n\n\
+         --size WIDTHxHEIGHT  picture resolution (default: 1280x720)\n\
+         --ip ADDRESS         local network address (default: detected)\n\
+         --no-usb             do not connect phones over adb"
+    );
+    std::process::exit(2)
+}
+
+fn parse_args() -> Config {
+    let mut cfg = Config { size: None, device: None, ip: None, window: true, usb: true };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--size" => {
+                let v = args.next().unwrap_or_else(|| usage());
+                let (w, h) = v.split_once('x').unwrap_or_else(|| usage());
+                let size: (u32, u32) =
+                    (w.parse().unwrap_or_else(|_| usage()), h.parse().unwrap_or_else(|_| usage()));
+                if size.0 < 160 || size.1 < 120 || !size.0.is_multiple_of(2) {
+                    usage()
+                }
+                cfg.size = Some(size);
+            }
+            #[cfg(target_os = "linux")]
+            "--device" => cfg.device = Some(args.next().unwrap_or_else(|| usage())),
+            "--ip" => cfg.ip = Some(args.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| usage())),
+            #[cfg(target_os = "linux")]
+            "--no-window" => cfg.window = false,
+            "--no-usb" => cfg.usb = false,
+            _ => usage(),
+        }
+    }
+    cfg
+}
+
+#[cfg(target_os = "linux")]
+fn handle_signals(shared: Arc<shared::Shared>) {
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaddset(&mut set, sig);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        thread::Builder::new()
+            .name("signals".into())
+            .spawn(move || {
+                let mut sig = 0;
+                libc::sigwait(&set, &mut sig);
+                fast::shutdown(&shared);
+                audio::cleanup();
+                std::process::exit(0);
+            })
+            .unwrap();
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn handle_signals(_: Arc<shared::Shared>) {}
+
+fn main() {
+    let cfg = parse_args();
+    let setup = setup::prepare(cfg.ip).unwrap_or_else(|e| {
+        eprintln!("Could not start: {e}");
+        std::process::exit(1)
+    });
+    let shared = Arc::new(shared::Shared::new(setup.token.clone(), setup.wifi_url.clone()));
+    shared.set_size(cfg.size.or_else(setup::saved_size).unwrap_or(setup::SIZES[0]));
+    handle_signals(shared.clone());
+    audio::init();
+
+    println!("USB:   plug in a phone with USB debugging enabled, the page opens by itself");
+    match &setup.wifi_url {
+        Some(url) => {
+            println!("Wi-Fi: scan the code in the window or open on the phone:\n       {url}");
+        }
+        None => println!("Wi-Fi: no local network address found (use --ip)"),
+    }
+
+    if let Some(url) = setup.local_url.as_ref().filter(|u| Some(*u) != setup.wifi_url.as_ref()) {
+        println!("       without internet (the browser will warn about the certificate):\n       {url}");
+    }
+    if let Some(rtc) = setup.rtc {
+        let shared = shared.clone();
+        let run = move || {
+            if let Err(e) = rtc.run(shared, WIFI_PORT) {
+                eprintln!("Direct Wi-Fi disabled, port {WIFI_PORT}/udp: {e}");
+            }
+        };
+        thread::Builder::new().name("webrtc".into()).spawn(run).unwrap();
+    }
+    {
+        let shared = shared.clone();
+        let tls = setup.tls.clone();
+        thread::Builder::new()
+            .name("server".into())
+            .spawn(move || server::run(shared, tls))
+            .unwrap();
+    }
+    if cfg.usb {
+        let shared = shared.clone();
+        thread::Builder::new().name("usb".into()).spawn(move || adb::watch(shared)).unwrap();
+    }
+    if cfg.usb {
+        let shared = shared.clone();
+        thread::Builder::new().name("60fps".into()).spawn(move || fast::controller(shared)).unwrap();
+    }
+
+    if cfg.window {
+        let event_loop = window::event_loop();
+        let proxy = event_loop.create_proxy();
+        let notify: output::Notify = Box::new(move || {
+            let _ = proxy.send_event(());
+        });
+        {
+            let shared = shared.clone();
+            let device = cfg.device.clone();
+            thread::Builder::new()
+                .name("video".into())
+                .spawn(move || output::run(shared, device, notify))
+                .unwrap();
+        }
+        window::run(event_loop, shared.clone());
+        fast::shutdown(&shared);
+    } else {
+        output::run(shared, cfg.device, Box::new(|| {}));
+    }
+    audio::cleanup();
+}

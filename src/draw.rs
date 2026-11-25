@@ -1,0 +1,148 @@
+use std::sync::OnceLock;
+
+use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _, point};
+
+pub struct Fonts {
+    pub regular: FontRef<'static>,
+    pub bold: FontRef<'static>,
+}
+
+pub fn fonts() -> &'static Fonts {
+    static FONTS: OnceLock<Fonts> = OnceLock::new();
+    FONTS.get_or_init(|| Fonts {
+        regular: FontRef::try_from_slice(include_bytes!("../assets/NotoSans-Regular.ttf")).expect("font"),
+        bold: FontRef::try_from_slice(include_bytes!("../assets/NotoSans-Bold.ttf")).expect("font"),
+    })
+}
+
+pub type Paint = (u32, f32);
+
+pub struct Canvas<'a> {
+    pub buf: &'a mut [u32],
+    pub w: usize,
+    pub h: usize,
+}
+
+fn mix(dst: u32, color: u32, a: f32) -> u32 {
+    if a >= 1.0 {
+        return color;
+    }
+    let ch = |shift: u32| {
+        let d = ((dst >> shift) & 0xff) as f32;
+        let c = ((color >> shift) & 0xff) as f32;
+        ((d + (c - d) * a).round() as u32) << shift
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+impl Canvas<'_> {
+    fn blend(&mut self, x: i32, y: i32, color: u32, a: f32) {
+        if a <= 0.0 || x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
+            return;
+        }
+        let p = &mut self.buf[y as usize * self.w + x as usize];
+        *p = mix(*p, color, a);
+    }
+
+    pub fn round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, (color, alpha): Paint) {
+        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+        let (x0, y0) = (x.floor().max(0.0) as i32, y.floor().max(0.0) as i32);
+        let (x1, y1) = ((x + w).ceil().min(self.w as f32) as i32, (y + h).ceil().min(self.h as f32) as i32);
+        for py in y0..y1 {
+            let cy = py as f32 + 0.5;
+            for px in x0..x1 {
+                let cx = px as f32 + 0.5;
+                let dx = (x + r - cx).max(cx - (x + w - r)).max(0.0);
+                let dy = (y + r - cy).max(cy - (y + h - r)).max(0.0);
+                let edge = (x - cx).max(cx - (x + w)).max(y - cy).max(cy - (y + h));
+                let d = if dx > 0.0 && dy > 0.0 { (dx * dx + dy * dy).sqrt() - r } else { edge };
+                let cover = (0.5 - d).clamp(0.0, 1.0);
+                self.blend(px, py, color, cover * alpha);
+            }
+        }
+    }
+
+    pub fn circle(&mut self, cx: f32, cy: f32, r: f32, paint: Paint) {
+        self.round_rect(cx - r, cy - r, 2.0 * r, 2.0 * r, r, paint);
+    }
+
+    pub fn text(&mut self, font: &FontRef<'static>, size: f32, x: f32, baseline: f32, (color, alpha): Paint, text: &str) -> f32 {
+        let scale = PxScale::from(size);
+        let scaled = font.as_scaled(scale);
+        let mut caret = x;
+        let mut prev = None;
+        for c in text.chars() {
+            let id = scaled.glyph_id(c);
+            if let Some(p) = prev {
+                caret += scaled.kern(p, id);
+            }
+            let glyph = id.with_scale_and_position(scale, point(caret, baseline));
+            caret += scaled.h_advance(id);
+            prev = Some(id);
+            if let Some(outline) = font.outline_glyph(glyph) {
+                let b = outline.px_bounds();
+                outline.draw(|gx, gy, cover| {
+                    self.blend(b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32, color, cover * alpha);
+                });
+            }
+        }
+        caret - x
+    }
+}
+
+pub fn measure(font: &FontRef<'static>, size: f32, text: &str) -> f32 {
+    let scaled = font.as_scaled(PxScale::from(size));
+    let mut width = 0.0;
+    let mut prev = None;
+    for c in text.chars() {
+        let id = scaled.glyph_id(c);
+        if let Some(p) = prev {
+            width += scaled.kern(p, id);
+        }
+        width += scaled.h_advance(id);
+        prev = Some(id);
+    }
+    width
+}
+
+pub fn wrap(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if !line.is_empty() && measure(font, size, &candidate) > max {
+            lines.push(std::mem::replace(&mut line, word.to_string()));
+        } else {
+            line = candidate;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wraps_long_text() {
+        let f = &fonts().regular;
+        let lines = wrap(f, 16.0, "Scan the code with your phone camera on the same Wi-Fi network", 150.0);
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| measure(f, 16.0, l) <= 150.0 || !l.contains(' ')));
+        for c in "“”…—×·é".chars() {
+            assert_ne!(f.glyph_id(c).0, 0, "missing glyph {c}");
+        }
+    }
+
+    #[test]
+    fn rounded_rect_stays_inside() {
+        let mut buf = vec![0u32; 20 * 20];
+        let mut c = Canvas { buf: &mut buf, w: 20, h: 20 };
+        c.round_rect(-5.0, 15.0, 40.0, 10.0, 4.0, (0xffffff, 1.0));
+        assert_eq!(buf[19 * 20 + 10], 0xffffff);
+        assert_eq!(buf[10 * 20 + 10], 0);
+    }
+}

@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#202124">
+<title>Akuku</title>
+<style>
+:root{color-scheme:dark;--bg:#202124;--surface:#2d2e31;--button:#3c4043;--line:#5f6368;--text:#e8eaed;--muted:#bdc1c6;
+  --dim:#9aa0a6;--accent:#8ab4f8;--on-accent:#062e6f;--live:#81c995;--warn:#fdd663;--alert:#f28b82;--on-alert:#601410;
+  --state:var(--dim);font:15px/1.4 system-ui,Roboto,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overflow:hidden;-webkit-tap-highlight-color:transparent}
+body[data-state=ok]{--state:var(--live)}body[data-state=warn]{--state:var(--warn)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+small{font-size:11px;color:var(--dim);font-weight:500;letter-spacing:.02em}
+
+#app{height:100%;display:grid;grid-template:"top" auto "tile" 1fr "bar" auto/1fr;gap:8px;
+  padding:max(10px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 0 max(8px,env(safe-area-inset-left))}
+#top{grid-area:top;display:flex;align-items:flex-start;gap:12px;padding:4px 10px 0;min-width:0}
+#dot{flex:none;width:14px;height:14px;margin-top:7px;border-radius:50%;background:var(--state);box-shadow:0 0 0 5px color-mix(in srgb,var(--state) 25%,transparent)}
+#status{font-size:21px;font-weight:500;line-height:1.3}
+body[data-state=warn] #status{color:var(--warn)}
+#sub{color:var(--muted);font-size:14px;margin-top:2px}
+#sub:empty{display:none}
+
+#tile{grid-area:tile;position:relative;min-height:0;border-radius:20px;overflow:hidden;background:#000}
+body[data-state=ok] #tile::after{content:"";position:absolute;inset:0;z-index:3;border-radius:inherit;
+  box-shadow:inset 0 0 0 3px var(--live);pointer-events:none}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.chip{position:absolute;z-index:1;display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;
+  background:rgba(32,33,36,.72);font-size:13px;font-weight:500;max-width:calc(100% - 24px)}
+#stats{top:12px;right:12px;z-index:3;border-radius:999px;font-variant-numeric:tabular-nums;font-weight:400}
+#stats:empty{display:none}
+#lensChip{left:12px;bottom:12px}
+
+.card{position:absolute;inset:0;z-index:2;display:grid;place-content:center;justify-items:center;gap:10px;padding:24px;
+  text-align:center;background:var(--bg)}
+.card strong{font-size:22px;font-weight:500}
+.card p{margin:0;color:var(--muted);max-width:30em}
+.card .icon{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--button);margin-bottom:4px}
+#notice{background:rgba(32,33,36,.86)}
+#notice:not(:has(button:not([hidden]))){display:none}
+#startText:has(+ #start[hidden]),#takeoverText:has(+ #takeover[hidden]){display:none}
+.primary{margin-top:6px;padding:12px 24px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:500}
+
+#bar{grid-area:bar;display:flex;justify-content:space-around;padding:8px 0 max(14px,env(safe-area-inset-bottom))}
+.ctl{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:76px;color:var(--muted);font-size:14px}
+.ctl .ico{width:60px;height:60px;border-radius:50%;display:grid;place-items:center;background:var(--button);color:var(--text)}
+#mic .off,#mic[aria-pressed=false] .on{display:none}
+#mic[aria-pressed=false] .off{display:block}
+#mic[aria-pressed=false] .ico{background:var(--alert);color:var(--on-alert)}
+
+@media (orientation:landscape){
+  #app{grid-template:"tile bar" 1fr/1fr auto;padding:8px max(8px,env(safe-area-inset-right)) 8px max(8px,env(safe-area-inset-left))}
+  #top{grid-area:tile;align-self:start;justify-self:start;z-index:3;margin:12px;padding:8px 14px 8px 12px;
+    border-radius:14px;background:rgba(32,33,36,.78);max-width:min(60%,420px)}
+  #dot{width:12px;height:12px;margin-top:8px;box-shadow:0 0 0 4px color-mix(in srgb,var(--state) 25%,transparent)}
+  #status{font-size:19px}#sub{font-size:13px}
+  .card{padding-top:84px}
+  #bar{flex-direction:column;justify-content:space-around;padding:0 4px}
+  .ctl{min-width:72px;gap:5px;font-size:12px}.ctl .ico{width:54px;height:54px}
+}
+
+#sheet{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;background:rgba(0,0,0,.5)}
+#panel{width:100%;max-width:560px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:18px;
+  padding:10px 20px max(22px,env(safe-area-inset-bottom));border-radius:28px 28px 0 0;background:var(--surface)}
+#panel::before{content:"";align-self:center;width:36px;height:4px;border-radius:2px;background:var(--line)}
+#panel h2{margin:0;font-size:22px;font-weight:400}
+.group{display:flex;flex-direction:column;gap:10px}
+.group > span{font-size:14px;font-weight:500;color:var(--muted)}
+.seg{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.seg button{flex:1;display:flex;justify-content:center;align-items:baseline;gap:5px;padding:12px 4px;font-weight:500}
+.seg button + button{border-left:1px solid var(--line)}
+.seg [aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+.seg [aria-pressed=true]::before{content:"✓"}
+.seg [aria-pressed=true] small{color:var(--on-accent)}
+button:disabled{opacity:.38;cursor:default}
+#lens{display:flex;flex-direction:column}
+#lens button{display:flex;align-items:center;gap:14px;padding:11px 0;font-size:16px;text-align:left}
+#lens button::before{content:"";flex:none;width:16px;height:16px;border-radius:50%;border:2px solid var(--dim)}
+#lens [aria-checked=true]::before{border-color:var(--accent);background:radial-gradient(var(--accent) 45%,transparent 50%)}
+.note{margin:0;color:var(--dim);font-size:13px}
+#done{align-self:flex-end;padding:10px 22px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:500}
+#sheet[data-only=lens] .settings{display:none}
+
+#dim{position:fixed;inset:0;z-index:6;background:#000;display:grid;place-items:center;color:#3c4043;font-size:13px}
+@media (orientation:landscape){#panel{max-width:480px;border-radius:28px 28px 0 0}}
+</style>
+<div id="app">
+  <header id="top">
+    <span id="dot"></span>
+    <div><div id="status" role="status">Connecting to the computer…</div><div id="sub" hidden></div></div>
+  </header>
+  <main id="tile">
+    <video autoplay muted playsinline></video>
+    <span id="stats" class="chip"></span>
+    <span id="lensChip" class="chip"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg><span id="lensName">Main</span></span>
+    <div id="fastInfo" class="card" hidden>
+      <span class="icon"><svg width="26" height="26" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+      <strong id="fastTitle">USB camera</strong>
+      <p>The computer controls the camera over the cable. The preview is on the computer.</p>
+      <p id="fastDark">In low light the picture is darker than at 30 fps.</p>
+    </div>
+    <div id="notice" class="card">
+      <p id="startText">The camera is off.</p>
+      <button id="start" class="primary" hidden>Turn camera on</button>
+      <p id="takeoverText">This phone is not live. You can take over:</p>
+      <button id="takeover" class="primary" hidden>Use this phone</button>
+    </div>
+  </main>
+  <nav id="bar">
+    <button id="mic" class="ctl" aria-pressed="false"><span class="ico">
+      <svg class="on" width="24" height="24" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      <svg class="off" width="24" height="24" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/></svg>
+    </span><span id="micLabel">Mic</span></button>
+    <button id="lensBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg></span>Lens</button>
+    <button id="dimBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg></span>Dim</button>
+    <button id="settingsBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>Settings</button>
+  </nav>
+</div>
+<div id="sheet" hidden>
+  <section id="panel" role="dialog" aria-labelledby="sheetTitle">
+    <h2 id="sheetTitle">Settings</h2>
+    <div class="group settings"><span>Quality</span>
+      <div class="seg" role="group" aria-label="Quality">
+        <button id="r720" aria-pressed="true">720p</button>
+        <button id="r1080" aria-pressed="false">1080p</button>
+        <button id="r2160" aria-pressed="false" disabled>4K <small>USB</small></button>
+      </div>
+    </div>
+    <div class="group settings"><span>Frame rate</span>
+      <div class="seg" role="group" aria-label="Frame rate">
+        <button id="m30" aria-pressed="true">30 fps</button>
+        <button id="m60" aria-pressed="false" disabled>60 fps <small>USB</small></button>
+      </div>
+    </div>
+    <div class="group"><span>Lens</span><div id="lens" role="radiogroup" aria-label="Lens"></div></div>
+    <p class="note">Options marked USB need a cable and USB debugging.</p>
+    <button id="done">Done</button>
+  </section>
+</div>
+<div id="dim" hidden>Camera is live · tap to show the preview</div>
+<script>
+let W = 1280, H = 720;
+const $ = s => document.querySelector(s);
+const token = new URLSearchParams(location.hash.slice(1)).get('t');
+const video = $('video');
+let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generation = 0;
+let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
+let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0;
+let jpegOnly = !('VideoEncoder' in window);
+const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: true, uhd: false, label: 'Main'},
+                        {id: 'front', kind: 'f', sixty: false, uhd: false, label: 'Front'}];
+let lenses = BROWSER_LENSES, direct = null;
+let micWanted = false, micStream = null, micCtx = null, micNode = null;
+try { facing = localStorage.getItem('facing') || facing; micWanted = localStorage.getItem('mic') === '1'; } catch {}
+
+function status(text, kind = '') {
+  $('#status').textContent = text;
+  document.body.dataset.state = kind;
+  $('#sub').hidden = kind !== 'ok';
+}
+
+const mainLens = () => lenses.find(l => l.kind === 'm');
+
+function currentLens() {
+  const fastMode = fast === 'on' || fast === 'starting';
+  if (fastMode && direct) return lenses.find(l => l.id === direct.id) || mainLens();
+  return lenses.find(l => l.kind === (facing === 'user' ? 'f' : 'm')) || lenses[0];
+}
+
+function updateControls() {
+  const fastMode = fast === 'on' || fast === 'starting';
+  const sixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
+  $('#m30').setAttribute('aria-pressed', !sixty);
+  $('#m60').setAttribute('aria-pressed', sixty);
+  $('#m60').disabled = !sixty && !(usbReady && mainLens()?.sixty);
+  $('#m60').title = !usbReady ? 'Needs a USB cable and USB debugging'
+    : mainLens()?.sixty ? '' : 'This phone does not offer 60 fps';
+  const list = $('#lens'), current = currentLens();
+  const options = lenses.map(l => l.id + ':' + l.label).join('|');
+  if (list.dataset.options !== options) {
+    list.replaceChildren(...lenses.map(l => {
+      const b = document.createElement('button');
+      b.setAttribute('role', 'radio');
+      b.dataset.id = l.id;
+      b.append(l.label);
+      if (l.kind === 'u') { const tag = document.createElement('small'); tag.textContent = 'USB'; b.append(tag); }
+      return b;
+    }));
+    list.dataset.options = options;
+  }
+  for (const b of list.children) {
+    b.setAttribute('aria-checked', b.dataset.id === current?.id);
+    b.disabled = !usbReady && lenses.find(l => l.id === b.dataset.id)?.kind === 'u';
+  }
+  $('#lensName').textContent = current?.label || '';
+  const uhd = lenses.some(l => l.uhd);
+  $('#r2160').disabled = !(usbReady && uhd);
+  $('#r2160').title = !usbReady ? 'Needs a USB cable and USB debugging' : uhd ? '' : 'This phone does not offer 4K';
+  $('#fastInfo').hidden = !fastMode;
+  $('#fastTitle').textContent = sixty ? '60 fps mode'
+    : 'USB camera: ' + (current?.label || '') + (H === 2160 ? ' · 4K' : '');
+  $('#fastDark').hidden = !sixty;
+  const via = location.hostname === 'localhost' ? 'USB cable' : 'Wi-Fi';
+  $('#sub').textContent = `${via} · ${H === 2160 ? '4K' : H + 'p'} · ${sixty ? 60 : 30} fps`;
+}
+
+function onLenses(text) {
+  const list = text ? text.split(';').map(e => {
+    const [id, kind, sixty, label, uhd] = e.split('|');
+    return {id, kind, sixty: sixty === '1', label, uhd: uhd === '1'};
+  }) : [];
+  lenses = list.some(l => l.kind === 'm') ? list : BROWSER_LENSES;
+  updateControls();
+}
+
+function chooseLens(id) {
+  const lens = lenses.find(l => l.id === id);
+  if (!lens) return;
+  const fastMode = fast === 'on' || fast === 'starting';
+  if (lens.kind === 'u' || H === 2160) {
+    stopCamera();
+    direct = {id: lens.id, highSpeed: false};
+    onFast('starting');
+    sendText('lens:' + lens.id);
+    return;
+  }
+  facing = lens.kind === 'f' ? 'user' : 'environment';
+  try { localStorage.setItem('facing', facing); } catch {}
+  if (fastMode) { status('Switching back to the browser camera…'); sendText('mode:30'); }
+  else startCamera();
+}
+
+function sendText(text) { if (ws?.readyState === 1) ws.send(text); }
+
+function sendInfo() {
+  if (!stream || !video.videoWidth) return;
+  const name = facing === 'user' ? 'front camera' : 'back camera';
+  sendText(`info:${name} ${video.videoWidth}×${video.videoHeight}${jpegOnly ? ' · JPEG' : ' · H.264'}`);
+}
+
+async function keepAwake() {
+  try { if (!wakeLock && document.visibilityState === 'visible') {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.onrelease = () => { wakeLock = null; };
+  } } catch {}
+}
+
+function stopCamera() {
+  generation++;
+  stream?.getTracks().forEach(t => t.stop());
+  stream = null;
+  video.srcObject = null;
+}
+
+async function startCamera() {
+  $('#start').hidden = true;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    status('This page needs a secure address. Open the full link from the QR code.', 'warn');
+    return;
+  }
+  stopCamera();
+  const gen = generation;
+  const base = {facingMode: {ideal: facing}, width: {ideal: W}, height: {ideal: H}};
+  let s;
+  try {
+    s = await navigator.mediaDevices.getUserMedia({audio: false, video: {...base, frameRate: {ideal: 30, min: 30}}})
+      .catch(e => e.name === 'OverconstrainedError'
+        ? navigator.mediaDevices.getUserMedia({audio: false, video: {...base, frameRate: {ideal: 30}}})
+        : Promise.reject(e));
+  } catch (e) {
+    const hints = {
+      NotAllowedError: 'Allow this page to use the camera, then tap “Turn camera on”.',
+      NotReadableError: 'Another app is using the camera. Close it and try again.',
+    };
+    status(hints[e.name] || 'Could not turn the camera on: ' + e.message, 'warn');
+    $('#start').hidden = false;
+    return;
+  }
+  if (gen !== generation) { s.getTracks().forEach(t => t.stop()); return; }
+  stream = s;
+  const [track] = s.getVideoTracks();
+  track.onended = () => { if (stream === s) { status('The camera was turned off.', 'warn'); $('#start').hidden = false; } };
+  if (track.getCapabilities?.().focusMode?.includes('continuous'))
+    track.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
+  video.srcObject = s;
+  await video.play().catch(() => {});
+  video.onresize = sendInfo;
+  sendInfo();
+  keepAwake();
+  needKey = true;
+  if (ws?.readyState === 1) status('Live on your computer', 'ok');
+  if ('MediaStreamTrackProcessor' in window) readFrames(track, gen);
+  else videoFrames(gen);
+}
+
+function encoderConfig(codec, w, h) {
+  return {codec, width: w, height: h, framerate: 30, bitrate: Math.round(w * h * 30 * 0.18),
+    latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware', avc: {format: 'annexb'}};
+}
+
+function onChunk(chunk) {
+  const sock = ws;
+  if (sock?.readyState !== 1) { needKey = true; return; }
+  const buf = new Uint8Array(chunk.byteLength + 1);
+  buf[0] = chunk.type === 'key' ? 1 : 2;
+  chunk.copyTo(buf.subarray(1));
+  sock.send(buf);
+  inflight++; sentFrames++; bytes += buf.length;
+}
+
+async function ensureEncoder(w, h) {
+  const size = w + 'x' + h;
+  if (encoder?.state === 'configured' && encoderSize === size) return true;
+  if (configuring) return false;
+  configuring = true;
+  try {
+    let config = null;
+    for (const codec of ['avc1.640028', 'avc1.4D0028', 'avc1.42E028']) {
+      const c = encoderConfig(codec, w, h);
+      if ((await VideoEncoder.isConfigSupported(c).catch(() => ({}))).supported) { config = c; break; }
+    }
+    if (!config) { jpegOnly = true; sendInfo(); return false; }
+    if (encoder && encoder.state !== 'closed') encoder.close();
+    encoder = new VideoEncoder({output: onChunk, error: e => {
+      console.warn('encoder', e); encoderSize = ''; needKey = true;
+    }});
+    encoder.configure(config);
+    encoderSize = size; needKey = true;
+    return true;
+  } finally { configuring = false; }
+}
+
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d', {alpha: false});
+let jpegBusy = false;
+
+function fitSize(vw, vh) {
+  const scale = Math.min(1, W / vw, H / vh);
+  return [Math.round(vw * scale / 2) * 2, Math.round(vh * scale / 2) * 2];
+}
+
+function sendJpeg(source, w, h) {
+  if (jpegBusy) return;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  ctx.drawImage(source, 0, 0, w, h);
+  jpegBusy = true;
+  const sock = ws;
+  canvas.toBlob(blob => {
+    jpegBusy = false;
+    if (!blob || sock !== ws || sock.readyState !== 1) return;
+    sock.send(new Blob([Uint8Array.of(0), blob]));
+    inflight++; sentFrames++; bytes += blob.size;
+  }, 'image/jpeg', 0.82);
+}
+
+async function handleFrame(frame) {
+  if (ws?.readyState !== 1 || inflight >= 4) return;
+  const vw = frame.displayWidth, vh = frame.displayHeight;
+  const [w, h] = fitSize(vw, vh);
+  if (jpegOnly) return sendJpeg(frame, w, h);
+  if (!(await ensureEncoder(w, h)) || encoder.encodeQueueSize > 1) return;
+  let input = frame;
+  if (w !== vw || h !== vh) {
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ctx.drawImage(frame, 0, 0, w, h);
+    input = new VideoFrame(canvas, {timestamp: frame.timestamp});
+  }
+  try {
+    encoder.encode(input, {keyFrame: needKey || frameNo % 60 === 0});
+    needKey = false; frameNo++;
+  } finally { if (input !== frame) input.close(); }
+}
+
+async function readFrames(track, gen) {
+  const reader = new MediaStreamTrackProcessor({track}).readable.getReader();
+  try {
+    while (gen === generation) {
+      const {value: frame, done} = await reader.read();
+      if (done) break;
+      try { await handleFrame(frame); } catch (e) { console.warn(e); } finally { frame.close(); }
+    }
+  } finally { reader.cancel().catch(() => {}); }
+}
+
+function videoFrames(gen) {
+  const tick = async () => {
+    if (gen !== generation) return;
+    if (video.videoWidth) {
+      const frame = new VideoFrame(video, {timestamp: performance.now() * 1000});
+      try { await handleFrame(frame); } catch (e) { console.warn(e); } finally { frame.close(); }
+    }
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(tick); else setTimeout(tick, 33);
+  };
+  tick();
+}
+
+const CAPTURE = `class Capture extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Int16Array(960); this.n = 0; }
+  process([input]) {
+    const ch = input && input[0];
+    if (ch) for (let i = 0; i < ch.length; i++) {
+      const v = Math.max(-1, Math.min(1, ch[i]));
+      this.buf[this.n++] = v * 32767;
+      if (this.n === 960) { this.port.postMessage(this.buf.buffer, [this.buf.buffer]); this.buf = new Int16Array(960); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor('capture', Capture);`;
+
+function stopMic() {
+  micStream?.getTracks().forEach(t => t.stop());
+  micNode?.disconnect();
+  micCtx?.close().catch(() => {});
+  micStream = micCtx = micNode = null;
+}
+
+function updateMic() {
+  $('#mic').setAttribute('aria-pressed', micWanted);
+  $('#micLabel').textContent = micWanted ? 'Mic on' : 'Mic off';
+}
+
+async function syncMic() {
+  updateMic();
+  sendText('mic:' + (micWanted ? 1 : 0));
+  const browserMic = micWanted && fast !== 'on' && fast !== 'starting';
+  if (!browserMic) return stopMic();
+  if (micStream) { micCtx?.resume().catch(() => {}); return; }
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, sampleRate: 48000,
+      echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+    if (!micWanted || micStream) { s.getTracks().forEach(t => t.stop()); return; }
+    micStream = s;
+    micCtx = new AudioContext({sampleRate: 48000});
+    await micCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([CAPTURE], {type: 'text/javascript'})));
+    micNode = new AudioWorkletNode(micCtx, 'capture');
+    micNode.port.onmessage = ({data}) => {
+      if (ws?.readyState !== 1 || ws.bufferedAmount > 65536) return;
+      const out = new Uint8Array(data.byteLength + 1);
+      out[0] = 3; out.set(new Uint8Array(data), 1);
+      ws.send(out);
+    };
+    micCtx.createMediaStreamSource(s).connect(micNode);
+    await micCtx.resume().catch(() => {});
+    if (micCtx.state !== 'running') status('Tap “Mic on” to enable sound.', 'warn');
+  } catch (e) {
+    stopMic();
+    micWanted = false; updateMic(); sendText('mic:0');
+    status(e.name === 'NotAllowedError' ? 'Allow this page to use the microphone.'
+      : 'Could not turn the microphone on: ' + e.message, 'warn');
+  }
+}
+
+function sendAngle() { sendText('angle:' + (screen.orientation?.angle ?? 0)); }
+screen.orientation?.addEventListener('change', sendAngle);
+
+function updateSize() {
+  $('#r720').setAttribute('aria-pressed', H === 720);
+  $('#r1080').setAttribute('aria-pressed', H === 1080);
+  $('#r2160').setAttribute('aria-pressed', H === 2160);
+  updateControls();
+}
+
+function onSize(text) {
+  const [w, h] = text.split('x').map(Number);
+  if (!w || !h) return;
+  const changed = w !== W || h !== H;
+  W = w; H = h;
+  updateSize();
+  if (changed && stream && fast !== 'on' && fast !== 'starting' && H !== 2160) startCamera();
+}
+
+function onFast(state, error) {
+  const before = fast;
+  fast = state;
+  updateControls();
+  if (state !== before) syncMic();
+  if (state === 'on' || state === 'starting') {
+    stopCamera();
+    const what = $('#fastTitle').textContent;
+    status(state === 'on' ? what + ' is live' : what + ' is starting…', state === 'on' ? 'ok' : '');
+    return;
+  }
+  if (error) status('USB camera unavailable: ' + error, 'warn');
+  if (!stream || before === 'on' || before === 'starting') startCamera();
+}
+
+const MAX_PART = 200000;
+class DirectSocket {
+  constructor(target, print) {
+    this.readyState = 0;
+    const [ip, port] = target.split(':');
+    const pc = this.pc = new RTCPeerConnection();
+    const dc = this.dc = pc.createDataChannel('akuku');
+    dc.binaryType = 'arraybuffer';
+    dc.onopen = () => { dc.send('auth:' + token); this.readyState = 1; this.onopen?.(); };
+    dc.onmessage = ({data}) => data === 'replaced' ? this.finish(4000) : this.onmessage?.({data});
+    dc.onclose = () => this.finish(1006);
+    pc.onconnectionstatechange = () => { if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) this.finish(1006); };
+    this.timer = setTimeout(() => { if (this.readyState === 0) this.finish(1006); }, 10000);
+    const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+    const pass = hex(new TextEncoder().encode(token));
+    print = hex(Uint8Array.from(atob(print.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
+    const sdp = ['v=0', 'o=- 1 1 IN IP4 0.0.0.0', 's=-', 't=0 0', 'a=ice-lite', 'a=group:BUNDLE 0',
+      'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0', 'a=mid:0',
+      'a=ice-ufrag:' + print.slice(0, 8), 'a=ice-pwd:' + pass,
+      'a=fingerprint:sha-256 ' + print.match(/../g).join(':').toUpperCase(), 'a=setup:passive',
+      'a=sctp-port:5000', 'a=max-message-size:262144',
+      `a=candidate:1 1 udp 2130706431 ${ip} ${port} typ host`, 'a=end-of-candidates', ''].join('\r\n');
+    pc.createOffer().then(o => pc.setLocalDescription(o)).then(() => pc.setRemoteDescription({type: 'answer', sdp}))
+      .catch(e => { console.warn('WebRTC', e); this.finish(1006); });
+  }
+  get bufferedAmount() { return this.dc.bufferedAmount; }
+  async send(data) {
+    if (this.readyState !== 1) return;
+    try {
+      if (typeof data === 'string') return this.dc.send(data);
+      const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+      if (this.readyState !== 1) return;
+      if (bytes.length <= MAX_PART) return this.dc.send(bytes);
+      for (let i = 0; i < bytes.length; i += MAX_PART) {
+        const part = bytes.subarray(i, i + MAX_PART), out = new Uint8Array(part.length + 1);
+        out[0] = i + MAX_PART < bytes.length ? 4 : 5;
+        out.set(part, 1);
+        this.dc.send(out);
+      }
+    } catch (e) { console.warn('channel', e); this.finish(1006); }
+  }
+  finish(code) {
+    if (this.readyState === 3) return;
+    clearTimeout(this.timer);
+    this.readyState = 3;
+    this.pc.close();
+    this.onclose?.({code});
+  }
+}
+
+function connect() {
+  clearTimeout(retry);
+  $('#takeover').hidden = true;
+  if (!token) { status('No pairing code. Scan the QR code shown on your computer.', 'warn'); return; }
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const params = new URLSearchParams(location.hash.slice(1)), target = params.get('d');
+  const sock = ws = target ? new DirectSocket(target, params.get('f') || '')
+    : new WebSocket(`${proto}//${location.host}/ws?t=${encodeURIComponent(token)}`);
+  let opened = false;
+  inflight = 0;
+  sock.binaryType = 'arraybuffer';
+  sock.onopen = () => {
+    opened = true; needKey = true;
+    if (stream) status('Live on your computer', 'ok');
+    sendInfo();
+    sendText('mic:' + (micWanted ? 1 : 0));
+    sendAngle();
+  };
+  sock.onmessage = ({data}) => {
+    if (data === 'k') { inflight = Math.max(0, inflight - 1); return; }
+    if (data === 'key') { needKey = true; return; }
+    if (data.startsWith('usb:')) { usbReady = data === 'usb:1'; updateControls(); return; }
+    if (data.startsWith('fps:')) { computerFps = +data.slice(4); return; }
+    if (data.startsWith('size:')) return onSize(data.slice(5));
+    if (data.startsWith('lenses:')) return onLenses(data.slice(7));
+    if (data.startsWith('direct:')) {
+      const [id, hs] = data.slice(7).split(',');
+      direct = id ? {id, highSpeed: hs === '1'} : null;
+      return updateControls();
+    }
+    if (data === 'sizebusy') {
+      setTimeout(() => status('Turn the camera off in your call or OBS first, then change the quality.', 'warn'), 1500);
+      return;
+    }
+    if (data.startsWith('fast:err:')) return onFast('off', data.slice(9));
+    if (data.startsWith('fast:')) return onFast(data.slice(5));
+  };
+  sock.onclose = e => {
+    if (ws !== sock) return;
+    ws = null;
+    if (e.code === 4000) {
+      status('Another connection took over.', 'warn');
+      $('#takeover').hidden = false;
+      return;
+    }
+    status(opened ? 'Connection lost, reconnecting…'
+                  : 'Cannot reach the computer. Is Akuku running there? Retrying…', 'warn');
+    if (!stream && fast !== 'on') startCamera();
+    retry = setTimeout(connect, 1500);
+  };
+}
+
+setInterval(() => {
+  const live = ws?.readyState === 1;
+  if (fast === 'on') $('#stats').textContent = live ? `computer: ${computerFps} fps` : '';
+  else $('#stats').textContent = live && stream
+    ? `${sentFrames} fps · ${(bytes * 8 / 1e6).toFixed(1)} Mb/s · computer: ${computerFps} fps` : '';
+  sentFrames = 0; bytes = 0;
+}, 1000);
+
+$('#start').onclick = startCamera;
+$('#takeover').onclick = connect;
+$('#m60').onclick = () => {
+  if ($('#m60').getAttribute('aria-pressed') === 'true') return;
+  stopCamera();
+  direct = {id: mainLens()?.id, highSpeed: true};
+  onFast('starting');
+  sendText('mode:60');
+};
+$('#m30').onclick = () => {
+  if (fast !== 'on' && fast !== 'starting') return;
+  status('Switching back to 30 fps…');
+  sendText('mode:30');
+};
+function openSheet(only = '') {
+  $('#sheet').dataset.only = only;
+  $('#sheetTitle').textContent = only ? 'Lens' : 'Settings';
+  if ($('#sheet').hidden) history.pushState({sheet: true}, '');
+  $('#sheet').hidden = false;
+}
+function closeSheet() {
+  if ($('#sheet').hidden) return;
+  $('#sheet').hidden = true;
+  if (history.state?.sheet) history.back();
+}
+addEventListener('popstate', () => { $('#sheet').hidden = true; });
+$('#done').onclick = closeSheet;
+$('#lensBtn').onclick = () => openSheet('lens');
+$('#settingsBtn').onclick = () => openSheet();
+$('#sheet').onclick = e => { if (e.target === e.currentTarget) closeSheet(); };
+$('#lens').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  closeSheet();
+  if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id);
+};
+$('#r720').onclick = () => sendText('res:1280x720');
+$('#r1080').onclick = () => sendText('res:1920x1080');
+$('#r2160').onclick = () => {
+  if (H === 2160) return;
+  stopCamera();
+  const lens = lenses.find(l => l.id === direct?.id && l.uhd) || lenses.find(l => l.kind === 'm' && l.uhd);
+  direct = {id: lens?.id, highSpeed: false};
+  onFast('starting');
+  sendText('res:3840x2160');
+};
+$('#mic').onclick = () => {
+  if (micWanted && micCtx && micCtx.state !== 'running') { micCtx.resume(); return; }
+  micWanted = !micWanted;
+  try { localStorage.setItem('mic', micWanted ? '1' : '0'); } catch {}
+  syncMic();
+};
+$('#dimBtn').onclick = () => { $('#dim').hidden = false; };
+$('#dim').onclick = () => { $('#dim').hidden = true; };
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') keepAwake();
+});
+
+updateControls();
+updateMic();
+setTimeout(() => { if (token && fast === 'unknown' && !stream) startCamera(); }, 2500);
+connect();
+</script>
+</html>

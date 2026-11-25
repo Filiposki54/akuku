@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Akuku: your phone is your webcam</title>
+<meta name="description" content="Use your phone as a webcam. Scan a code, that's all. Free and open source.">
+<meta name="color-scheme" content="dark">
+<style>
+:root{--bg:#202124;--surface:#2d2e31;--line:#3c4043;--text:#e8eaed;--muted:#bdc1c6;--live:#81c995;--on-live:#0b3018}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.55 system-ui,Roboto,sans-serif}
+main{max-width:960px;margin:0 auto;padding:56px 20px 40px}
+.name{display:flex;align-items:center;gap:12px;font-weight:600;font-size:20px}
+.name i{width:14px;height:14px;border-radius:50%;background:var(--live);box-shadow:0 0 0 5px rgba(129,201,149,.25)}
+h1{font-size:clamp(34px,7vw,60px);line-height:1.08;letter-spacing:-.02em;font-weight:600;margin:28px 0 14px;text-wrap:balance}
+.lead{font-size:20px;color:var(--muted);max-width:34em;margin:0 0 28px}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.download{padding:14px 28px;border-radius:999px;background:var(--live);color:var(--on-live);font-weight:600;text-decoration:none}
+a{color:var(--live)}
+.download:focus-visible,a:focus-visible{outline:3px solid var(--text);outline-offset:3px}
+img{display:block;width:100%;height:auto;margin:44px 0 12px;border:1px solid var(--line);border-radius:16px}
+figure{margin:0}
+figcaption,footer{color:var(--muted);font-size:14px}
+ol{list-style:none;counter-reset:n;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:28px;padding:0;margin:48px 0}
+li{counter-increment:n}
+li::before{content:counter(n);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--surface);font-weight:600;margin-bottom:12px}
+strong{display:block;font-size:19px;font-weight:600}
+li span,.notes p{color:var(--muted)}
+.notes{border-top:1px solid var(--line);padding-top:28px}
+h2{font-size:22px;margin:24px 0 6px;font-weight:600}
+.notes p{margin:0;max-width:44em}
+footer{margin-top:48px}
+</style>
+<main>
+  <div class="name"><i></i>Akuku</div>
+  <h1>Your phone is your webcam.</h1>
+  <p class="lead">Scan a code, that's all. No app on the phone, no account, no cable.</p>
+  <div class="actions">
+    <a class="download" href="https://github.com/Filiposki54/akuku/releases/latest/download/akuku-windows-x64.zip">Download for Windows</a>
+    <a href="https://github.com/Filiposki54/akuku#linux">Linux and source code</a>
+  </div>
+  <figure>
+    <img src="window.png" width="960" height="540" alt="The Akuku window with a QR code to scan">
+    <figcaption>The whole interface on your computer. The code shown here is an example.</figcaption>
+  </figure>
+  <ol>
+    <li><strong>Run Akuku</strong><span>Unpack the zip and start the program on your computer.</span></li>
+    <li><strong>Scan the code</strong><span>Use your phone camera on the same Wi-Fi network.</span></li>
+    <li><strong>Allow the camera</strong><span>Your picture appears on the computer right away.</span></li>
+  </ol>
+  <section class="notes">
+    <h2>In a call</h2>
+    <p>On Linux, Akuku is a webcam you can pick in Discord, Meet or OBS. On Windows, use OBS and its virtual camera for now.</p>
+    <h2>Private</h2>
+    <p>Video goes directly from your phone to your computer, encrypted, over your own network. It is never sent to a server.</p>
+    <h2>Early version</h2>
+    <p>Windows may warn about an unknown publisher: choose “More info”, then “Run anyway”. When the firewall asks, choose “Allow”. Tested with Chrome on Android.</p>
+  </section>
+  <footer>Free and open source under the MIT license. <a href="https://github.com/Filiposki54/akuku">GitHub</a></footer>
+</main>
+</html>

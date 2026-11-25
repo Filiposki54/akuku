@@ -1,0 +1,18 @@
+Akuku - test version for Windows 10/11 (64-bit)
+
+1. Unpack the whole zip first. Do not run the program from inside the zip.
+2. Run akuku.exe. If Windows shows a blue warning:
+   "More info" -> "Run anyway" (the program is not signed yet).
+3. Firewall question: click "Allow".
+4. Scan the QR code with your phone (same Wi-Fi) and allow the camera.
+   That's it. No app, no account, no cable.
+
+Use it as a webcam (Discord, Meet, Zoom): install OBS (https://obsproject.com),
+add "Window Capture" of this window, click "Start Virtual Camera",
+then choose "OBS Virtual Camera" in your call.
+
+The phone connects to the computer directly; the video is not sent to any server.
+Opening the phone page needs internet access.
+
+Optional USB cable: download scrcpy for Windows from
+https://github.com/Genymobile/scrcpy/releases and copy its files into this folder.

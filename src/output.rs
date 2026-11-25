@@ -1,0 +1,334 @@
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ffmpeg_next as ffmpeg;
+use ffmpeg::format::Pixel;
+use ffmpeg::frame::Video;
+use ffmpeg::software::scaling;
+use zune_core::bytestream::ZCursor;
+use zune_core::colorspace::ColorSpace;
+use zune_core::options::DecoderOptions;
+use zune_jpeg::JpegDecoder;
+
+use crate::shared::{Frame, Packet, Shared};
+use crate::sink::Sink;
+
+pub type Notify = Box<dyn Fn() + Send>;
+
+const STALE: Duration = Duration::from_secs(2);
+const IDLE_TICK: Duration = Duration::from_millis(100);
+const IDLE_COLOR: u32 = 0x10_12_18;
+const MIN_INTERVAL: Duration = Duration::from_millis(12);
+
+enum Picture {
+    Rgb { rgb: Vec<u8>, width: usize, height: usize },
+    Yuv { frame: Video, blend: Option<Video> },
+}
+
+#[derive(Default)]
+struct Slot {
+    picture: Mutex<Option<Picture>>,
+    ready: Condvar,
+}
+
+impl Slot {
+    fn put(&self, picture: Picture) {
+        *self.picture.lock().unwrap() = Some(picture);
+        self.ready.notify_one();
+    }
+
+    fn take(&self, timeout: Duration) -> Option<Picture> {
+        let guard = self.picture.lock().unwrap();
+        let (mut guard, _) = self.ready.wait_timeout_while(guard, timeout, |p| p.is_none()).unwrap();
+        guard.take()
+    }
+}
+
+fn decode_jpeg(jpeg: &[u8]) -> Result<Picture, String> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
+    let rgb = decoder.decode().map_err(|e| format!("{e:?}"))?;
+    let (width, height) = decoder.dimensions().ok_or("no dimensions")?;
+    if width == 0 || height == 0 || rgb.len() < width * height * 3 {
+        return Err("incomplete frame".into());
+    }
+    Ok(Picture::Rgb { rgb, width, height })
+}
+
+struct H264 {
+    decoder: ffmpeg::decoder::Video,
+}
+
+impl H264 {
+    fn new(large: bool) -> Result<Self, ffmpeg::Error> {
+        use ffmpeg::codec::threading::{Config, Type};
+        let codec = ffmpeg::decoder::find(ffmpeg::codec::Id::H264).ok_or(ffmpeg::Error::DecoderNotFound)?;
+        let mut context = ffmpeg::codec::context::Context::new_with_codec(codec);
+        if large {
+            context.set_threading(Config { kind: Type::Frame, count: 2 });
+        } else {
+            context.set_flags(ffmpeg::codec::Flags::LOW_DELAY);
+            context.set_threading(Config::kind(Type::Slice));
+        }
+        Ok(H264 { decoder: context.decoder().video()? })
+    }
+
+    fn decode(&mut self, data: &[u8]) -> Result<Option<Video>, ffmpeg::Error> {
+        self.decoder.send_packet(&ffmpeg::Packet::copy(data))?;
+        let mut latest = None;
+        loop {
+            let mut frame = Video::empty();
+            if self.decoder.receive_frame(&mut frame).is_err() {
+                return Ok(latest);
+            }
+            if frame.width() > 0 && frame.height() > 0 {
+                latest = Some(frame);
+            }
+        }
+    }
+}
+
+fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
+    let mut h264: Option<H264> = None;
+    let mut waiting_key = true;
+    let mut errors = 0u32;
+    let mut last_out = Instant::now();
+    let mut skipped: Option<Video> = None;
+    loop {
+        match shared.take(Duration::from_secs(1)) {
+            None => {}
+            Some(Packet::Jpeg(jpeg)) => match decode_jpeg(&jpeg) {
+                Ok(picture) => {
+                    errors = 0;
+                    slot.put(picture);
+                }
+                Err(e) => {
+                    errors += 1;
+                    if errors == 1 {
+                        eprintln!("Damaged frame from the phone: {e}");
+                    }
+                }
+            },
+            Some(Packet::Reset) => {
+                h264 = None;
+                waiting_key = true;
+                skipped = None;
+            }
+            Some(Packet::H264 { data, key }) => {
+                if waiting_key && !key {
+                    continue;
+                }
+                waiting_key = false;
+                if h264.is_none() {
+                    let (w, h) = shared.size();
+                    match H264::new(w * h > 1920 * 1080) {
+                        Ok(d) => h264 = Some(d),
+                        Err(e) => {
+                            eprintln!("No H.264 decoder: {e}");
+                            continue;
+                        }
+                    }
+                }
+                match h264.as_mut().unwrap().decode(&data) {
+                    Ok(Some(frame)) => {
+                        errors = 0;
+                        let now = Instant::now();
+                        if now.duration_since(last_out) >= MIN_INTERVAL {
+                            last_out = now;
+                            slot.put(Picture::Yuv { frame, blend: skipped.take() });
+                        } else {
+                            skipped = Some(frame);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        errors += 1;
+                        if errors >= 10 {
+                            eprintln!("H.264 stream damaged ({e}), waiting for a key frame");
+                            h264 = None;
+                            waiting_key = true;
+                            skipped = None;
+                            shared.request_key();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn fit_rect(sw: usize, sh: usize, dw: usize, dh: usize) -> (usize, usize, usize, usize) {
+    let (tw, th) = if sw * dh > sh * dw { (dw, (sh * dw / sw).max(1)) } else { ((sw * dh / sh).max(1), dh) };
+    let (tw, th) = (tw.min(dw), th.min(dh));
+    ((dw - tw) / 2, (dh - th) / 2, tw, th)
+}
+
+fn fit_rgb(rgb: &[u8], sw: usize, sh: usize, out: &mut Frame) {
+    let (dw, dh) = (out.width as usize, out.height as usize);
+    let pixel = |i: usize| (rgb[i * 3] as u32) << 16 | (rgb[i * 3 + 1] as u32) << 8 | rgb[i * 3 + 2] as u32;
+    if sw == dw && sh == dh {
+        for (i, p) in out.pixels.iter_mut().enumerate() {
+            *p = pixel(i);
+        }
+        return;
+    }
+    let (ox, oy, tw, th) = fit_rect(sw, sh, dw, dh);
+    out.pixels.fill(0);
+    let xmap: Vec<usize> = (0..tw).map(|x| (x * sw / tw).min(sw - 1)).collect();
+    for y in 0..th {
+        let src_row = (y * sh / th).min(sh - 1) * sw;
+        let row = &mut out.pixels[(oy + y) * dw + ox..][..tw];
+        for (p, &sx) in row.iter_mut().zip(&xmap) {
+            *p = pixel(src_row + sx);
+        }
+    }
+}
+
+type ScaleKey = (Pixel, u32, u32, u32, u32);
+
+#[derive(Default)]
+struct Renderer {
+    scaler: Option<(scaling::Context, ScaleKey)>,
+    scaled: Option<Video>,
+    mixed: Option<Video>,
+}
+
+impl Renderer {
+    fn mix(&mut self, cur: &Video, prev: &Video) -> bool {
+        let planar = matches!(cur.format(), Pixel::YUV420P | Pixel::YUVJ420P);
+        if !planar || prev.format() != cur.format() || prev.width() != cur.width() || prev.height() != cur.height() {
+            return false;
+        }
+        let mixed = match &mut self.mixed {
+            Some(m) if m.format() == cur.format() && m.width() == cur.width() && m.height() == cur.height() => m,
+            slot => slot.insert(Video::new(cur.format(), cur.width(), cur.height())),
+        };
+        for plane in 0..cur.planes() {
+            let (w, h) = (cur.plane_width(plane) as usize, cur.plane_height(plane) as usize);
+            let (sa, sb, so) = (cur.stride(plane), prev.stride(plane), mixed.stride(plane));
+            let (a, b) = (cur.data(plane), prev.data(plane));
+            let out = mixed.data_mut(plane);
+            for y in 0..h {
+                let (ra, rb) = (&a[y * sa..][..w], &b[y * sb..][..w]);
+                for ((o, &x), &z) in out[y * so..][..w].iter_mut().zip(ra).zip(rb) {
+                    *o = ((x as u16 + z as u16 + 1) >> 1) as u8;
+                }
+            }
+        }
+        true
+    }
+
+    fn render(&mut self, frame: &Video, blend: Option<&Video>, out: &mut Frame) -> Result<(), ffmpeg::Error> {
+        let mixed = blend.is_some_and(|prev| self.mix(frame, prev));
+        let source = if mixed { self.mixed.as_ref().unwrap() } else { frame };
+        let (sw, sh) = (source.width(), source.height());
+        let (dw, dh) = (out.width as usize, out.height as usize);
+        let (ox, oy, tw, th) = fit_rect(sw as usize, sh as usize, dw, dh);
+        let key = (source.format(), sw, sh, tw as u32, th as u32);
+        if self.scaler.as_ref().is_none_or(|(_, k)| *k != key) {
+            let ctx = scaling::Context::get(key.0, sw, sh, Pixel::BGRZ, key.3, key.4, scaling::Flags::BILINEAR)?;
+            self.scaler = Some((ctx, key));
+            self.scaled = None;
+            out.pixels.fill(0);
+        }
+        let (scaler, _) = self.scaler.as_mut().unwrap();
+        let scaled = self.scaled.get_or_insert_with(Video::empty);
+        scaler.run(source, scaled)?;
+        let stride = scaled.stride(0);
+        let data = scaled.data(0);
+        let parts = if tw * th > 1920 * 1080 { 4 } else { 1 };
+        let rows = th.div_ceil(parts);
+        let area = &mut out.pixels[oy * dw..(oy + th) * dw];
+        let copy = |part: usize, dst: &mut [u32]| {
+            for (i, row) in dst.chunks_mut(dw).enumerate() {
+                let src = &data[(part * rows + i) * stride..][..tw * 4];
+                for (p, px) in row[ox..ox + tw].iter_mut().zip(src.as_chunks::<4>().0) {
+                    *p = u32::from_le_bytes(*px) & 0x00ff_ffff;
+                }
+            }
+        };
+        if parts == 1 {
+            copy(0, area);
+        } else {
+            thread::scope(|scope| {
+                for (part, dst) in area.chunks_mut(rows * dw).enumerate() {
+                    scope.spawn(move || copy(part, dst));
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
+pub fn run(shared: Arc<Shared>, device: Option<String>, notify: Notify) {
+    if let Err(e) = ffmpeg::init() {
+        eprintln!("Could not start the video decoder: {e}");
+    }
+    ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Fatal);
+    let slot = Arc::new(Slot::default());
+    {
+        let (shared, slot) = (shared.clone(), slot.clone());
+        thread::Builder::new().name("decoder".into()).spawn(move || decode_loop(shared, slot)).unwrap();
+    }
+
+    let (mut width, mut height) = shared.size();
+    let mut frame = Frame { width, height, pixels: vec![IDLE_COLOR; (width * height) as usize] };
+    let mut renderer = Renderer::default();
+    let mut sink = Sink::new(width, height, device);
+    let mut last_frame: Option<Instant> = None;
+    let (mut fps_count, mut fps_since) = (0u32, Instant::now());
+
+    loop {
+        let want = shared.size();
+        if want != (width, height) {
+            if sink.size() != want {
+                sink.resize(want);
+            }
+            (width, height) = want;
+            frame = Frame { width, height, pixels: vec![IDLE_COLOR; (width * height) as usize] };
+            renderer = Renderer::default();
+        }
+        sink.poll(&shared, &*notify);
+
+        let changed = match slot.take(IDLE_TICK) {
+            Some(Picture::Rgb { rgb, width: w, height: h }) => {
+                fit_rgb(&rgb, w, h, &mut frame);
+                true
+            }
+            Some(Picture::Yuv { frame: decoded, blend }) => match renderer.render(&decoded, blend.as_ref(), &mut frame) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("Could not scale the picture: {e}");
+                    false
+                }
+            },
+            None => {
+                if last_frame.is_some_and(|t| t.elapsed() > STALE) {
+                    last_frame = None;
+                    frame.pixels.fill(IDLE_COLOR);
+                    shared.set_frame(None);
+                    shared.set_camera(None);
+                    notify();
+                }
+                false
+            }
+        };
+
+        if changed {
+            last_frame = Some(Instant::now());
+            fps_count += 1;
+            shared.set_frame(Some(Arc::new(Frame { width, height, pixels: frame.pixels.clone() })));
+            notify();
+        }
+        if fps_since.elapsed() >= Duration::from_secs(1) {
+            shared.set_fps(fps_count);
+            fps_count = 0;
+            fps_since = Instant::now();
+        }
+        if !changed && last_frame.is_some_and(|t| t.elapsed() < IDLE_TICK) {
+            continue;
+        }
+        sink.write(&frame.pixels, &shared, &*notify);
+    }
+}
