@@ -10,5 +10,9 @@ The program itself is under the [MIT license](LICENSE). The Windows package also
 | Noto Sans (subset, built into the program) | SIL OFL 1.1 | [Noto fonts](https://github.com/notofonts/latin-greek-cyrillic) |
 | Rust libraries (built into the program) | MIT, Apache 2.0, BSD and similar | listed in `licenses/RUST-LIBRARIES.txt` |
 
-The FFmpeg libraries are separate DLL files, so you can replace them with your own builds.
+The Linux package (`akuku-linux-x64.tar.gz`) contains `libavcodec`, `libavutil`, `libswscale` and
+`libswresample` from the same FFmpeg-Builds release (n9.0.2-39-g7adfbe40dc, LGPL, unmodified) in its
+`lib` folder.
+
+The FFmpeg libraries are separate files (DLL or `.so`), so you can replace them with your own builds.
 Full license texts are in the `licenses` folder. The program is not affiliated with any of these projects.

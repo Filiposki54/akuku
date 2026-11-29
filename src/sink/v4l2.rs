@@ -68,10 +68,16 @@ struct Loopback {
 fn find() -> Option<String> {
     let mut entries: Vec<_> = fs::read_dir("/sys/class/video4linux").ok()?.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
-    entries.into_iter().find_map(|e| {
-        let name = fs::read_to_string(e.path().join("name")).ok()?;
-        (name.trim() == LABEL).then(|| format!("/dev/{}", e.file_name().to_string_lossy()))
-    })
+    let virtual_devices: Vec<_> = entries
+        .iter()
+        .filter(|e| fs::read_link(e.path()).is_ok_and(|p| p.to_string_lossy().contains("/devices/virtual/")))
+        .collect();
+    let path = |e: &&fs::DirEntry| format!("/dev/{}", e.file_name().to_string_lossy());
+    virtual_devices
+        .iter()
+        .find(|e| fs::read_to_string(e.path().join("name")).is_ok_and(|n| n.trim() == LABEL))
+        .or(virtual_devices.first())
+        .map(path)
 }
 
 impl Loopback {
@@ -193,7 +199,7 @@ impl Sink {
                         shared.set_size_busy();
                     }
                     let (width, height) = cam.size;
-                    println!("Virtual camera: {path} “{LABEL}” ({width}×{height})");
+                    println!("Virtual camera: {path} ({width}×{height})");
                     shared.set_camera_device(Some(path));
                     self.camera = Some(cam);
                     self.warned = false;
@@ -206,7 +212,7 @@ impl Sink {
                 Err(_) => {}
             },
             None if !self.warned => {
-                eprintln!("No virtual camera “{LABEL}”. Load the module: sudo modprobe v4l2loopback");
+                eprintln!("No virtual camera. Install Akuku with the command from https://filiposki54.github.io/akuku/ or run: sudo modprobe v4l2loopback");
                 self.warned = true;
             }
             None => {}

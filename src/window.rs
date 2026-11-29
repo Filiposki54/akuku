@@ -228,7 +228,11 @@ impl App {
     fn device_line(&self) -> (String, u32) {
         #[cfg(target_os = "linux")]
         return match self.shared.camera_device() {
-            Some(dev) => (format!("Camera “Akuku”: {dev} · F for full screen"), MUTED),
+            Some(dev) => {
+                let sys = format!("/sys/class/video4linux/{}/name", dev.trim_start_matches("/dev/"));
+                let name = std::fs::read_to_string(sys).map(|n| n.trim().to_string()).unwrap_or_else(|_| "Akuku".into());
+                (format!("Camera “{name}”: {dev} · F for full screen"), MUTED)
+            }
             None => ("No virtual camera, the picture is only in this window".into(), WARN),
         };
         #[cfg(not(target_os = "linux"))]

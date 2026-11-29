@@ -30,21 +30,33 @@ li span,.notes p{color:var(--muted)}
 h2{font-size:22px;margin:24px 0 6px;font-weight:600}
 .notes p{margin:0;max-width:44em}
 footer{margin-top:48px}
+.linux{display:flex;align-items:center;gap:10px;margin:22px 0 6px;max-width:44em;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 16px}
+.linux b{flex:none;font-weight:600}
+.linux code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--text)}
+.linux button{flex:none;padding:8px 16px;border:0;border-radius:999px;background:var(--line);color:var(--text);font:inherit;font-size:15px;cursor:pointer}
+.linux button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.hint{color:var(--muted);font-size:14px;margin:0}
 </style>
 <main>
   <div class="name"><i></i>Akuku</div>
   <h1>Your phone is your webcam.</h1>
   <p class="lead">Scan a code, that's all. No app on the phone, no account, no cable.</p>
   <div class="actions">
-    <a class="download" href="https://github.com/Filiposki54/akuku/releases/latest/download/akuku-windows-x64.zip">Download for Windows</a>
-    <a href="https://github.com/Filiposki54/akuku#linux">Linux and source code</a>
+    <a class="download" href="https://github.com/Filiposki54/akuku/releases/latest/download/AkukuSetup.exe">Download for Windows</a>
+    <a href="https://github.com/Filiposki54/akuku">Source code</a>
   </div>
+  <div class="linux">
+    <b>Linux</b>
+    <code id="cmd">curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh</code>
+    <button id="copy" type="button">Copy</button>
+  </div>
+  <p class="hint">Paste it in a terminal. It asks for your password once, to add the camera.</p>
   <figure>
     <img src="window.png" width="960" height="540" alt="The Akuku window with a QR code to scan">
     <figcaption>The whole interface on your computer. The code shown here is an example.</figcaption>
   </figure>
   <ol>
-    <li><strong>Run Akuku</strong><span>Unpack the zip and start the program on your computer.</span></li>
+    <li><strong>Install Akuku</strong><span>Windows: open AkukuSetup.exe. Linux: paste the command above in a terminal. Akuku opens by itself.</span></li>
     <li><strong>Scan the code</strong><span>Use your phone camera on the same Wi-Fi network.</span></li>
     <li><strong>Allow the camera</strong><span>Your picture appears on the computer right away.</span></li>
   </ol>
@@ -58,4 +70,14 @@ footer{margin-top:48px}
   </section>
   <footer>Free and open source under the MIT license. <a href="https://github.com/Filiposki54/akuku">GitHub</a></footer>
 </main>
+<script>
+document.getElementById('copy').onclick = async e => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById('cmd').textContent);
+    e.target.textContent = 'Copied';
+  } catch {
+    getSelection().selectAllChildren(document.getElementById('cmd'));
+  }
+};
+</script>
 </html>
