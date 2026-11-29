@@ -151,7 +151,7 @@ let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generati
 let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
 let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0;
 let jpegOnly = !('VideoEncoder' in window);
-const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: true, uhd: false, label: 'Main'},
+const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: false, uhd: false, label: 'Main'},
                         {id: 'front', kind: 'f', sixty: false, uhd: false, label: 'Front'}];
 let lenses = BROWSER_LENSES, direct = null;
 let micWanted = false, micStream = null, micCtx = null, micNode = null;
@@ -178,7 +178,11 @@ function updateControls() {
   $('#m60').setAttribute('aria-pressed', sixty);
   $('#m60').disabled = !sixty && !(usbReady && mainLens()?.sixty);
   $('#m60').title = !usbReady ? 'Needs a USB cable and USB debugging'
-    : mainLens()?.sixty ? '' : 'This phone does not offer 60 fps';
+    : mainLens()?.sixty ? '' : lenses === BROWSER_LENSES ? 'The phone cameras are still loading' : 'This phone does not offer 60 fps';
+  for (const b of [$('#r720'), $('#r1080')]) {
+    b.disabled = sixty;
+    b.title = sixty ? '60 fps mode always captures 1080p' : '';
+  }
   const list = $('#lens'), current = currentLens();
   const options = lenses.map(l => l.id + ':' + l.label).join('|');
   if (list.dataset.options !== options) {
@@ -205,7 +209,7 @@ function updateControls() {
     : 'USB camera: ' + (current?.label || '') + (H === 2160 ? ' · 4K' : '');
   $('#fastDark').hidden = !sixty;
   const via = location.hostname === 'localhost' ? 'USB cable' : 'Wi-Fi';
-  $('#sub').textContent = `${via} · ${H === 2160 ? '4K' : H + 'p'} · ${sixty ? 60 : 30} fps`;
+  $('#sub').textContent = `${via} · ${sixty ? '1080p' : H === 2160 ? '4K' : H + 'p'} · ${sixty ? 60 : 30} fps`;
 }
 
 function onLenses(text) {
