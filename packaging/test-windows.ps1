@@ -1,0 +1,79 @@
+$ErrorActionPreference = 'Continue'
+$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$log = Join-Path $dir 'test-windows.txt'
+$work = Join-Path $env:LOCALAPPDATA 'akuku-test'
+$fail = [Collections.Generic.List[string]]::new()
+function Log($s) { $s | Out-File $log -Append -Encoding utf8 }
+'' | Out-File $log -Encoding utf8
+
+Get-Process akuku -ErrorAction SilentlyContinue | Stop-Process -Force
+Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+Expand-Archive (Join-Path $dir 'akuku-windows-x64.zip') $work -Force
+New-Item -ItemType Directory "$work\cam" -Force | Out-Null
+Copy-Item (Join-Path $dir 'akuku-phone.html') "$work\cam\index.html"
+$exe = Join-Path $work 'akuku\akuku.exe'
+Log "windows: $([Environment]::OSVersion.Version)"
+Log "files: $((Get-ChildItem (Split-Path $exe) -Name) -join ' ')"
+
+$p = Start-Process $exe -PassThru -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
+Start-Sleep 6
+$p.Refresh()
+Log "started: alive=$(-not $p.HasExited) window='$($p.MainWindowTitle)'"
+
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+$shot = {
+  param($name)
+  try {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object System.Drawing.Bitmap $b.Width,$b.Height
+    [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)
+    $bmp.Save((Join-Path $dir $name))
+  } catch { Log "screenshot $name failed: $_" }
+}
+(New-Object -ComObject WScript.Shell).AppActivate($p.Id) | Out-Null
+Start-Sleep 2
+& $shot 'test-windows-window.png'
+
+$st = Join-Path $env:LOCALAPPDATA 'akuku'
+$page = ''
+if (Test-Path "$st\rtc-cert.der") {
+  $b64 = { param($x) [Convert]::ToBase64String($x).TrimEnd('=').Replace('+','-').Replace('/','_') }
+  $f = & $b64 ([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes("$st\rtc-cert.der")))
+  $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4Address.IPAddress
+  $url = "$(([Uri]"$work\cam\index.html").AbsoluteUri)#t=$((Get-Content "$st\pairing" -Raw).Trim())&d=${ip}:8443&f=$f"
+  $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+  $prof = Join-Path $env:TEMP 'akuku-edge'
+  Remove-Item $prof -Recurse -Force -ErrorAction SilentlyContinue
+  $e = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$prof`"",'--no-first-run','--no-default-browser-check','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9333','--disable-features=LocalNetworkAccessChecks','--window-position=0,300','--window-size=1000,420',"`"$url`""
+  Start-Sleep 25
+  Log "edge: $((Get-Item $edge).VersionInfo.ProductVersion)"
+  try {
+    $t = (Invoke-RestMethod http://127.0.0.1:9333/json) | Where-Object { $_.type -eq 'page' -and $_.url -like '*akuku-test*' } | Select-Object -First 1
+    $ws = New-Object Net.WebSockets.ClientWebSocket
+    $ws.ConnectAsync([Uri]$t.webSocketDebuggerUrl,[Threading.CancellationToken]::None).Wait()
+    $m = '{"id":1,"method":"Runtime.evaluate","params":{"expression":"document.body.innerText","returnByValue":true}}'
+    $ws.SendAsync([ArraySegment[byte]][Text.Encoding]::UTF8.GetBytes($m),'Text',$true,[Threading.CancellationToken]::None).Wait()
+    $buf = New-Object byte[] 65536
+    $r = $ws.ReceiveAsync([ArraySegment[byte]]$buf,[Threading.CancellationToken]::None).Result
+    $page = ([Text.Encoding]::UTF8.GetString($buf,0,$r.Count) | ConvertFrom-Json).result.result.value
+  } catch { Log "page read failed: $_" }
+  Log "page: $($page -replace "`n",' | ')"
+} else { $fail.Add('no rtc-cert.der in state dir') }
+
+$q = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+if (-not $q) { $fail.Add('akuku exited') }
+elseif ($q.MainWindowTitle -notlike 'Akuku*') { $fail.Add("window title '$($q.MainWindowTitle)'") }
+if ($q) { Log "running: ram_mb=$([int]($q.WorkingSet64/1MB))" }
+if (-not (Get-NetTCPConnection -State Listen -LocalPort 8443 -OwningProcess $p.Id -ErrorAction SilentlyContinue)) { $fail.Add('no TCP 8443 listener owned by akuku') }
+if (-not (Get-NetUDPEndpoint -LocalPort 8443 -OwningProcess $p.Id -ErrorAction SilentlyContinue)) { $fail.Add('no UDP 8443 endpoint owned by akuku') }
+if ($page -notmatch 'Live on your computer') { $fail.Add("phone page not live") }
+if ($page -notmatch 'computer: ([1-9]\d*) fps') { $fail.Add('computer received no frames') }
+
+(New-Object -ComObject WScript.Shell).AppActivate($p.Id) | Out-Null
+Start-Sleep 2
+& $shot 'test-windows-picture.png'
+Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $e -and $_.StartTime -ge $e.StartTime } | Stop-Process -Force -ErrorAction SilentlyContinue
+Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+Log "stderr: $(Get-Content "$work\err.txt" -Raw -ErrorAction SilentlyContinue)"
+if ($fail.Count) { Log "RESULT: FAIL: $($fail -join '; ')" } else { Log 'RESULT: PASS' }
+Log 'done'
