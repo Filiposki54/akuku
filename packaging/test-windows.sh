@@ -21,8 +21,8 @@ gh api "repos/$REPO/contents/src/phone.html?ref=$SHA" -H 'Accept: application/vn
 SESSIONS=$(ssh "$HOST" 'quser') || { echo "RESULT: FAIL: VM unreachable over ssh ($HOST)"; exit 1; }
 grep -q ' Active ' <<<"$SESSIONS" || { echo "RESULT: FAIL: no active desktop session in the VM (log in once)"; exit 1; }
 
-cp "$TMP/akuku-windows-x64.zip" "$TMP/akuku-phone.html" packaging/test-windows.ps1 "$SHARE/"
-rm -f "$SHARE"/test-windows.txt "$SHARE"/test-windows-*.png
+cp "$TMP/akuku-windows-x64.zip" "$TMP/akuku-phone.html" packaging/test-windows.ps1 "$SHARE/" 2>/dev/null || { echo "RESULT: FAIL: could not copy the build into the VM share"; exit 1; }
+rm -f "$SHARE"/test-windows.txt "$SHARE"/test-windows-*.png 2>/dev/null || { echo "RESULT: FAIL: could not clear the old result in the VM share"; exit 1; }
 
 PS="\$ProgressPreference = 'SilentlyContinue'
 \$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"$SHARE_WIN\\test-windows.ps1\"'
@@ -35,7 +35,7 @@ ssh "$HOST" "powershell -NoProfile -EncodedCommand $(printf '%s' "$PS" | iconv -
 for _ in $(seq 60); do
   sleep 5
   if grep -aq '^done' "$SHARE/test-windows.txt" 2>/dev/null; then
-    tr -d '\r' < "$SHARE/test-windows.txt" | sed -E 's/^\xEF\xBB\xBF//; s#[A-Za-z]:\\Users\\[^\\ ]+#%USERPROFILE%#gI; s#/(home|Users)/[^/ ]+#~#g'
+    tr -d '\r' < "$SHARE/test-windows.txt" | sed -E 's/^\xEF\xBB\xBF//; s#[A-Za-z]:\\Users\\[^\\]+#%USERPROFILE%#gI; s#/(home|Users)/[^/ ]+#~#g'
     echo "tested: $1 ($SHA)"
     echo "evidence (in the VM share): test-windows.txt test-windows-window.png test-windows-picture.png"
     grep -aq '^RESULT: PASS' "$SHARE/test-windows.txt"
