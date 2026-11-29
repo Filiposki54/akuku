@@ -184,6 +184,9 @@ impl App {
         let fast = s.fast();
         let (title, note) = match (&fast, s.link(), s.usb()) {
             (Fast::Starting | Fast::On, _, _) => ("Starting the USB camera…", None),
+            (Fast::Failed(e), Link::Usb | Link::Wifi, _) => {
+                ("Phone connected", Some((format!("USB camera unavailable: {e}"), WARN)))
+            }
             (_, Link::Usb | Link::Wifi, _) => {
                 ("Phone connected", Some(("Waiting for video. Turn the camera on in the phone page.".into(), MINT)))
             }

@@ -230,6 +230,7 @@ function chooseLens(id) {
   }
   facing = lens.kind === 'f' ? 'user' : 'environment';
   try { localStorage.setItem('facing', facing); } catch {}
+  updateControls();
   if (fastMode) { status('Switching back to the browser camera…'); sendText('mode:30'); }
   else startCamera();
 }
@@ -249,6 +250,9 @@ async function keepAwake() {
   } } catch {}
 }
 
+let stalls = 0;
+const BUSY = 'The camera gives no picture. Another tab or app may be using it: close it, then tap “Turn camera on”.';
+
 function stopCamera() {
   generation++;
   stream?.getTracks().forEach(t => t.stop());
@@ -264,17 +268,19 @@ async function startCamera() {
   }
   stopCamera();
   const gen = generation;
-  const base = {facingMode: {ideal: facing}, width: {ideal: W}, height: {ideal: H}};
+  const size = {width: {ideal: W}, height: {ideal: H}};
+  const attempts = [{exact: facing}, {ideal: facing}].flatMap(facingMode =>
+    [{ideal: 30, min: 30}, {ideal: 30}].map(frameRate => ({...size, facingMode, frameRate})));
   let s;
   try {
-    s = await navigator.mediaDevices.getUserMedia({audio: false, video: {...base, frameRate: {ideal: 30, min: 30}}})
-      .catch(e => e.name === 'OverconstrainedError'
-        ? navigator.mediaDevices.getUserMedia({audio: false, video: {...base, frameRate: {ideal: 30}}})
-        : Promise.reject(e));
+    for (const v of attempts) {
+      try { s = await navigator.mediaDevices.getUserMedia({audio: false, video: v}); break; }
+      catch (e) { if (e.name !== 'OverconstrainedError' || v === attempts.at(-1)) throw e; }
+    }
   } catch (e) {
     const hints = {
       NotAllowedError: 'Allow this page to use the camera, then tap “Turn camera on”.',
-      NotReadableError: 'Another app is using the camera. Close it and try again.',
+      NotReadableError: BUSY,
     };
     status(hints[e.name] || 'Could not turn the camera on: ' + e.message, 'warn');
     $('#start').hidden = false;
@@ -283,11 +289,24 @@ async function startCamera() {
   if (gen !== generation) { s.getTracks().forEach(t => t.stop()); return; }
   stream = s;
   const [track] = s.getVideoTracks();
+  const actual = track.getSettings().facingMode;
+  if (actual === 'user' || actual === 'environment') facing = actual;
+  updateControls();
   track.onended = () => { if (stream === s) { status('The camera was turned off.', 'warn'); $('#start').hidden = false; } };
   if (track.getCapabilities?.().focusMode?.includes('continuous'))
     track.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
   video.srcObject = s;
+  setTimeout(() => {
+    if (gen !== generation || document.hidden) return;
+    if (video.videoWidth) { stalls = 0; return; }
+    if (++stalls < 2) return startCamera();
+    stalls = 0;
+    stopCamera();
+    status(BUSY, 'warn');
+    $('#start').hidden = false;
+  }, 5000);
   await video.play().catch(() => {});
+  if (gen !== generation) return;
   video.onresize = sendInfo;
   sendInfo();
   keepAwake();
@@ -450,6 +469,7 @@ async function syncMic() {
   } catch (e) {
     stopMic();
     micWanted = false; updateMic(); sendText('mic:0');
+    try { localStorage.setItem('mic', '0'); } catch {}
     status(e.name === 'NotAllowedError' ? 'Allow this page to use the microphone.'
       : 'Could not turn the microphone on: ' + e.message, 'warn');
   }
@@ -580,6 +600,8 @@ function connect() {
     if (ws !== sock) return;
     ws = null;
     if (e.code === 4000) {
+      stopCamera();
+      stopMic();
       status('Another connection took over.', 'warn');
       $('#takeover').hidden = false;
       return;
@@ -600,7 +622,7 @@ setInterval(() => {
 }, 1000);
 
 $('#start').onclick = startCamera;
-$('#takeover').onclick = connect;
+$('#takeover').onclick = () => { connect(); if (fast !== 'on') startCamera(); syncMic(); };
 $('#m60').onclick = () => {
   if ($('#m60').getAttribute('aria-pressed') === 'true') return;
   stopCamera();
