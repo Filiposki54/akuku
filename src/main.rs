@@ -38,7 +38,7 @@ fn usage() -> ! {
     eprintln!(
         "Usage: akuku [options]\n\n\
          --size WIDTHxHEIGHT  camera resolution (default: last chosen on the phone, 1280x720)\n\
-         --device PATH        v4l2loopback device (default: found by name)\n\
+         --device PATH        v4l2loopback device (default: the one named Akuku, else the first)\n\
          --ip ADDRESS         local network address (default: detected)\n\
          --no-window          virtual camera only, no preview window\n\
          --no-usb             do not connect phones over adb"

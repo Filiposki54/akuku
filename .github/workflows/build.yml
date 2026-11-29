@@ -35,7 +35,7 @@ jobs:
           rustup default stable
           rustup target add x86_64-pc-windows-gnullvm
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev
+          sudo apt-get install -y --no-install-recommends libclang-dev nsis
           echo "LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' | sort -V | tail -1)")" >> "$GITHUB_ENV"
       - run: packaging/windows.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -44,9 +44,31 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  linux-package:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: shellcheck -s sh site/install.sh
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev
+          echo "LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' | sort -V | tail -1)")" >> "$GITHUB_ENV"
+      - run: packaging/linux.sh dist
+      - run: |
+          tar -xzf dist/akuku-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          ! ldd "$RUNNER_TEMP/akuku/akuku" | grep "not found"
+          "$RUNNER_TEMP/akuku/akuku" --help || [ $? -eq 2 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux
+          path: dist/
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    needs: [linux, windows, linux-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -54,6 +76,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: |
           gh run download "$GITHUB_RUN_ID" --dir dist
-          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes dist/windows/*
+          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes dist/windows/* dist/linux/*
         env:
           GH_TOKEN: ${{ github.token }}

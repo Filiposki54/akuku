@@ -9,7 +9,13 @@ computer over your own Wi-Fi.
 
 ## Start
 
-1. Windows: download the program from **[Releases](../../releases)** and run it. Linux: [build it](#build), see [Linux](#linux).
+1. Install Akuku. It opens by itself when done.
+   - **Windows:** download **[AkukuSetup.exe](../../releases/latest/download/AkukuSetup.exe)** and open it.
+   - **Linux:** paste this in a terminal. It asks for your password once, to add the camera:
+
+     ```
+     curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh
+     ```
 2. Scan the QR code with your phone (same Wi-Fi network).
 3. Allow the camera. Done.
 
@@ -39,15 +45,14 @@ Treat the QR code like a password: whoever has it and is on your network can con
 
 ## Linux
 
-You need FFmpeg, `v4l2loopback` (webcam), PipeWire with `pactl` (microphone), and optionally
-`android-tools` and `scrcpy` (USB). Load the webcam module with:
+The install command ([`site/install.sh`](site/install.sh)) works on Arch, Debian/Ubuntu, Fedora (with
+RPM Fusion) and openSUSE. It installs the `v4l2loopback` webcam module, opens port 8443 in `ufw` or
+`firewalld`, and puts Akuku in `~/.local/share/akuku` with an app menu entry. Running it again updates
+Akuku. To remove it: `curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh -s -- --uninstall`.
 
-```
-options v4l2loopback devices=1 video_nr=10 card_label="Akuku" exclusive_caps=1
-```
-
-saved as `/etc/modprobe.d/akuku.conf`. Open port 8443 (UDP and TCP) in your firewall for your home
-network, then pick “Akuku” as the camera in your call.
+Akuku uses the virtual camera named “Akuku”, or the first `v4l2loopback` camera if there is none with
+that name. The phone microphone needs PipeWire with `pactl`; the USB cable needs `android-tools` and
+`scrcpy`.
 
 ```
 akuku [--size 1920x1080] [--no-window] [--no-usb] [--ip ADDRESS] [--device /dev/videoN]
@@ -66,11 +71,13 @@ support them, through `scrcpy`. If `scrcpy-server` is in an unusual place, set `
 
 ```
 cargo build --release
+packaging/linux.sh
 packaging/windows.sh
 ```
 
 The first command builds for Linux or macOS and needs FFmpeg and clang. The second one builds the
-Windows package on Linux. The phone page is `src/phone.html`; the workflow publishes it together with
+portable Linux package with its own FFmpeg libraries. The third one builds the Windows zip and
+`AkukuSetup.exe` on Linux and needs `makensis` (NSIS). The phone page is `src/phone.html`; the workflow publishes it together with
 `site/` to GitHub Pages.
 
 ## License
