@@ -18,7 +18,8 @@ else
 fi
 gh api "repos/$REPO/contents/src/phone.html?ref=$SHA" -H 'Accept: application/vnd.github.raw' > "$TMP/akuku-phone.html"
 
-ssh "$HOST" 'quser' | grep -q ' Active ' || { echo "RESULT: FAIL: no active desktop session in the VM (log in once)"; exit 1; }
+SESSIONS=$(ssh "$HOST" 'quser') || { echo "RESULT: FAIL: VM unreachable over ssh ($HOST)"; exit 1; }
+grep -q ' Active ' <<<"$SESSIONS" || { echo "RESULT: FAIL: no active desktop session in the VM (log in once)"; exit 1; }
 
 cp "$TMP/akuku-windows-x64.zip" "$TMP/akuku-phone.html" packaging/test-windows.ps1 "$SHARE/"
 rm -f "$SHARE"/test-windows.txt "$SHARE"/test-windows-*.png
@@ -26,6 +27,7 @@ rm -f "$SHARE"/test-windows.txt "$SHARE"/test-windows-*.png
 PS="\$ProgressPreference = 'SilentlyContinue'
 \$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"$SHARE_WIN\\test-windows.ps1\"'
 \$p = New-ScheduledTaskPrincipal -UserId \$env:USERNAME -LogonType Interactive
+Stop-ScheduledTask -TaskName akuku-test -ErrorAction SilentlyContinue
 Register-ScheduledTask -TaskName akuku-test -Action \$a -Principal \$p -Force | Out-Null
 Start-ScheduledTask -TaskName akuku-test"
 ssh "$HOST" "powershell -NoProfile -EncodedCommand $(printf '%s' "$PS" | iconv -t UTF-16LE | base64 -w0)" >/dev/null
