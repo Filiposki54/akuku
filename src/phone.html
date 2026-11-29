@@ -154,6 +154,7 @@ let jpegOnly = !('VideoEncoder' in window);
 const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: true, uhd: false, label: 'Main'},
                         {id: 'front', kind: 'f', sixty: false, uhd: false, label: 'Front'}];
 let lenses = BROWSER_LENSES, direct = null;
+let leavingFast = false;
 let micWanted = false, micStream = null, micCtx = null, micNode = null;
 try { facing = localStorage.getItem('facing') || facing; micWanted = localStorage.getItem('mic') === '1'; } catch {}
 
@@ -161,6 +162,14 @@ function status(text, kind = '') {
   $('#status').textContent = text;
   document.body.dataset.state = kind;
   $('#sub').hidden = kind !== 'ok';
+}
+
+class Status {
+  // A side warning (the microphone) must not hide that video is live.
+  static aside(text) {
+    if (document.body.dataset.state === 'ok') $('#sub').textContent = text;
+    else status(text, 'warn');
+  }
 }
 
 const mainLens = () => lenses.find(l => l.kind === 'm');
@@ -231,7 +240,7 @@ function chooseLens(id) {
   facing = lens.kind === 'f' ? 'user' : 'environment';
   try { localStorage.setItem('facing', facing); } catch {}
   updateControls();
-  if (fastMode) { status('Switching back to the browser camera…'); sendText('mode:30'); }
+  if (fastMode) { status('Switching back to the browser camera…'); leavingFast = true; sendText('mode:30'); }
   else startCamera();
 }
 
@@ -465,13 +474,13 @@ async function syncMic() {
     };
     micCtx.createMediaStreamSource(s).connect(micNode);
     await micCtx.resume().catch(() => {});
-    if (micCtx.state !== 'running') status('Tap “Mic on” to enable sound.', 'warn');
+    if (micCtx.state !== 'running') Status.aside('Tap “Mic on” to enable sound.');
   } catch (e) {
     stopMic();
     micWanted = false; updateMic(); sendText('mic:0');
     try { localStorage.setItem('mic', '0'); } catch {}
-    status(e.name === 'NotAllowedError' ? 'Allow this page to use the microphone.'
-      : 'Could not turn the microphone on: ' + e.message, 'warn');
+    Status.aside(e.name === 'NotAllowedError' ? 'Allow this page to use the microphone.'
+      : 'Could not turn the microphone on: ' + e.message);
   }
 }
 
@@ -499,6 +508,7 @@ function onFast(state, error) {
   fast = state;
   updateControls();
   if (state !== before) syncMic();
+  if (state !== 'on' && state !== 'starting') leavingFast = false;
   if (state === 'on' || state === 'starting') {
     stopCamera();
     const what = $('#fastTitle').textContent;
@@ -576,6 +586,7 @@ function connect() {
     sendInfo();
     sendText('mic:' + (micWanted ? 1 : 0));
     sendAngle();
+    if (leavingFast) sendText('mode:30');
   };
   sock.onmessage = ({data}) => {
     if (data === 'k') { inflight = Math.max(0, inflight - 1); return; }
@@ -590,7 +601,11 @@ function connect() {
       return updateControls();
     }
     if (data === 'sizebusy') {
-      setTimeout(() => status('Turn the camera off in your call or OBS first, then change the quality.', 'warn'), 1500);
+      const shown = $('#status').textContent;
+      setTimeout(() => {
+        if (ws === sock && $('#status').textContent === shown)
+          status('Turn the camera off in your call or OBS first, then change the quality.', 'warn');
+      }, 1500);
       return;
     }
     if (data.startsWith('fast:err:')) return onFast('off', data.slice(9));
@@ -633,6 +648,7 @@ $('#m60').onclick = () => {
 $('#m30').onclick = () => {
   if (fast !== 'on' && fast !== 'starting') return;
   status('Switching back to 30 fps…');
+  leavingFast = true;
   sendText('mode:30');
 };
 function openSheet(only = '') {
