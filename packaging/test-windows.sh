@@ -35,9 +35,9 @@ ssh "$HOST" "powershell -NoProfile -EncodedCommand $(printf '%s' "$PS" | iconv -
 for _ in $(seq 60); do
   sleep 5
   if grep -aq '^done' "$SHARE/test-windows.txt" 2>/dev/null; then
-    tr -d '\r' < "$SHARE/test-windows.txt" | sed 's/^\xEF\xBB\xBF//'
+    tr -d '\r' < "$SHARE/test-windows.txt" | sed -E 's/^\xEF\xBB\xBF//; s#[A-Za-z]:\\Users\\[^\\ ]+#%USERPROFILE%#gI; s#/(home|Users)/[^/ ]+#~#g'
     echo "tested: $1 ($SHA)"
-    echo "evidence: $SHARE/test-windows.txt $SHARE/test-windows-window.png $SHARE/test-windows-picture.png"
+    echo "evidence (in the VM share): test-windows.txt test-windows-window.png test-windows-picture.png"
     grep -aq '^RESULT: PASS' "$SHARE/test-windows.txt"
     exit
   fi
