@@ -2,7 +2,16 @@
 
 Akuku makes a phone into a webcam. `src/` is the Rust desktop app. `src/phone.html` is the phone page, which GitHub Pages serves after a merge to `main`. `site/` is the install page. `packaging/` builds the Linux and Windows packages.
 
-Every change goes through a branch and a pull request. Opening a PR for work you were asked to do is pre-approved. Never push to `main`. Never merge a PR or publish a release: Filip does that.
+Every change goes through a branch and a pull request. Opening a PR for work you were asked to do is pre-approved. Never push to `main`.
+
+Filip asks for features through his engineering bot. GitHub issues are for bug reports from other people and from tester bots.
+
+## Merging
+
+- For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `windows`, `GitGuardian Security Checks` and `public-check`. `macos` is informational.
+- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging, releases or CI. Add the `needs-filip` label and a one-line comment that gives the reason. Filip merges these.
+- Never use `--admin`. It bypasses the checks.
+- Publish a release only when Filip asks for one.
 
 ## Verify locally
 
@@ -17,7 +26,11 @@ cargo clippy --release --locked --all-targets -- -D warnings
 
 The last command starts Akuku, pairs the phone page from your working tree with a fake camera, and passes when the computer receives frames. The `verify-akuku` skill describes it and the per-feature recipes. Put its `result.txt` and `phone.txt` lines and its screenshots in the PR.
 
-GitHub Actions builds Linux, macOS and Windows on every PR. If a check fails for a reason unrelated to the change (for example the Arch image), rerun it once and tell Filip.
+GitHub Actions builds Linux, macOS and Windows on every PR. If a check fails for a reason unrelated to the change (for example the Arch image), rerun it once and note the flake in the PR.
+
+## Code style
+
+Prefer a struct with associated functions (`Name::function`) to a group of module-level helper functions. Put related functions on the type they work on.
 
 ## Pull requests
 
