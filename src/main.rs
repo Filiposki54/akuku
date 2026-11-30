@@ -33,23 +33,25 @@ pub struct Config {
     pub usb: bool,
 }
 
+#[cfg(target_os = "linux")]
+const USAGE: &str = "Usage: akuku [options]\n\n\
+     --size WIDTHxHEIGHT  camera resolution (default: last chosen on the phone, 1280x720)\n\
+     --device PATH        v4l2loopback device (default: the one named Akuku, else the first)\n\
+     --ip ADDRESS         local network address (default: detected)\n\
+     --no-window          virtual camera only, no preview window\n\
+     --no-usb             do not connect phones over adb\n\
+     -h, --help           print this help\n\
+     -V, --version        print the version";
+#[cfg(not(target_os = "linux"))]
+const USAGE: &str = "Usage: akuku [options]\n\n\
+     --size WIDTHxHEIGHT  picture resolution (default: 1280x720)\n\
+     --ip ADDRESS         local network address (default: detected)\n\
+     --no-usb             do not connect phones over adb\n\
+     -h, --help           print this help\n\
+     -V, --version        print the version";
+
 fn usage() -> ! {
-    #[cfg(target_os = "linux")]
-    eprintln!(
-        "Usage: akuku [options]\n\n\
-         --size WIDTHxHEIGHT  camera resolution (default: last chosen on the phone, 1280x720)\n\
-         --device PATH        v4l2loopback device (default: the one named Akuku, else the first)\n\
-         --ip ADDRESS         local network address (default: detected)\n\
-         --no-window          virtual camera only, no preview window\n\
-         --no-usb             do not connect phones over adb"
-    );
-    #[cfg(not(target_os = "linux"))]
-    eprintln!(
-        "Usage: akuku [options]\n\n\
-         --size WIDTHxHEIGHT  picture resolution (default: 1280x720)\n\
-         --ip ADDRESS         local network address (default: detected)\n\
-         --no-usb             do not connect phones over adb"
-    );
+    eprintln!("{USAGE}");
     std::process::exit(2)
 }
 
@@ -74,6 +76,14 @@ fn parse_args() -> Config {
             #[cfg(target_os = "linux")]
             "--no-window" => cfg.window = false,
             "--no-usb" => cfg.usb = false,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                std::process::exit(0)
+            }
+            "-V" | "--version" => {
+                println!("akuku {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0)
+            }
             _ => usage(),
         }
     }
