@@ -280,6 +280,7 @@ async function startCamera() {
     return;
   }
   stopCamera();
+  jpegOnly = !('VideoEncoder' in window);
   const gen = generation;
   const size = {width: {ideal: W}, height: {ideal: H}};
   const attempts = [{exact: facing}, {ideal: facing}].flatMap(facingMode =>
@@ -525,6 +526,15 @@ function onFast(state, error) {
 
 const MAX_PART = 200000;
 class DirectSocket {
+  static broken = false;
+
+  static fingerprint(text) {
+    try {
+      const bytes = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+      return bytes.length === 32 ? [...bytes].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('') : null;
+    } catch { return null; }
+  }
+
   constructor(target, print) {
     this.readyState = 0;
     const [ip, port] = target.split(':');
@@ -538,7 +548,6 @@ class DirectSocket {
     this.timer = setTimeout(() => { if (this.readyState === 0) this.finish(1006); }, 10000);
     const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
     const pass = hex(new TextEncoder().encode(token));
-    print = hex(Uint8Array.from(atob(print.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
     const sdp = ['v=0', 'o=- 1 1 IN IP4 0.0.0.0', 's=-', 't=0 0', 'a=ice-lite', 'a=group:BUNDLE 0',
       'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0', 'a=mid:0',
       'a=ice-ufrag:' + print.slice(0, 8), 'a=ice-pwd:' + pass,
@@ -579,7 +588,9 @@ function connect() {
   if (!token) { status('No pairing code. Scan the QR code shown on your computer.', 'warn'); return; }
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams(location.hash.slice(1)), target = params.get('d');
-  const sock = ws = target ? new DirectSocket(target, params.get('f') || '')
+  const print = target && DirectSocket.fingerprint(params.get('f') || '');
+  if (target && !print) { DirectSocket.broken = true; status('This link is broken. Scan the QR code shown on your computer again.', 'warn'); return; }
+  const sock = ws = target ? new DirectSocket(target, print)
     : new WebSocket(`${proto}//${location.host}/ws?t=${encodeURIComponent(token)}`);
   let opened = false;
   inflight = 0;
@@ -701,7 +712,7 @@ document.addEventListener('visibilitychange', () => {
 
 updateControls();
 updateMic();
-setTimeout(() => { if (token && fast === 'unknown' && !stream) startCamera(); }, 2500);
+setTimeout(() => { if (token && !DirectSocket.broken && fast === 'unknown' && !stream) startCamera(); }, 2500);
 connect();
 </script>
 </html>
