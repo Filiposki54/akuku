@@ -18,8 +18,8 @@ Preconditions:
 
 - A real Android phone with USB debugging, `adb` and `scrcpy`. `verify.sh` launches with `--no-usb`, so start Akuku without it for this feature.
 
-- **Not automated.** Report USB as not verified and ask Filip to test it with his phone.
+- **Not automated.** Report USB as not verified and ask the maintainer to test it with their phone.
 
 ## Gotchas
 
-- Never run `adb` commands against a phone you did not start a test on: it may be Filip's own phone.
+- Never run `adb` commands against a phone you did not start a test on: it may be the maintainer's own phone.

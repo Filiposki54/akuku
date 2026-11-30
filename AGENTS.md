@@ -4,14 +4,14 @@ Akuku makes a phone into a webcam. `src/` is the Rust desktop app. `src/phone.ht
 
 Every change goes through a branch and a pull request. Opening a PR for work you were asked to do is pre-approved. Never push to `main`.
 
-Filip asks for features through his engineering bot. GitHub issues are for bug reports from other people and from tester bots.
+The maintainer asks for features through an engineering bot. GitHub issues are for bug reports from other people and from tester bots.
 
 ## Merging
 
 - For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `windows`, `GitGuardian Security Checks` and `public-check`. `macos` is informational.
-- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging, releases or CI. Add the `needs-filip` label and a one-line comment that gives the reason. Filip merges these.
+- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging, releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these.
 - Never use `--admin`. It bypasses the checks.
-- Publish a release only when Filip asks for one.
+- Publish a release only when the maintainer asks for one.
 
 ## Verify locally
 
@@ -36,7 +36,7 @@ Prefer a struct with associated functions (`Name::function`) to a group of modul
 
 - Before you open the PR, get a review from an AI provider other than the one that wrote the change. For pairing, TLS or WebRTC changes, get three reviews from three providers. Put each reviewer's provider and model, score and one-line summary in the PR description.
 - Crop proof screenshots to the Akuku window and the phone page. Host them in the PR body. Do not commit them.
-- After a merge that changes `src/phone.html`, wait for that commit's `pages` run to succeed before you ask Filip to test with his phone. Remind him to hard-reload the page.
+- After a merge that changes `src/phone.html`, wait for that commit's `pages` run to succeed before you ask the maintainer to test with their phone. Remind them to hard-reload the page.
 
 ## Public repo
 
@@ -45,16 +45,16 @@ This repo is public. Machine-local paths, usernames, pairing tokens, certificate
 | Rule | Enforced by |
 | --- | --- |
 | No local paths, usernames, tokens, fingerprints, LAN or `file://` URLs in PR text, comments, issues, gists, commit messages or added lines | `scripts/public-check.sh`, run by the Claude Code hook in `.claude/settings.json` before `gh` and `git` commands that publish, and by the `public-check` workflow on every PR |
-| Screenshots show no path, username or address bar | Not enforced. Crop or black them out yourself. Do not ask Filip to. |
+| Screenshots show no path, username or address bar | Not enforced. Crop or black them out yourself. Do not ask the maintainer to. |
 
 ## Releases
 
-Only when Filip asks for one.
+Only when the maintainer asks for one.
 
 1. In a PR, bump `version` in `Cargo.toml` and run `cargo update -p akuku` (CI builds with `--locked`).
-2. After Filip merges it, tag that merge commit: `git tag vX.Y.Z <merge-sha> && git push origin vX.Y.Z`. Never run `gh release create` yourself. CI makes the draft.
+2. After the maintainer merges it, tag that merge commit: `git tag vX.Y.Z <merge-sha> && git push origin vX.Y.Z`. Never run `gh release create` yourself. CI makes the draft.
 3. Wait for the tag's `release` job to finish and for `gh release view vX.Y.Z` to show the draft.
-4. Run `packaging/test-windows.sh vX.Y.Z`. It installs the release's AkukuSetup.exe in Filip's local Windows VM with a fake camera over WebRTC, and exits non-zero unless the result is `RESULT: PASS`. Prepend the verdict, the commit SHA and the time to the draft's notes: read the body, prepend, then `gh release edit vX.Y.Z --notes-file <file>`.
-5. Ask Filip to test with his phone and publish the draft.
+4. Run `packaging/test-windows.sh vX.Y.Z`. It installs the release's AkukuSetup.exe in the maintainer's local Windows VM with a fake camera over WebRTC, and exits non-zero unless the result is `RESULT: PASS`. Prepend the verdict, the commit SHA and the time to the draft's notes: read the body, prepend, then `gh release edit vX.Y.Z --notes-file <file>`.
+5. Ask the maintainer to test with their phone and publish the draft.
 
 Versions are `0.MINOR.PATCH`. A new feature bumps MINOR. A fix-only release bumps PATCH.
