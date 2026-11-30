@@ -54,7 +54,7 @@ pub struct Shared {
     usb_serial: Mutex<Option<String>>,
     frame: Mutex<Option<Arc<Frame>>>,
     camera: Mutex<Option<String>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     device: Mutex<Option<String>>,
     fast_wanted: AtomicBool,
     fast: Mutex<Fast>,
@@ -83,7 +83,7 @@ impl Shared {
             usb_serial: Mutex::new(None),
             frame: Mutex::new(None),
             camera: Mutex::new(None),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             device: Mutex::new(None),
             fast_wanted: AtomicBool::new(false),
             fast: Mutex::new(Fast::Off),
@@ -195,12 +195,12 @@ impl Shared {
         self.camera.lock().unwrap().clone()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn set_camera_device(&self, path: Option<String>) {
         *self.device.lock().unwrap() = path;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn camera_device(&self) -> Option<String> {
         self.device.lock().unwrap().clone()
     }

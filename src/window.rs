@@ -235,7 +235,12 @@ impl App {
             }
             None => ("No virtual camera, the picture is only in this window".into(), WARN),
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        return match self.shared.camera_device() {
+            Some(name) => (format!("Camera “{name}” · F for full screen"), MUTED),
+            None => ("No virtual camera, the picture is only in this window".into(), WARN),
+        };
+        #[cfg(not(any(target_os = "linux", windows)))]
         ("F for full screen".into(), MUTED)
     }
 
