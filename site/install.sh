@@ -61,30 +61,38 @@ install_module() {
     set -- dkms
     kernel=$(pacman -Qoq "/usr/lib/modules/$(uname -r)/vmlinuz" 2>/dev/null || true)
     if [ -n "$kernel" ]; then set -- "$@" "$kernel-headers"; fi
-    interactive as_root pacman -S --needed --noconfirm "$@" v4l2loopback-dkms ||
-      fail "could not install the camera driver. If pacman says the database is locked, wait for the other update to finish and paste the command again."
+    interactive as_root pacman -S --needed --noconfirm "$@" v4l2loopback-dkms
   elif has apt-get; then
     apt update -qq || true
-    apt install -y "linux-headers-$(uname -r)" v4l2loopback-dkms ||
-      apt install -y v4l2loopback-dkms ||
-      fail "could not install the camera driver (v4l2loopback-dkms). See the messages above, then paste the command again."
+    set -- v4l2loopback-dkms
+    headers=linux-headers-$(uname -r)
+    if apt-cache show "$headers" >/dev/null 2>&1; then set -- "$headers" "$@"; fi
+    apt install -y "$@" && return
+    if dpkg -s v4l2loopback-dkms >/dev/null 2>&1; then
+      note "Removing the camera driver package that did not build, so your system stays clean"
+      interactive as_root dpkg --purge v4l2loopback-dkms >/dev/null || true
+    fi
+    return 1
   elif has dnf; then
-    interactive as_root dnf install -y akmod-v4l2loopback ||
-      fail "the camera driver needs RPM Fusion on Fedora: https://rpmfusion.org/Configuration, then paste the command again"
+    interactive as_root dnf install -y akmod-v4l2loopback || {
+      note "On Fedora the camera driver comes from RPM Fusion: https://rpmfusion.org/Configuration"
+      return 1
+    }
     interactive as_root akmods --force || true
   elif has zypper; then
-    interactive as_root zypper --non-interactive install v4l2loopback-kmp-default ||
-      fail "could not install the camera driver (v4l2loopback-kmp-default). See the messages above, then paste the command again."
+    interactive as_root zypper --non-interactive install v4l2loopback-kmp-default
   else
-    fail "unknown Linux distribution. Install v4l2loopback with your package manager, then paste the command again"
+    note "This Linux is not one Akuku knows. Install v4l2loopback with your package manager."
+    return 1
   fi
 }
 
 setup_camera() {
-  modinfo v4l2loopback >/dev/null 2>&1 || install_module
+  modinfo v4l2loopback >/dev/null 2>&1 || install_module || true
   if ! modinfo v4l2loopback >/dev/null 2>&1; then
-    note "The camera driver could not be built for the running kernel."
-    note "Akuku still works and shows the picture in its window. After a restart, paste the command again."
+    note "The webcam driver could not be set up for this Linux kernel, so other apps cannot see Akuku yet."
+    note "Akuku still works: the picture shows in the Akuku window."
+    note "After your next system update, paste the command again to retry."
     return
   fi
   if [ ! -d /etc/modprobe.d ] || [ ! -d /etc/modules-load.d ]; then
@@ -123,7 +131,7 @@ open_firewall() {
   fi
 }
 
-install_app() {
+download_app() {
   say "Downloading Akuku"
   tmp=$(mktemp -d)
   code=$(curl -L --progress-bar -o "$tmp/akuku.tar.gz" -w '%{http_code}' "$URL") ||
@@ -141,6 +149,9 @@ install_app() {
   [ -x "$tmp/akuku/akuku" ] || fail "the download is damaged. Paste the command again."
   "$tmp/akuku/akuku" --help >/dev/null 2>&1 || [ $? -eq 2 ] ||
     fail "Akuku cannot run on this system. It needs a Linux from 2022 or newer (glibc 2.35)."
+}
+
+install_app() {
   if pkill -x akuku 2>/dev/null; then sleep 1; fi
   mkdir -p "$DATA" "$BIN" "$(dirname "$DESKTOP")"
   rm -rf "$APP.old"
@@ -172,6 +183,7 @@ main() {
     has "$tool" || fail "the program \"$tool\" is missing. Install it with your package manager, then paste the command again."
   done
   if [ -x "$APP/akuku" ]; then say "Updating Akuku"; else say "Installing Akuku"; fi
+  download_app
   setup_camera
   open_firewall
   install_app
