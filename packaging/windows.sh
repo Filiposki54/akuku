@@ -34,14 +34,16 @@ BIN=${CARGO_TARGET_DIR:-target}/$TARGET/${PROFILE:-dist}
 D=$(mktemp -d)/$EXE
 mkdir -p "$D/licenses"
 cp "$BIN/$EXE.exe" "$D/"
+cp "$BIN/akuku_camera.dll" "$D/akuku-camera.dll"
 for f in avcodec-63 avutil-61 swresample-7; do cp "${SC[0]}$f.dll" "$D/"; done
 cp "${FF[0]}bin/swscale-10.dll" "${SC[0]}scrcpy-server" "$D/"
 cp LICENSE THIRD-PARTY.md packaging/READ-ME-FIRST.txt "$D/"
 cp packaging/texts/* assets/OFL.txt "$D/licenses/"
 python3 packaging/licenses.py "$TARGET" > "$D/licenses/RUST-LIBRARIES.txt"
-if grep -aqF "$HOME/" "$D/$EXE.exe"; then echo "build path leaked into the program" >&2; exit 1; fi
+if grep -aqF "$HOME/" "$D/$EXE.exe" "$D/akuku-camera.dll"; then echo "build path leaked into the program" >&2; exit 1; fi
 python3 -c 'import shutil,sys; shutil.make_archive(sys.argv[1],"zip",sys.argv[2],sys.argv[3])' "$OUT/$EXE-windows-x64" "$(dirname "$D")" "$EXE"
 (cd "$OUT" && sha256sum "$EXE-windows-x64.zip" | tee "$EXE-windows-x64.zip.sha256")
 VERSION=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)
-"${MAKENSIS:-makensis}" -V3 -DSRC="$D" -DVERSION="$VERSION" -DOUT="$OUT/AkukuSetup.exe" packaging/akuku.nsi
+CAMERA_CLSID=$(sed -n 's/^pub const CLSID_TEXT: &str = "\(.*\)";/\1/p' camera/src/lib.rs)
+"${MAKENSIS:-makensis}" -V3 -DSRC="$D" -DVERSION="$VERSION" -DCAMERA_CLSID="$CAMERA_CLSID" -DOUT="$OUT/AkukuSetup.exe" packaging/akuku.nsi
 (cd "$OUT" && sha256sum AkukuSetup.exe | tee AkukuSetup.exe.sha256)
