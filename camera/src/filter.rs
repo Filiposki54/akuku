@@ -67,7 +67,7 @@ impl Format {
         VIDEOINFOHEADER {
             rcSource: RECT::default(),
             rcTarget: RECT::default(),
-            dwBitRate: (self.sample_size() as i64 * 8 * UNITS / self.interval) as u32,
+            dwBitRate: (self.sample_size() as i64 * 8 * UNITS / self.interval).min(u32::MAX as i64) as u32,
             dwBitErrorRate: 0,
             AvgTimePerFrame: self.interval,
             bmiHeader: BITMAPINFOHEADER {
@@ -148,7 +148,7 @@ impl Format {
 
     fn caps(&self) -> VIDEO_STREAM_CONFIG_CAPS {
         let size = SIZE { cx: self.width as i32, cy: self.height as i32 };
-        let bits = |interval: i64| (self.sample_size() as i64 * 8 * UNITS / interval) as i32;
+        let bits = |interval: i64| (self.sample_size() as i64 * 8 * UNITS / interval).min(i32::MAX as i64) as i32;
         VIDEO_STREAM_CONFIG_CAPS {
             guid: FORMAT_VideoInfo,
             InputSize: size,
