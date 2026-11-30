@@ -83,7 +83,7 @@ Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 Log "stderr: $(Get-Content "$work\err.txt" -Raw -ErrorAction SilentlyContinue)"
 Start-Process "$work\akuku\uninstall.exe" -ArgumentList '/S' -Wait
-for ($n = 0; $n -lt 20 -and (Test-Path $exe); $n++) { Start-Sleep 1 }
+for ($n = 0; $n -lt 20 -and ((Test-Path $exe) -or (Test-Path $menu) -or (Test-Path $uninstKey)); $n++) { Start-Sleep 1 }
 Log "uninstall: removed=$(-not (Test-Path $exe)) start_menu=$(Test-Path $menu) registered=$(Test-Path $uninstKey)"
 if ((Test-Path $exe) -or (Test-Path $menu) -or (Test-Path $uninstKey)) { $fail.Add('uninstall left Akuku behind') }
 if ($fail.Count) { Log "RESULT: FAIL: $($fail -join '; ')" } else { Log 'RESULT: PASS' }
