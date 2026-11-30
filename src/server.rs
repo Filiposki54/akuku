@@ -90,6 +90,7 @@ fn start_direct(shared: &Shared, request: &str) {
     match direct {
         Some(direct) => shared.start_direct(direct),
         None if lenses.is_empty() => shared.set_fast(Fast::Failed("The phone cameras are still loading, try again in a moment".into())),
+        None if request.starts_with("lens:") => shared.set_fast(Fast::Failed("Camera not found, try again in a moment".into())),
         None => shared.set_fast(Fast::Failed("This camera does not support 60 fps".into())),
     }
 }
