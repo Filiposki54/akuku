@@ -69,7 +69,7 @@ if (Test-Path "$st\rtc-cert.der") {
   $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
   $prof = Join-Path $env:TEMP 'akuku-edge'
   Remove-Item $prof -Recurse -Force -ErrorAction SilentlyContinue
-  $e = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$prof`"",'--no-first-run','--no-default-browser-check','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9333','--disable-features=LocalNetworkAccessChecks','--window-position=0,300','--window-size=1000,420',"`"$url`""
+  $e = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$prof`"",'--no-first-run','--no-default-browser-check','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9333','--disable-backgrounding-occluded-windows','--disable-features=LocalNetworkAccessChecks','--window-position=0,300','--window-size=1000,420',"`"$url`""
   Start-Sleep 25
   Log "edge: $((Get-Item $edge).VersionInfo.ProductVersion)"
   try { $page = Read-Page 9333 '*akuku-test*' } catch { Log "page read failed: $_" }
