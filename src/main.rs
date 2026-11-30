@@ -50,7 +50,23 @@ const USAGE: &str = "Usage: akuku [options]\n\n\
      -h, --help           print this help\n\
      -V, --version        print the version";
 
+#[cfg(all(windows, not(debug_assertions)))]
+fn attach_console() {
+    // A release build uses the GUI subsystem and has no console, so text printed
+    // for --help, --version or a bad option would vanish without this.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+#[cfg(not(all(windows, not(debug_assertions))))]
+fn attach_console() {}
+
 fn usage() -> ! {
+    attach_console();
     eprintln!("{USAGE}");
     std::process::exit(2)
 }
@@ -77,10 +93,12 @@ fn parse_args() -> Config {
             "--no-window" => cfg.window = false,
             "--no-usb" => cfg.usb = false,
             "-h" | "--help" => {
+                attach_console();
                 println!("{USAGE}");
                 std::process::exit(0)
             }
             "-V" | "--version" => {
+                attach_console();
                 println!("akuku {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0)
             }
