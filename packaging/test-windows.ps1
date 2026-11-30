@@ -14,13 +14,20 @@ $exe = Join-Path $work 'akuku\akuku.exe'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Akuku.lnk'
 $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku'
 Log "windows: $([Environment]::OSVersion.Version)"
-$i = Start-Process (Join-Path $dir 'AkukuSetup.exe') -ArgumentList '/S',"/D=$work\akuku" -Wait -PassThru
+Copy-Item (Join-Path $dir 'AkukuSetup.exe') "$work\AkukuSetup.exe"
+$i = Start-Process "$work\AkukuSetup.exe" -ArgumentList '/S',"/D=$work\akuku" -Wait -PassThru
 $ver = (Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue).DisplayVersion
 Log "installer: exit=$($i.ExitCode) start_menu=$(Test-Path $menu) registered_version=$ver"
 if ($i.ExitCode -ne 0) { $fail.Add("installer exit code $($i.ExitCode)") }
 if (-not (Test-Path $menu)) { $fail.Add('no Start menu shortcut') }
 if (-not $ver) { $fail.Add('not registered in Apps and features') }
 Log "files: $((Get-ChildItem (Split-Path $exe) -Name) -join ' ')"
+$clsid = '{8915DE76-B430-43EA-BFEB-A51F371DFB48}'
+$camKeys = "HKCU:\Software\Classes\CLSID\$clsid", "HKCU:\Software\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid"
+$camDll = (Get-ItemProperty "$($camKeys[0])\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
+$camName = (Get-ItemProperty $camKeys[1] -ErrorAction SilentlyContinue).FriendlyName
+Log "camera: name=$camName dll_exists=$([bool]($camDll -and (Test-Path $camDll)))"
+if ($camName -ne 'Akuku' -or -not ($camDll -and (Test-Path $camDll))) { $fail.Add('camera not registered') }
 
 $p = Start-Process $exe -PassThru -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
 Start-Sleep 6
@@ -41,6 +48,17 @@ $shot = {
 Start-Sleep 2
 & $shot 'test-windows-window.png'
 
+function Read-Page($port, $like) {
+  $t = (Invoke-RestMethod "http://127.0.0.1:$port/json") | Where-Object { $_.type -eq 'page' -and $_.url -like $like } | Select-Object -First 1
+  $ws = New-Object Net.WebSockets.ClientWebSocket
+  $ws.ConnectAsync([Uri]$t.webSocketDebuggerUrl,[Threading.CancellationToken]::None).Wait()
+  $m = '{"id":1,"method":"Runtime.evaluate","params":{"expression":"document.body.innerText","returnByValue":true}}'
+  $ws.SendAsync([ArraySegment[byte]][Text.Encoding]::UTF8.GetBytes($m),'Text',$true,[Threading.CancellationToken]::None).Wait()
+  $buf = New-Object byte[] 65536
+  $r = $ws.ReceiveAsync([ArraySegment[byte]]$buf,[Threading.CancellationToken]::None).Result
+  ([Text.Encoding]::UTF8.GetString($buf,0,$r.Count) | ConvertFrom-Json).result.result.value
+}
+
 $st = Join-Path $env:LOCALAPPDATA 'akuku'
 $page = ''
 if (Test-Path "$st\rtc-cert.der") {
@@ -51,20 +69,25 @@ if (Test-Path "$st\rtc-cert.der") {
   $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
   $prof = Join-Path $env:TEMP 'akuku-edge'
   Remove-Item $prof -Recurse -Force -ErrorAction SilentlyContinue
-  $e = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$prof`"",'--no-first-run','--no-default-browser-check','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9333','--disable-features=LocalNetworkAccessChecks','--window-position=0,300','--window-size=1000,420',"`"$url`""
+  $e = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$prof`"",'--no-first-run','--no-default-browser-check','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9333','--disable-backgrounding-occluded-windows','--disable-features=LocalNetworkAccessChecks','--window-position=0,300','--window-size=1000,420',"`"$url`""
   Start-Sleep 25
   Log "edge: $((Get-Item $edge).VersionInfo.ProductVersion)"
-  try {
-    $t = (Invoke-RestMethod http://127.0.0.1:9333/json) | Where-Object { $_.type -eq 'page' -and $_.url -like '*akuku-test*' } | Select-Object -First 1
-    $ws = New-Object Net.WebSockets.ClientWebSocket
-    $ws.ConnectAsync([Uri]$t.webSocketDebuggerUrl,[Threading.CancellationToken]::None).Wait()
-    $m = '{"id":1,"method":"Runtime.evaluate","params":{"expression":"document.body.innerText","returnByValue":true}}'
-    $ws.SendAsync([ArraySegment[byte]][Text.Encoding]::UTF8.GetBytes($m),'Text',$true,[Threading.CancellationToken]::None).Wait()
-    $buf = New-Object byte[] 65536
-    $r = $ws.ReceiveAsync([ArraySegment[byte]]$buf,[Threading.CancellationToken]::None).Result
-    $page = ([Text.Encoding]::UTF8.GetString($buf,0,$r.Count) | ConvertFrom-Json).result.result.value
-  } catch { Log "page read failed: $_" }
+  try { $page = Read-Page 9333 '*akuku-test*' } catch { Log "page read failed: $_" }
   Log "page: $($page -replace "`n",' | ')"
+
+  Copy-Item (Join-Path $dir 'test-windows-camera.html') "$work\camera.html"
+  $cprof = Join-Path $env:TEMP 'akuku-edge-camera'
+  Remove-Item $cprof -Recurse -Force -ErrorAction SilentlyContinue
+  $c = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$cprof`"",'--no-first-run','--no-default-browser-check','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9334','--window-position=560,0','--window-size=720,640',"`"$(([Uri]"$work\camera.html").AbsoluteUri)`""
+  $cam = ''
+  for ($n = 0; $n -lt 20 -and $cam -notmatch '^(done|error)'; $n++) {
+    Start-Sleep 2
+    try { $cam = Read-Page 9334 '*camera.html*' } catch {}
+  }
+  Log "camera_app: $($cam -replace "`n",' | ')"
+  & $shot 'test-windows-camera.png'
+  if ($cam -notmatch 'cameras: .*\bAkuku\b') { $fail.Add('a browser does not list the Akuku camera') }
+  if ($cam -notmatch 'akuku: \d+x\d+ .*sd=(\d+)' -or [double]$Matches[1] -lt 8) { $fail.Add('the Akuku camera shows no picture in a browser') }
 } else { $fail.Add('no rtc-cert.der in state dir') }
 
 $q = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
@@ -80,11 +103,13 @@ if ($page -notmatch 'computer: ([1-9]\d*) fps') { $fail.Add('computer received n
 Start-Sleep 2
 & $shot 'test-windows-picture.png'
 Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $e -and $_.StartTime -ge $e.StartTime } | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 2
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 Log "stderr: $(Get-Content "$work\err.txt" -Raw -ErrorAction SilentlyContinue)"
 Start-Process "$work\akuku\uninstall.exe" -ArgumentList '/S' -Wait
 for ($n = 0; $n -lt 20 -and ((Test-Path $exe) -or (Test-Path $menu) -or (Test-Path $uninstKey)); $n++) { Start-Sleep 1 }
-Log "uninstall: removed=$(-not (Test-Path $exe)) start_menu=$(Test-Path $menu) registered=$(Test-Path $uninstKey)"
-if ((Test-Path $exe) -or (Test-Path $menu) -or (Test-Path $uninstKey)) { $fail.Add('uninstall left Akuku behind') }
+$camLeft = @($camKeys | Where-Object { Test-Path $_ }).Count
+Log "uninstall: removed=$(-not (Test-Path $exe)) start_menu=$(Test-Path $menu) registered=$(Test-Path $uninstKey) camera_keys=$camLeft"
+if ((Test-Path $exe) -or (Test-Path $menu) -or (Test-Path $uninstKey) -or $camLeft) { $fail.Add('uninstall left Akuku behind') }
 if ($fail.Count) { Log "RESULT: FAIL: $($fail -join '; ')" } else { Log 'RESULT: PASS' }
 Log 'done'

@@ -6,8 +6,8 @@ SetCompressor /SOLID lzma
 !include LogicLib.nsh
 
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku"
-!define WINGET "$LOCALAPPDATA\Microsoft\WindowsApps\winget.exe"
-!define OBS_STEPS "To use Akuku in Discord, Meet or Zoom:$\r$\n1. Open OBS Studio and add a Window Capture of the Akuku window.$\r$\n2. Click Start Virtual Camera.$\r$\n3. In your call, pick the camera OBS Virtual Camera."
+!define CAMERA "Software\Classes\CLSID\${CAMERA_CLSID}"
+!define CAMERA_INSTANCE "Software\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\${CAMERA_CLSID}"
 Name "Akuku"
 Caption "Akuku ${VERSION}"
 OutFile "${OUT}"
@@ -32,6 +32,11 @@ Section
   Pop $0
   Sleep 300
   SetOutPath "$INSTDIR"
+  Delete "$INSTDIR\*.old"
+  ${If} ${FileExists} "$INSTDIR\akuku-camera.dll"
+    System::Call 'kernel32::GetTickCount()i.r0'
+    Rename "$INSTDIR\akuku-camera.dll" "$INSTDIR\akuku-camera-$0.old"
+  ${EndIf}
   File /r /x READ-ME-FIRST.txt "${SRC}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Akuku.lnk" "$INSTDIR\akuku.exe"
@@ -48,38 +53,19 @@ Section
   WriteRegDWORD HKCU "${UNINST}" EstimatedSize $0
   WriteRegDWORD HKCU "${UNINST}" NoModify 1
   WriteRegDWORD HKCU "${UNINST}" NoRepair 1
+  DeleteRegValue HKCU "Software\Akuku" ObsOffered
+  DeleteRegKey /ifempty HKCU "Software\Akuku"
+  SetRegView 64
+  WriteRegStr HKCU "${CAMERA}" "" "Akuku"
+  WriteRegStr HKCU "${CAMERA}\InprocServer32" "" "$INSTDIR\akuku-camera.dll"
+  WriteRegStr HKCU "${CAMERA}\InprocServer32" ThreadingModel "Both"
+  WriteRegStr HKCU "${CAMERA_INSTANCE}" FriendlyName "Akuku"
+  WriteRegStr HKCU "${CAMERA_INSTANCE}" CLSID "${CAMERA_CLSID}"
+  SetRegView 32
 SectionEnd
 
-Function OfferObs
-  ReadRegDWORD $0 HKCU "Software\Akuku" ObsOffered
-  ${If} $0 == 1
-    Return
-  ${EndIf}
-  SetRegView 64
-  ReadRegStr $0 HKLM "SOFTWARE\OBS Studio" ""
-  ReadRegStr $1 HKCR "CLSID\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}" ""
-  SetRegView 32
-  ${If} "$0$1" != ""
-    Return
-  ${EndIf}
-  WriteRegDWORD HKCU "Software\Akuku" ObsOffered 1
-  ${IfNot} ${Cmd} `MessageBox MB_YESNO|MB_ICONQUESTION "Akuku is installed.$\r$\n$\r$\nTo use your phone as a webcam in Discord, Meet or Zoom, Windows also needs the free OBS Studio, which adds the OBS Virtual Camera. Without it the picture shows only in the Akuku window.$\r$\n$\r$\nInstall OBS Studio now? Windows will ask for permission." IDYES`
-    Return
-  ${EndIf}
-  ${If} ${FileExists} "${WINGET}"
-    ExecWait '"${WINGET}" install --id OBSProject.OBSStudio --exact --silent --accept-package-agreements --accept-source-agreements' $0
-    ${If} $0 == 0
-      MessageBox MB_OK|MB_ICONINFORMATION "OBS Studio is installed.$\r$\n$\r$\n${OBS_STEPS}"
-      Return
-    ${EndIf}
-  ${EndIf}
-  MessageBox MB_OK|MB_ICONINFORMATION "OBS Studio could not be installed automatically, so its download page opens now. Install it from there.$\r$\n$\r$\n${OBS_STEPS}"
-  ExecShell open "https://obsproject.com/download"
-FunctionEnd
-
 Function .onInstSuccess
-  IfSilent +3
-  Call OfferObs
+  IfSilent +2
   Exec '"$INSTDIR\akuku.exe"'
 FunctionEnd
 
@@ -89,6 +75,10 @@ Section Uninstall
   Sleep 300
   Delete "$SMPROGRAMS\Akuku.lnk"
   Delete "$DESKTOP\Akuku.lnk"
-  RMDir /r "$INSTDIR"
+  SetRegView 64
+  DeleteRegKey HKCU "${CAMERA_INSTANCE}"
+  DeleteRegKey HKCU "${CAMERA}"
+  SetRegView 32
+  RMDir /r /REBOOTOK "$INSTDIR"
   DeleteRegKey HKCU "${UNINST}"
 SectionEnd

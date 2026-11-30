@@ -7,9 +7,9 @@ Akuku - test version for Windows 10/11 (64-bit)
 4. Scan the QR code with your phone (same Wi-Fi) and allow the camera.
    That's it. No app, no account, no cable.
 
-Use it as a webcam (Discord, Meet, Zoom): install OBS (https://obsproject.com),
-add "Window Capture" of this window, click "Start Virtual Camera",
-then choose "OBS Virtual Camera" in your call.
+Use it as a webcam (Discord, Meet, Zoom, Teams, OBS): install Akuku with
+AkukuSetup.exe from https://filiposki54.github.io/akuku/ instead of this zip.
+It adds a camera named "Akuku" that you pick in your call.
 
 The phone connects to the computer directly; the video is not sent to any server.
 Opening the phone page needs internet access.
