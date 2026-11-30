@@ -7,30 +7,32 @@ computer over your own Wi-Fi.
 
 > Early test version. Works on Linux; on Windows 11 tested only in a virtual machine; macOS is untested.
 
-## Start
+## Install
 
-1. Install Akuku. It opens by itself when done.
-   - **Windows:** download **[AkukuSetup.exe](../../releases/latest/download/AkukuSetup.exe)** and open it.
-   - **Linux:** paste this in a terminal. It asks for your password once, to add the camera:
+**Windows:** download **[AkukuSetup.exe](../../releases/latest/download/AkukuSetup.exe)** and open it.
+Akuku is not signed yet, so Windows may show a blue “Windows protected your PC” box: click
+*More info*, then *Run anyway*. When the firewall asks, click *Allow*. The installer adds Akuku to the
+Start menu and the desktop, and offers to install OBS Studio, which Windows needs to use Akuku in calls.
 
-     ```
-     curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh
-     ```
-2. Scan the QR code with your phone (same Wi-Fi network).
-3. Allow the camera. Done.
+**Linux:** paste this in a terminal. It asks for your password once, to add the webcam driver.
+Paste it again later to update.
+
+```
+curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh
+```
+
+Akuku opens by itself when the install is done. Scan the QR code with your phone (same Wi-Fi network)
+and allow the camera.
 
 | | Linux | Windows | macOS |
 | --- | --- | --- | --- |
 | Preview window | ✅ | ✅ | untested |
-| Webcam in Discord, Meet, OBS | ✅ built in | with [OBS Virtual Camera](https://obsproject.com) | with OBS |
+| Webcam in Discord, Meet, OBS | ✅ built in | with OBS Virtual Camera (the installer offers it) | with OBS |
 | Phone as a microphone | ✅ | — | — |
 | Wi-Fi, no cable | ✅ | ✅ (tested with a simulated phone) | untested |
 | USB cable, 60 fps and 4K (Android) | ✅ | needs adb + scrcpy, untested | untested |
 
 Developed and tested with Chrome on Android. Other phones and browsers may work but are untested.
-
-**Windows warning?** The program is not signed yet: *More info → Run anyway*.
-When the firewall asks, click *Allow*.
 
 ## Private by design
 

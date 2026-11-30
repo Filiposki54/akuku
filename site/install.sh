@@ -9,11 +9,39 @@ BIN=$HOME/.local/bin
 DESKTOP=$DATA/applications/akuku.desktop
 PAGE=https://filiposki54.github.io/akuku/
 
+tmp=""
+keepalive=""
+explained=""
+
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
-fail() { printf '\033[1;31mAkuku: %s\033[0m\n' "$*" >&2; exit 1; }
+fail() { explained=1; printf '\033[1;31mAkuku: %s\033[0m\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
 interactive() { if (: </dev/tty) 2>/dev/null; then "$@" </dev/tty; else "$@" </dev/null; fi; }
+
+finish() {
+  status=$?
+  [ -z "$keepalive" ] || kill "$keepalive" 2>/dev/null || true
+  [ -z "$tmp" ] || rm -rf "$tmp"
+  if [ "$status" -ne 0 ] && [ -z "$explained" ]; then
+    printf '\033[1;31mAkuku: setup stopped because the step above failed.\033[0m\n' >&2
+    printf '    Check your internet connection and paste the command again; that is safe.\n' >&2
+    printf '    If it keeps failing, copy the messages above into an issue: https://github.com/%s/issues\n' "$REPO" >&2
+  fi
+}
+trap finish EXIT
+trap 'explained=1; exit 130' INT TERM
+
+as_root() {
+  if [ -z "$keepalive" ]; then
+    has sudo || fail "this step needs administrator rights, but sudo is missing. Install sudo, or ask the computer's administrator to run this command."
+    say "Akuku needs your password once, to add the webcam driver and open the firewall"
+    interactive sudo -v || fail "sudo did not accept the password, or your account may not use sudo. Ask the computer's administrator for help."
+    (while sleep 50; do sudo -n -v 2>/dev/null || exit; done) </dev/null >/dev/null 2>&1 &
+    keepalive=$!
+  fi
+  sudo "$@"
+}
 
 uninstall() {
   pkill -x akuku 2>/dev/null || true
@@ -25,44 +53,64 @@ uninstall() {
   note "Port 8443 stays open in your firewall; close it there if you like."
 }
 
+apt() { interactive as_root apt-get -o DPkg::Lock::Timeout=300 "$@"; }
+
 install_module() {
   say "Installing the virtual camera (v4l2loopback), this may take a minute"
   if has pacman; then
     set -- dkms
     kernel=$(pacman -Qoq "/usr/lib/modules/$(uname -r)/vmlinuz" 2>/dev/null || true)
     if [ -n "$kernel" ]; then set -- "$@" "$kernel-headers"; fi
-    interactive sudo pacman -S --needed --noconfirm "$@" v4l2loopback-dkms
+    interactive as_root pacman -S --needed --noconfirm "$@" v4l2loopback-dkms
   elif has apt-get; then
-    interactive sudo apt-get update -qq
-    interactive sudo apt-get install -y "linux-headers-$(uname -r)" v4l2loopback-dkms ||
-      interactive sudo apt-get install -y v4l2loopback-dkms ||
-      fail "could not install v4l2loopback-dkms, see the messages above"
+    apt update -qq || true
+    set -- v4l2loopback-dkms
+    headers=linux-headers-$(uname -r)
+    if apt-cache show "$headers" >/dev/null 2>&1; then set -- "$headers" "$@"; fi
+    apt install -y "$@" && return
+    if dpkg -s v4l2loopback-dkms >/dev/null 2>&1; then
+      note "Removing the camera driver package that did not build, so your system stays clean"
+      interactive as_root dpkg --purge v4l2loopback-dkms >/dev/null || true
+    fi
+    return 1
   elif has dnf; then
-    interactive sudo dnf install -y akmod-v4l2loopback ||
-      fail "the camera module needs RPM Fusion on Fedora: https://rpmfusion.org/Configuration, then run this again"
-    interactive sudo akmods --force || true
+    interactive as_root dnf install -y akmod-v4l2loopback || {
+      note "On Fedora the camera driver comes from RPM Fusion: https://rpmfusion.org/Configuration"
+      return 1
+    }
+    interactive as_root akmods --force || true
   elif has zypper; then
-    interactive sudo zypper --non-interactive install v4l2loopback-kmp-default
+    interactive as_root zypper --non-interactive install v4l2loopback-kmp-default
   else
-    fail "unknown Linux distribution. Install v4l2loopback with your package manager, then run this again"
+    note "This Linux is not one Akuku knows. Install v4l2loopback with your package manager."
+    return 1
   fi
 }
 
 setup_camera() {
-  modinfo v4l2loopback >/dev/null 2>&1 || install_module
+  modinfo v4l2loopback >/dev/null 2>&1 || install_module || true
+  if ! modinfo v4l2loopback >/dev/null 2>&1; then
+    note "The webcam driver could not be set up for this Linux kernel, so other apps cannot see Akuku yet."
+    note "Akuku still works: the picture shows in the Akuku window."
+    note "After your next system update, paste the command again to retry."
+    return
+  fi
+  if [ ! -d /etc/modprobe.d ] || [ ! -d /etc/modules-load.d ]; then
+    as_root mkdir -p /etc/modprobe.d /etc/modules-load.d
+  fi
   if [ ! -e /sys/module/v4l2loopback ]; then
     if ! grep -qs v4l2loopback /etc/modprobe.d/*.conf; then
       echo 'options v4l2loopback devices=1 card_label="Akuku" exclusive_caps=1' |
-        sudo tee /etc/modprobe.d/akuku.conf >/dev/null
+        as_root tee /etc/modprobe.d/akuku.conf >/dev/null
     fi
-    sudo modprobe v4l2loopback || {
-      note "The camera module did not load. With Secure Boot on, the module must be signed:"
-      note "reboot, choose \"Enroll MOK\" and type the password you set during setup."
+    as_root modprobe v4l2loopback || {
+      note "The camera driver did not load. With Secure Boot on, the driver must be signed:"
+      note "restart, choose \"Enroll MOK\" and type the password you set during setup."
       note "Until then the picture shows only in the Akuku window."
     }
   fi
   if ! grep -qs v4l2loopback /etc/modules-load.d/*.conf; then
-    echo v4l2loopback | sudo tee /etc/modules-load.d/akuku.conf >/dev/null
+    echo v4l2loopback | as_root tee /etc/modules-load.d/akuku.conf >/dev/null
   fi
 }
 
@@ -74,26 +122,36 @@ open_firewall() {
       return
     fi
     say "Opening port 8443 in the firewall (ufw) for the phone"
-    sudo ufw allow 8443 comment Akuku >/dev/null
+    as_root ufw allow 8443 comment Akuku >/dev/null
   elif systemctl is-active -q firewalld 2>/dev/null; then
     firewall-cmd -q --query-port=8443/udp 2>/dev/null && return
     say "Opening port 8443 in the firewall (firewalld) for the phone"
-    sudo firewall-cmd -q --permanent --add-port=8443/tcp --add-port=8443/udp
-    sudo firewall-cmd -q --reload
+    as_root firewall-cmd -q --permanent --add-port=8443/tcp --add-port=8443/udp
+    as_root firewall-cmd -q --reload
   fi
 }
 
-install_app() {
+download_app() {
   say "Downloading Akuku"
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
-  curl -fL --progress-bar -o "$tmp/akuku.tar.gz" "$URL"
-  sum=$(curl -fsSL "$URL.sha256" | cut -d' ' -f1)
-  echo "$sum  $tmp/akuku.tar.gz" | sha256sum -c --quiet - || fail "the download is damaged, run this again"
+  code=$(curl -L --progress-bar -o "$tmp/akuku.tar.gz" -w '%{http_code}' "$URL") ||
+    fail "could not download Akuku. Check your internet connection and paste the command again."
+  case $code in
+    404) fail "the newest Akuku release has no Linux download yet. Please try again later, or see $PAGE" ;;
+    [45]??) fail "the download server answered with error $code. Please try again in a few minutes." ;;
+  esac
+  sum=$(curl -fsSL "$URL.sha256") ||
+    fail "could not download the checksum. Check your internet connection and paste the command again."
+  sum=${sum%% *}
+  echo "$sum  $tmp/akuku.tar.gz" | sha256sum -c --quiet - >/dev/null 2>&1 ||
+    fail "the download is damaged. Paste the command again."
   tar -xzf "$tmp/akuku.tar.gz" -C "$tmp"
-  [ -x "$tmp/akuku/akuku" ] || fail "the download is damaged, run this again"
+  [ -x "$tmp/akuku/akuku" ] || fail "the download is damaged. Paste the command again."
   "$tmp/akuku/akuku" --help >/dev/null 2>&1 || [ $? -eq 2 ] ||
     fail "Akuku cannot run on this system. It needs a Linux from 2022 or newer (glibc 2.35)."
+}
+
+install_app() {
   if pkill -x akuku 2>/dev/null; then sleep 1; fi
   mkdir -p "$DATA" "$BIN" "$(dirname "$DESKTOP")"
   rm -rf "$APP.old"
@@ -121,9 +179,11 @@ main() {
   fi
   [ "$(id -u)" -ne 0 ] || fail "run it as your normal user, without sudo. It asks for your password when needed."
   if [ "${1:-}" = --uninstall ]; then uninstall; return; fi
-  has curl || fail "curl is missing"
-  has sudo || fail "sudo is missing"
-  say "Akuku setup. Your password may be needed for the camera and the firewall."
+  for tool in curl tar sha256sum; do
+    has "$tool" || fail "the program \"$tool\" is missing. Install it with your package manager, then paste the command again."
+  done
+  if [ -x "$APP/akuku" ]; then say "Updating Akuku"; else say "Installing Akuku"; fi
+  download_app
   setup_camera
   open_firewall
   install_app

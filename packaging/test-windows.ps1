@@ -8,11 +8,18 @@ function Log($s) { $s | Out-File $log -Append -Encoding utf8 }
 
 Get-Process akuku -ErrorAction SilentlyContinue | Stop-Process -Force
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-Expand-Archive (Join-Path $dir 'akuku-windows-x64.zip') $work -Force
 New-Item -ItemType Directory "$work\cam" -Force | Out-Null
 Copy-Item (Join-Path $dir 'akuku-phone.html') "$work\cam\index.html"
 $exe = Join-Path $work 'akuku\akuku.exe'
+$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Akuku.lnk'
+$uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku'
 Log "windows: $([Environment]::OSVersion.Version)"
+$i = Start-Process (Join-Path $dir 'AkukuSetup.exe') -ArgumentList '/S',"/D=$work\akuku" -Wait -PassThru
+$ver = (Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue).DisplayVersion
+Log "installer: exit=$($i.ExitCode) start_menu=$(Test-Path $menu) registered_version=$ver"
+if ($i.ExitCode -ne 0) { $fail.Add("installer exit code $($i.ExitCode)") }
+if (-not (Test-Path $menu)) { $fail.Add('no Start menu shortcut') }
+if (-not $ver) { $fail.Add('not registered in Apps and features') }
 Log "files: $((Get-ChildItem (Split-Path $exe) -Name) -join ' ')"
 
 $p = Start-Process $exe -PassThru -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
@@ -75,5 +82,9 @@ Start-Sleep 2
 Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $e -and $_.StartTime -ge $e.StartTime } | Stop-Process -Force -ErrorAction SilentlyContinue
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 Log "stderr: $(Get-Content "$work\err.txt" -Raw -ErrorAction SilentlyContinue)"
+Start-Process "$work\akuku\uninstall.exe" -ArgumentList '/S' -Wait
+for ($n = 0; $n -lt 20 -and ((Test-Path $exe) -or (Test-Path $menu) -or (Test-Path $uninstKey)); $n++) { Start-Sleep 1 }
+Log "uninstall: removed=$(-not (Test-Path $exe)) start_menu=$(Test-Path $menu) registered=$(Test-Path $uninstKey)"
+if ((Test-Path $exe) -or (Test-Path $menu) -or (Test-Path $uninstKey)) { $fail.Add('uninstall left Akuku behind') }
 if ($fail.Count) { Log "RESULT: FAIL: $($fail -join '; ')" } else { Log 'RESULT: PASS' }
 Log 'done'

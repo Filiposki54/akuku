@@ -54,7 +54,7 @@ Only when Filip asks for one.
 1. In a PR, bump `version` in `Cargo.toml` and run `cargo update -p akuku` (CI builds with `--locked`).
 2. After Filip merges it, tag that merge commit: `git tag vX.Y.Z <merge-sha> && git push origin vX.Y.Z`. Never run `gh release create` yourself. CI makes the draft.
 3. Wait for the tag's `release` job to finish and for `gh release view vX.Y.Z` to show the draft.
-4. Run `packaging/test-windows.sh vX.Y.Z`. It runs the release's Windows zip in Filip's local Windows VM with a fake camera over WebRTC, and exits non-zero unless the result is `RESULT: PASS`. Prepend the verdict, the commit SHA and the time to the draft's notes: read the body, prepend, then `gh release edit vX.Y.Z --notes-file <file>`.
+4. Run `packaging/test-windows.sh vX.Y.Z`. It installs the release's AkukuSetup.exe in Filip's local Windows VM with a fake camera over WebRTC, and exits non-zero unless the result is `RESULT: PASS`. Prepend the verdict, the commit SHA and the time to the draft's notes: read the body, prepend, then `gh release edit vX.Y.Z --notes-file <file>`.
 5. Ask Filip to test with his phone and publish the draft.
 
 Versions are `0.MINOR.PATCH`. A new feature bumps MINOR. A fix-only release bumps PATCH.
