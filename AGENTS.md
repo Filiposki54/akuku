@@ -7,6 +7,8 @@ Filip has asked for every change to this repository to go through a branch and a
 - Open PRs with `gh pr create` (or the `file-pr` skill if you have it). Watch CI and answer comments (`babysit-pr` and `leaving-pr-comments` if you have them).
 - Before opening the PR, get a review from an AI provider other than the one that wrote the change. For pairing, TLS or WebRTC changes, get three reviews from three providers (`council` if you have it). Put each reviewer's provider and model, score and a one-line summary in the PR description.
 - If a check fails for a reason unrelated to the change (for example the Arch image), rerun it once and tell Filip.
+- This repo is public. Never write machine-local paths, usernames, pairing tokens or address-bar URLs in PR bodies, comments, commits or gists.
+- Crop proof screenshots to the Akuku window and the phone page. Host them in the PR body; do not commit them. If a shot shows a path, username or address bar, black it out or retake it yourself; do not ask Filip to.
 
 ## Windows test
 
