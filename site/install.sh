@@ -87,7 +87,9 @@ setup_camera() {
     note "Akuku still works and shows the picture in its window. After a restart, paste the command again."
     return
   fi
-  [ -d /etc/modprobe.d ] && [ -d /etc/modules-load.d ] || as_root mkdir -p /etc/modprobe.d /etc/modules-load.d
+  if [ ! -d /etc/modprobe.d ] || [ ! -d /etc/modules-load.d ]; then
+    as_root mkdir -p /etc/modprobe.d /etc/modules-load.d
+  fi
   if [ ! -e /sys/module/v4l2loopback ]; then
     if ! grep -qs v4l2loopback /etc/modprobe.d/*.conf; then
       echo 'options v4l2loopback devices=1 card_label="Akuku" exclusive_caps=1' |
