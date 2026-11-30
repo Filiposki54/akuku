@@ -60,6 +60,8 @@ jobs:
           tar -xzf dist/akuku-linux-x64.tar.gz -C "$RUNNER_TEMP"
           ! ldd "$RUNNER_TEMP/akuku/akuku" | grep "not found"
           "$RUNNER_TEMP/akuku/akuku" --help || [ $? -eq 2 ]
+      - run: packaging/test-install.sh ubuntu:22.04 dist/akuku-linux-x64.tar.gz
+      - run: packaging/test-install.sh archlinux:latest dist/akuku-linux-x64.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux
@@ -79,6 +81,10 @@ jobs:
           [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $v" >&2; exit 1; }
       - run: |
           gh run download "$GITHUB_RUN_ID" --dir dist
-          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes dist/windows/* dist/linux/*
+          assets="dist/windows/AkukuSetup.exe dist/linux/akuku-linux-x64.tar.gz dist/windows/akuku-windows-x64.zip"
+          for f in $assets; do
+            for g in "$f" "$f.sha256"; do [ -s "$g" ] || { echo "release asset $g is missing" >&2; exit 1; }; done
+          done
+          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes $(for f in $assets; do echo "$f $f.sha256"; done)
         env:
           GH_TOKEN: ${{ github.token }}
