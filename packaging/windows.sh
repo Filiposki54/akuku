@@ -43,5 +43,5 @@ if grep -aqF "$HOME/" "$D/$EXE.exe"; then echo "build path leaked into the progr
 python3 -c 'import shutil,sys; shutil.make_archive(sys.argv[1],"zip",sys.argv[2],sys.argv[3])' "$OUT/$EXE-windows-x64" "$(dirname "$D")" "$EXE"
 (cd "$OUT" && sha256sum "$EXE-windows-x64.zip" | tee "$EXE-windows-x64.zip.sha256")
 VERSION=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)
-"${MAKENSIS:-makensis}" -V2 -DSRC="$D" -DVERSION="$VERSION" -DOUT="$OUT/AkukuSetup.exe" packaging/akuku.nsi
+"${MAKENSIS:-makensis}" -V3 -DSRC="$D" -DVERSION="$VERSION" -DOUT="$OUT/AkukuSetup.exe" packaging/akuku.nsi
 (cd "$OUT" && sha256sum AkukuSetup.exe | tee AkukuSetup.exe.sha256)

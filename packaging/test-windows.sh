@@ -10,7 +10,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 if [[ $1 == v* ]]; then
-  gh release download "$1" --repo "$REPO" --pattern 'akuku-windows-x64.zip' --dir "$TMP"
+  gh release download "$1" --repo "$REPO" --pattern 'AkukuSetup.exe' --dir "$TMP"
   SHA=$(gh api "repos/$REPO/commits/$1" -q .sha)
 else
   gh run download "$1" --repo "$REPO" --name windows --dir "$TMP"
@@ -21,7 +21,7 @@ gh api "repos/$REPO/contents/src/phone.html?ref=$SHA" -H 'Accept: application/vn
 SESSIONS=$(ssh "$HOST" 'quser') || { echo "RESULT: FAIL: VM unreachable over ssh ($HOST)"; exit 1; }
 grep -q ' Active ' <<<"$SESSIONS" || { echo "RESULT: FAIL: no active desktop session in the VM (log in once)"; exit 1; }
 
-cp "$TMP/akuku-windows-x64.zip" "$TMP/akuku-phone.html" packaging/test-windows.ps1 "$SHARE/" 2>/dev/null || { echo "RESULT: FAIL: could not copy the build into the VM share"; exit 1; }
+cp "$TMP/AkukuSetup.exe" "$TMP/akuku-phone.html" packaging/test-windows.ps1 "$SHARE/" 2>/dev/null || { echo "RESULT: FAIL: could not copy the build into the VM share"; exit 1; }
 rm -f "$SHARE"/test-windows.txt "$SHARE"/test-windows-*.png 2>/dev/null || { echo "RESULT: FAIL: could not clear the old result in the VM share"; exit 1; }
 
 PS="\$ProgressPreference = 'SilentlyContinue'
