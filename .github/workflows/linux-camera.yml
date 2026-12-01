@@ -40,7 +40,7 @@ jobs:
               v=$(apt-cache policy "$p" | sed -n 's/^  Candidate: //p')
               curl -fsSL --retry 5 -o "$p.deb" "https://launchpad.net/ubuntu/+archive/primary/+files/${p}_${v}_amd64.deb"
             done
-            sudo apt-get install -y ./*.deb
+            sudo dpkg -i ./*.deb
           fi
           v4l2-ctl --version
       - run: packaging/linux.sh dist
