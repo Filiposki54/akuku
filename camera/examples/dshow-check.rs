@@ -39,7 +39,7 @@ mod windows_main {
     use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, S_OK};
     use windows::Win32::Media::DirectShow::{
         AMPROPERTY_PIN_CATEGORY, IAMStreamConfig, IBaseFilter, ICreateDevEnum, IGraphBuilder, IMediaControl, IPin,
-        PIN_DIRECTION, PINDIR_INPUT, PINDIR_OUTPUT, VIDEO_STREAM_CONFIG_CAPS,
+        PIN_DIRECTION, PINDIR_INPUT, PINDIR_OUTPUT, VFW_S_CANT_CUE, VIDEO_STREAM_CONFIG_CAPS,
     };
     use windows::Win32::Media::KernelStreaming::IKsPropertySet;
     use windows::Win32::Media::MediaFoundation::{
@@ -362,10 +362,24 @@ mod windows_main {
             self.counter.received.lock().unwrap_or_else(|e| e.into_inner())
         }
 
+        /// Pauses the running graph, as an app pausing its preview does, and returns the
+        /// graph's `GetState` result, which a live source makes `VFW_S_CANT_CUE`.
+        fn pause(&self) -> Result<HRESULT> {
+            unsafe { self.control.Pause()? };
+            let mut state = 0;
+            let get_state = self.control.vtable().GetState;
+            Ok(unsafe { get_state(self.control.as_raw(), 2000, &mut state) })
+        }
+
         /// Stops the graph and says whether it delivered the expected picture at the asked rate.
         fn finish(&self, expect: &str, seconds: f64, save: Option<&Path>) -> Result<bool> {
-            unsafe { self.control.Stop()? };
             let r = self.received();
+            let frames = r.frames;
+            drop(r);
+            let paused = self.pause()?;
+            unsafe { self.control.Stop()? };
+            let mut r = self.received();
+            r.frames = frames;
             let spec = self.spec;
             let (w, h) = (spec.width as usize, spec.height as usize);
             let span = match (r.first, r.last) {
@@ -374,6 +388,9 @@ mod windows_main {
             };
             let fps = if span > 0.0 { (r.frames - 1) as f64 / span } else { 0.0 };
             let mut problems = Vec::new();
+            if paused != VFW_S_CANT_CUE {
+                problems.push(format!("paused graph reports {paused:?}, not VFW_S_CANT_CUE"));
+            }
             if r.frames < (spec.fps as f64 * seconds * 0.6) as u32 {
                 problems.push(format!("only {} frames", r.frames));
             }

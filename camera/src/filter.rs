@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 use std::mem::{ManuallyDrop, size_of};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -256,8 +256,18 @@ struct Agile<T>(T);
 unsafe impl<T> Send for Agile<T> {}
 unsafe impl<T> Sync for Agile<T> {}
 
+/// What the filter tells its streaming thread. Pausing only closes `running`: a paused
+/// renderer holds the thread inside `Receive` until the graph runs or stops, so waiting
+/// for the thread in `Pause` would deadlock. The thread is joined in `Stop`, after the
+/// graph has stopped everything downstream.
+struct Gate {
+    stop: AtomicBool,
+    running: AtomicBool,
+    start: AtomicI64,
+}
+
 struct Stream {
-    stop: Arc<AtomicBool>,
+    gate: Arc<Gate>,
     allocator: IMemAllocator,
     thread: JoinHandle<()>,
 }
@@ -265,35 +275,45 @@ struct Stream {
 impl Stream {
     fn start(link: &Link, clock: Option<IReferenceClock>, start: i64) -> Result<Stream> {
         unsafe { link.allocator.Commit()? };
-        let stop = Arc::new(AtomicBool::new(false));
-        let job = Agile((link.input.clone(), link.allocator.clone(), clock, stop.clone()));
+        let gate = Arc::new(Gate { stop: AtomicBool::new(false), running: AtomicBool::new(true), start: AtomicI64::new(start) });
+        let job = Agile((link.input.clone(), link.allocator.clone(), clock, gate.clone()));
         let format = link.format;
         let thread = thread::Builder::new()
             .name("akuku-camera".into())
             .spawn(move || {
                 let job = job;
-                let Agile((input, allocator, clock, stop)) = job;
+                let Agile((input, allocator, clock, gate)) = job;
                 unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok() };
-                Stream::run(&input, &allocator, clock.as_ref(), start, format, &stop);
+                Stream::run(&input, &allocator, clock.as_ref(), format, &gate);
                 unsafe { CoUninitialize() };
             })
             .map_err(|_| Error::from(E_OUTOFMEMORY))?;
-        Ok(Stream { stop, allocator: link.allocator.clone(), thread })
+        Ok(Stream { gate, allocator: link.allocator.clone(), thread })
     }
 
-    fn run(
-        input: &IMemInputPin,
-        allocator: &IMemAllocator,
-        clock: Option<&IReferenceClock>,
-        start: i64,
-        format: Format,
-        stop: &AtomicBool,
-    ) {
+    fn pause(&self) {
+        self.gate.running.store(false, Ordering::Relaxed);
+    }
+
+    /// Runs again from `start`, unless the thread has ended (downstream refused a sample).
+    fn resume(&self, start: i64) -> bool {
+        self.gate.start.store(start, Ordering::Relaxed);
+        self.gate.running.store(true, Ordering::Relaxed);
+        !self.thread.is_finished()
+    }
+
+    fn run(input: &IMemInputPin, allocator: &IMemAllocator, clock: Option<&IReferenceClock>, format: Format, gate: &Gate) {
         let mut source = Source::new(format);
         let interval = Duration::from_nanos(format.interval as u64 * 100);
         let mut due = Instant::now();
         let mut count = 0i64;
-        while !stop.load(Ordering::Relaxed) {
+        while !gate.stop.load(Ordering::Relaxed) {
+            if !gate.running.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(5));
+                due = Instant::now();
+                continue;
+            }
+            let start = gate.start.load(Ordering::Relaxed);
             let mut sample = None;
             if unsafe { allocator.GetBuffer(&mut sample, None, None, 0) }.is_err() {
                 return;
@@ -331,7 +351,7 @@ impl Stream {
     }
 
     fn stop(self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.gate.stop.store(true, Ordering::Relaxed);
         unsafe { self.allocator.Decommit().ok() };
         self.thread.join().ok();
     }
@@ -526,14 +546,22 @@ impl IMediaFilter_Impl for Filter_Impl {
     }
 
     fn Pause(&self) -> Result<()> {
-        self.core.stop_stream();
-        self.core.state().mode = State_Paused;
+        let mut s = self.core.state();
+        if let Some(stream) = &s.stream {
+            stream.pause();
+        }
+        s.mode = State_Paused;
         Ok(())
     }
 
     fn Run(&self, start: i64) -> Result<()> {
         let mut s = self.core.state();
         s.mode = State_Running;
+        if let Some(stream) = s.stream.take_if(|stream| !stream.resume(start)) {
+            drop(s);
+            stream.stop();
+            s = self.core.state();
+        }
         if s.stream.is_none()
             && let Some(link) = &s.link
         {
