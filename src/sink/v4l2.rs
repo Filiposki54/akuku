@@ -9,6 +9,8 @@ use crate::shared::Shared;
 
 const LABEL: &str = "Akuku";
 const FPS: u32 = 60;
+const MAX_WIDTH: u32 = 3840;
+const MAX_HEIGHT: u32 = 2160;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -131,7 +133,31 @@ impl Loopback {
         caps & (CAP_VIDEO_CAPTURE | CAP_VIDEO_OUTPUT) == CAP_VIDEO_CAPTURE | CAP_VIDEO_OUTPUT
     }
 
+    fn validate_format(pix: &PixFormat) -> io::Result<(u32, u32)> {
+        if pix.pixelformat != YUYV {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "device did not accept YUYV"));
+        }
+        if pix.width == 0 || pix.height == 0 || pix.width > MAX_WIDTH || pix.height > MAX_HEIGHT || !pix.width.is_multiple_of(2) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "device returned invalid dimensions"));
+        }
+        let min_bytes = pix
+            .width
+            .checked_mul(pix.height)
+            .and_then(|n| n.checked_mul(2))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "device dimensions overflow"))?;
+        if pix.sizeimage < min_bytes {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "device returned undersized frame buffer"));
+        }
+        Ok((pix.width, pix.height))
+    }
+
     fn open(path: &str, width: u32, height: u32) -> io::Result<Self> {
+        let bytesperline = width
+            .checked_mul(2)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "frame width overflow"))?;
+        let sizeimage = bytesperline
+            .checked_mul(height)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "frame size overflow"))?;
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         let all_caps = Self::capability(&file).is_ok_and(|cap| Self::announces_all_caps(&cap));
         let mut format = Format {
@@ -143,8 +169,8 @@ impl Loopback {
             height,
             pixelformat: YUYV,
             field: FIELD_NONE,
-            bytesperline: width * 2,
-            sizeimage: width * height * 2,
+            bytesperline,
+            sizeimage,
             colorspace: COLORSPACE_SRGB,
             priv_: 0,
             flags: 0,
@@ -156,7 +182,7 @@ impl Loopback {
         if rc < 0 {
             return Err(io::Error::last_os_error());
         }
-        let size = unsafe { (format.fmt.pix.width, format.fmt.pix.height) };
+        let size = Self::validate_format(unsafe { &format.fmt.pix })?;
         let mut parm = StreamParm {
             kind: BUF_TYPE_VIDEO_OUTPUT,
             capability: 0,
@@ -191,7 +217,7 @@ impl Sink {
             height,
             device,
             camera: None,
-            yuyv: vec![0u8; (width * height * 2) as usize],
+            yuyv: vec![0u8; (width as usize) * (height as usize) * 2],
             next_open: Instant::now(),
             warned: false,
         }
@@ -203,7 +229,7 @@ impl Sink {
 
     pub fn resize(&mut self, (width, height): (u32, u32)) {
         (self.width, self.height) = (width, height);
-        self.yuyv = vec![0u8; (width * height * 2) as usize];
+        self.yuyv = vec![0u8; (width as usize) * (height as usize) * 2];
         self.camera = None;
         self.next_open = Instant::now();
         self.warned = false;
@@ -273,6 +299,9 @@ impl Sink {
 
     pub fn write(&mut self, pixels: &[u32], shared: &Shared, notify: &dyn Fn()) {
         let Some(cam) = self.camera.as_mut() else { return };
+        if pixels.len() != (self.width as usize) * (self.height as usize) {
+            return;
+        }
         Yuyv::convert(pixels, &mut self.yuyv);
         if let Err(e) = cam.write(&self.yuyv) {
             eprintln!("Writing to {} stopped: {e}", cam.path);
@@ -313,5 +342,35 @@ mod tests {
         assert!(!Loopback::announces_all_caps(&cap(CAP_DEVICE_CAPS | 3, CAP_VIDEO_OUTPUT)));
         assert!(!Loopback::announces_all_caps(&cap(CAP_DEVICE_CAPS | 3, CAP_VIDEO_CAPTURE)));
         assert!(Loopback::announces_all_caps(&cap(3, 0)));
+    }
+
+    fn pix(width: u32, height: u32, pixelformat: u32, sizeimage: u32) -> PixFormat {
+        PixFormat {
+            width,
+            height,
+            pixelformat,
+            field: FIELD_NONE,
+            bytesperline: width.saturating_mul(2),
+            sizeimage,
+            colorspace: COLORSPACE_SRGB,
+            priv_: 0,
+            flags: 0,
+            ycbcr_enc: 0,
+            quantization: 0,
+            xfer_func: 0,
+        }
+    }
+
+    #[test]
+    fn validate_format_checks_pixelformat_dimensions_and_sizeimage() {
+        assert_eq!(Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2)).unwrap(), (1280, 720));
+        assert_eq!(Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2 + 64)).unwrap(), (1280, 720));
+        assert!(Loopback::validate_format(&pix(1280, 720, u32::from_le_bytes(*b"MJPG"), 1280 * 720 * 2)).is_err());
+        assert!(Loopback::validate_format(&pix(0, 720, YUYV, 0)).is_err());
+        assert!(Loopback::validate_format(&pix(1280, 0, YUYV, 0)).is_err());
+        assert!(Loopback::validate_format(&pix(1281, 720, YUYV, 1281 * 720 * 2)).is_err());
+        assert!(Loopback::validate_format(&pix(4096, 2160, YUYV, 4096 * 2160 * 2)).is_err());
+        assert!(Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2 - 1)).is_err());
+        assert!(Loopback::validate_format(&pix(u32::MAX - 1, u32::MAX, YUYV, u32::MAX)).is_err());
     }
 }

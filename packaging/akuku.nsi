@@ -36,10 +36,10 @@ UninstPage uninstConfirm
 UninstPage instfiles
 
 Section
-  nsExec::Exec 'taskkill /IM akuku.exe /F'
+  SetOutPath "$INSTDIR"
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /IM akuku.exe /F'
   Pop $0
   Sleep 300
-  SetOutPath "$INSTDIR"
   Delete "$INSTDIR\*.old"
   System::Call 'kernel32::GetTickCount()i.r0'
   ${If} ${FileExists} "$INSTDIR\akuku-camera.dll"
@@ -86,9 +86,11 @@ Function .onInstSuccess
 FunctionEnd
 
 Section Uninstall
-  nsExec::Exec 'taskkill /IM akuku.exe /F'
+  SetOutPath "$INSTDIR"
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /IM akuku.exe /F'
   Pop $0
   Sleep 300
+  SetOutPath "$TEMP"
   Delete "$SMPROGRAMS\Akuku.lnk"
   Delete "$DESKTOP\Akuku.lnk"
   SetRegView 64

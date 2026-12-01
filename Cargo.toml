@@ -6,6 +6,7 @@ default-members = [".", "camera"]
 name = "akuku"
 version = "0.3.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 akuku-camera = { path = "camera" }

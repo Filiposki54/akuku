@@ -1,86 +1,251 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
-use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub const RATE: u32 = 48_000;
 pub const LABEL: &str = "Akuku microphone";
 const SOURCE: &str = "akuku_mic";
 const PIPE_BYTES: libc::c_int = 8192;
+const PACTL_TIMEOUT: Duration = Duration::from_secs(5);
+const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
 struct Mic {
     module: String,
-    fifo: Mutex<File>,
+    dir: PathBuf,
+    path: PathBuf,
+    fifo: File,
 }
 
-static MIC: OnceLock<Option<Mic>> = OnceLock::new();
+impl Mic {
+    fn pactl(args: &[&str]) -> Option<String> {
+        let mut cmd = crate::tools::command("pactl");
+        cmd.args(args);
+        let out = crate::tools::run_output(&mut cmd, PACTL_TIMEOUT).ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
 
-fn pactl(args: &[&str]) -> Option<String> {
-    let out = Command::new("pactl").args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    fn remove_stale() {
+        let Some(list) = Self::pactl(&["list", "modules", "short"]) else { return };
+        for line in list.lines().filter(|l| l.contains(&format!("source_name={SOURCE}"))) {
+            if let Some(id) = line.split_whitespace().next() {
+                Self::pactl(&["unload-module", id]);
+            }
+        }
+    }
+
+    fn runtime_base() -> PathBuf {
+        if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR")
+            && !dir.is_empty()
+            && !dir.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '\''))
+        {
+            let path = PathBuf::from(&dir);
+            if path.is_dir() {
+                return path;
+            }
+        }
+        std::env::temp_dir()
+    }
+
+    fn create_private_dir(base: &Path) -> Result<PathBuf, String> {
+        let rng = &rustls::crypto::ring::default_provider().secure_random;
+        for _ in 0..16 {
+            let mut bytes = [0u8; 8];
+            rng.fill(&mut bytes).map_err(|_| "no system randomness".to_string())?;
+            let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            let dir = base.join(format!("akuku-mic-{suffix}"));
+            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => {
+                    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+                        .map_err(|e| format!("could not secure microphone directory: {e}"))?;
+                    return Ok(dir);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("could not create microphone directory: {e}")),
+            }
+        }
+        Err("could not allocate a unique microphone directory".into())
+    }
+
+    fn create() -> Result<Self, String> {
+        Self::remove_stale();
+        let dir = Self::create_private_dir(&Self::runtime_base())?;
+        let path = dir.join("akuku-mic.fifo");
+        let path_str = path.to_str().ok_or_else(|| {
+            let _ = fs::remove_dir(&dir);
+            "non-UTF-8 microphone directory".to_string()
+        })?;
+        let Some(module) = Self::pactl(&[
+            "load-module",
+            "module-pipe-source",
+            &format!("source_name={SOURCE}"),
+            &format!("file={path_str}"),
+            "format=s16le",
+            &format!("rate={RATE}"),
+            "channels=1",
+            &format!("source_properties=\"device.description='{LABEL}' device.icon_name=audio-input-microphone\""),
+        ]) else {
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_dir(&dir);
+            return Err("PipeWire/pactl not found".into());
+        };
+        let module = module.trim().to_string();
+        let fifo = OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(&path)
+            .map_err(|e| {
+                Self::pactl(&["unload-module", &module]);
+                let _ = fs::remove_file(&path);
+                let _ = fs::remove_dir(&dir);
+                e.to_string()
+            })?;
+        unsafe { libc::fcntl(fifo.as_raw_fd(), libc::F_SETPIPE_SZ, PIPE_BYTES) };
+        Ok(Mic { module, dir, path, fifo })
+    }
+
+    fn close(self) {
+        let Mic { module, dir, path, fifo } = self;
+        drop(fifo);
+        Self::pactl(&["unload-module", &module]);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir(&dir);
+    }
 }
 
-fn remove_stale() {
-    let Some(list) = pactl(&["list", "modules", "short"]) else { return };
-    for line in list.lines().filter(|l| l.contains(&format!("source_name={SOURCE}"))) {
-        if let Some(id) = line.split_whitespace().next() {
-            pactl(&["unload-module", id]);
+struct AudioState {
+    initialized: bool,
+    stopped: bool,
+    recovering: bool,
+    mic: Option<Mic>,
+    retry_at: Option<Instant>,
+    backoff: Duration,
+    logged_error: bool,
+}
+
+impl AudioState {
+    const fn new() -> Self {
+        AudioState {
+            initialized: false,
+            stopped: false,
+            recovering: false,
+            mic: None,
+            retry_at: None,
+            backoff: INITIAL_BACKOFF,
+            logged_error: false,
+        }
+    }
+
+    fn next_backoff(current: Duration) -> Duration {
+        current.saturating_mul(2).min(MAX_BACKOFF)
+    }
+}
+
+static AUDIO: Mutex<AudioState> = Mutex::new(AudioState::new());
+
+pub fn init() {
+    {
+        let mut state = AUDIO.lock().unwrap();
+        if state.initialized || state.stopped {
+            return;
+        }
+        state.initialized = true;
+    }
+    let created = Mic::create();
+    let mut state = AUDIO.lock().unwrap();
+    if state.stopped {
+        drop(state);
+        if let Ok(mic) = created {
+            mic.close();
+        }
+        return;
+    }
+    match created {
+        Ok(mic) => {
+            println!("Audio: “{LABEL}” ready");
+            state.mic = Some(mic);
+        }
+        Err(e) => {
+            eprintln!("Audio: could not create the microphone ({e})");
         }
     }
 }
 
-fn create() -> Result<Mic, String> {
-    remove_stale();
-    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    let path = format!("{dir}/akuku-mic.fifo");
-    let module = pactl(&[
-        "load-module",
-        "module-pipe-source",
-        &format!("source_name={SOURCE}"),
-        &format!("file={path}"),
-        "format=s16le",
-        &format!("rate={RATE}"),
-        "channels=1",
-        &format!("source_properties=\"device.description='{LABEL}' device.icon_name=audio-input-microphone\""),
-    ])
-    .ok_or("PipeWire/pactl not found")?
-    .trim()
-    .to_string();
-    let fifo = OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&path)
-        .map_err(|e| {
-            pactl(&["unload-module", &module]);
-            e.to_string()
-        })?;
-    unsafe { libc::fcntl(fifo.as_raw_fd(), libc::F_SETPIPE_SZ, PIPE_BYTES) };
-    Ok(Mic { module, fifo: Mutex::new(fifo) })
-}
-
-pub fn init() {
-    MIC.get_or_init(|| match create() {
-        Ok(mic) => {
-            println!("Audio: “{LABEL}” ready");
-            Some(mic)
-        }
-        Err(e) => {
-            eprintln!("Audio: could not create the microphone ({e})");
-            None
-        }
-    });
-}
-
 pub fn write(pcm: &[u8]) {
-    let Some(Some(mic)) = MIC.get() else { return };
-    let mut fifo = mic.fifo.lock().unwrap();
-    for chunk in pcm[..pcm.len() & !1].chunks(4096) {
-        match fifo.write(chunk) {
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
-            Err(_) => return,
+    let mut state = AUDIO.lock().unwrap();
+    if state.stopped {
+        return;
+    }
+    if state.mic.is_none() {
+        if state.recovering || !state.retry_at.is_some_and(|at| Instant::now() >= at) {
+            return;
+        }
+        state.recovering = true;
+        drop(state);
+
+        let created = Mic::create();
+
+        state = AUDIO.lock().unwrap();
+        state.recovering = false;
+        if state.stopped {
+            drop(state);
+            if let Ok(mic) = created {
+                mic.close();
+            }
+            return;
+        }
+        match created {
+            Ok(mic) => {
+                println!("Audio: “{LABEL}” restored");
+                state.mic = Some(mic);
+                state.retry_at = None;
+                state.backoff = INITIAL_BACKOFF;
+                state.logged_error = false;
+            }
+            Err(e) => {
+                let wait = state.backoff;
+                eprintln!("Audio: could not restore the microphone ({e}), retrying in {}s", wait.as_secs());
+                state.retry_at = Some(Instant::now() + wait);
+                state.backoff = AudioState::next_backoff(wait);
+                return;
+            }
+        }
+    }
+
+    let mut broken = None;
+    let AudioState { mic, logged_error, .. } = &mut *state;
+    if let Some(mic) = mic.as_mut() {
+        for chunk in pcm[..pcm.len() & !1].chunks(4096) {
+            match mic.fifo.write(chunk) {
+                Ok(_) => *logged_error = false,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+                    broken = Some(e);
+                    break;
+                }
+                Err(e) => {
+                    if !*logged_error {
+                        eprintln!("Audio: microphone write failed ({e})");
+                        *logged_error = true;
+                    }
+                    return;
+                }
+            }
+        }
+    }
+    if let Some(e) = broken {
+        let wait = state.backoff;
+        eprintln!("Audio: microphone pipe closed ({e}), reconnecting in {}s", wait.as_secs());
+        let old = state.mic.take();
+        state.retry_at = Some(Instant::now() + wait);
+        state.backoff = AudioState::next_backoff(wait);
+        drop(state);
+        if let Some(old) = old {
+            old.close();
         }
     }
 }
@@ -100,7 +265,41 @@ pub fn write_stereo(pcm: &[u8]) {
 }
 
 pub fn cleanup() {
-    if let Some(Some(mic)) = MIC.get() {
-        pactl(&["unload-module", &mic.module]);
+    let mic = {
+        let mut state = AUDIO.lock().unwrap();
+        state.stopped = true;
+        state.retry_at = None;
+        state.mic.take()
+    };
+    if let Some(mic) = mic {
+        mic.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_private_dir_uses_0700_and_unique_paths() {
+        let base = std::env::temp_dir();
+        let d1 = Mic::create_private_dir(&base).unwrap();
+        let d2 = Mic::create_private_dir(&base).unwrap();
+        assert_ne!(d1, d2);
+        assert_eq!(fs::metadata(&d1).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&d2).unwrap().permissions().mode() & 0o777, 0o700);
+        fs::remove_dir(&d1).unwrap();
+        fs::remove_dir(&d2).unwrap();
+    }
+
+    #[test]
+    fn backoff_doubles_and_caps_at_max() {
+        let mut b = INITIAL_BACKOFF;
+        let mut seq = vec![b.as_secs()];
+        for _ in 0..6 {
+            b = AudioState::next_backoff(b);
+            seq.push(b.as_secs());
+        }
+        assert_eq!(seq, [1, 2, 4, 8, 16, 30, 30]);
     }
 }

@@ -34,6 +34,15 @@ pub enum Packet {
     Reset,
 }
 
+impl Packet {
+    fn bytes(&self) -> usize {
+        match self {
+            Packet::Jpeg(data) | Packet::H264 { data, .. } => data.len(),
+            Packet::Reset => 0,
+        }
+    }
+}
+
 pub struct Frame {
     pub width: u32,
     pub height: u32,
@@ -41,15 +50,90 @@ pub struct Frame {
 }
 
 const MAX_QUEUE: usize = 45;
+const MAX_QUEUE_BYTES: usize = 48 << 20;
+
+#[derive(Default)]
+struct Queue {
+    packets: VecDeque<Packet>,
+    bytes: usize,
+}
+
+impl Queue {
+    fn len(&self) -> usize {
+        self.packets.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.packets.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.packets.clear();
+        self.bytes = 0;
+    }
+
+    fn push_back(&mut self, packet: Packet) {
+        self.bytes += packet.bytes();
+        self.packets.push_back(packet);
+    }
+
+    fn pop_front(&mut self) -> Option<Packet> {
+        let packet = self.packets.pop_front()?;
+        self.bytes = self.bytes.saturating_sub(packet.bytes());
+        Some(packet)
+    }
+
+    fn remove_jpegs(&mut self) {
+        self.packets.retain(|p| {
+            if matches!(p, Packet::Jpeg(_)) {
+                self.bytes = self.bytes.saturating_sub(p.bytes());
+                false
+            } else {
+                true
+            }
+        });
+    }
+}
+
+struct ActiveLink {
+    next_id: u64,
+    id: u64,
+    link: Link,
+}
+
+impl Default for ActiveLink {
+    fn default() -> Self {
+        ActiveLink { next_id: 1, id: 0, link: Link::None }
+    }
+}
+
+impl ActiveLink {
+    fn connect(&mut self, link: Link) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.id = id;
+        self.link = link;
+        id
+    }
+
+    fn is_active(&self, id: u64) -> bool {
+        id != 0 && self.id == id
+    }
+
+    fn disconnect(&mut self, id: u64) {
+        if id != 0 && self.id == id {
+            self.id = 0;
+            self.link = Link::None;
+        }
+    }
+}
 
 pub struct Shared {
     pub token: String,
     pub wifi_url: Option<String>,
-    queue: Mutex<VecDeque<Packet>>,
+    queue: Mutex<Queue>,
     wake: Condvar,
-    next_id: AtomicU64,
-    active: AtomicU64,
-    link: Mutex<Link>,
+    active: Mutex<ActiveLink>,
     usb: Mutex<UsbState>,
     usb_serial: Mutex<Option<String>>,
     frame: Mutex<Option<Arc<Frame>>>,
@@ -74,11 +158,9 @@ impl Shared {
         Shared {
             token,
             wifi_url,
-            queue: Mutex::new(VecDeque::new()),
+            queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
-            next_id: AtomicU64::new(1),
-            active: AtomicU64::new(0),
-            link: Mutex::new(Link::None),
+            active: Mutex::new(ActiveLink::default()),
             usb: Mutex::new(UsbState::Absent),
             usb_serial: Mutex::new(None),
             frame: Mutex::new(None),
@@ -100,39 +182,59 @@ impl Shared {
     }
 
     pub fn connect(&self, link: Link) -> u64 {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        self.active.store(id, Ordering::SeqCst);
-        *self.link.lock().unwrap() = link;
-        id
+        self.active.lock().unwrap().connect(link)
     }
 
     pub fn is_active(&self, id: u64) -> bool {
-        self.active.load(Ordering::SeqCst) == id
+        self.active.lock().unwrap().is_active(id)
     }
 
     pub fn disconnect(&self, id: u64) {
-        if self.active.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-            *self.link.lock().unwrap() = Link::None;
-        }
+        self.active.lock().unwrap().disconnect(id);
     }
 
     pub fn link(&self) -> Link {
-        *self.link.lock().unwrap()
+        self.active.lock().unwrap().link
     }
 
     pub fn push(&self, packet: Packet) {
         let mut queue = self.queue.lock().unwrap();
         match &packet {
-            Packet::Jpeg(_) => queue.retain(|p| !matches!(p, Packet::Jpeg(_))),
-            Packet::Reset => queue.clear(),
-            Packet::H264 { .. } if queue.len() >= MAX_QUEUE => {
+            Packet::Reset => {
                 queue.clear();
-                queue.push_back(Packet::Reset);
-                self.need_key.store(true, Ordering::SeqCst);
+                queue.push_back(packet);
             }
-            Packet::H264 { .. } => {}
+            Packet::Jpeg(_) => {
+                queue.remove_jpegs();
+                if packet.bytes() > MAX_QUEUE_BYTES {
+                    return;
+                }
+                if queue.bytes.saturating_add(packet.bytes()) > MAX_QUEUE_BYTES {
+                    let had_h264 = queue.packets.iter().any(|p| matches!(p, Packet::H264 { .. }));
+                    queue.clear();
+                    if had_h264 {
+                        queue.push_back(Packet::Reset);
+                        self.need_key.store(true, Ordering::SeqCst);
+                    }
+                }
+                queue.push_back(packet);
+            }
+            Packet::H264 { .. } => {
+                if packet.bytes() > MAX_QUEUE_BYTES {
+                    queue.clear();
+                    queue.push_back(Packet::Reset);
+                    self.need_key.store(true, Ordering::SeqCst);
+                    self.wake.notify_one();
+                    return;
+                }
+                if queue.len() >= MAX_QUEUE || queue.bytes.saturating_add(packet.bytes()) > MAX_QUEUE_BYTES {
+                    queue.clear();
+                    queue.push_back(Packet::Reset);
+                    self.need_key.store(true, Ordering::SeqCst);
+                }
+                queue.push_back(packet);
+            }
         }
-        queue.push_back(packet);
         self.wake.notify_one();
     }
 
@@ -273,5 +375,85 @@ impl Shared {
 
     pub fn mic(&self) -> bool {
         self.mic.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_session_and_link_update_atomically() {
+        let shared = Shared::new("tok".into(), None);
+        assert_eq!(shared.link(), Link::None);
+        assert!(!shared.is_active(0));
+        shared.disconnect(0);
+
+        let first = shared.connect(Link::Usb);
+        assert!(shared.is_active(first));
+        assert_eq!(shared.link(), Link::Usb);
+
+        let second = shared.connect(Link::Wifi);
+        assert!(!shared.is_active(first));
+        assert!(shared.is_active(second));
+        assert_eq!(shared.link(), Link::Wifi);
+
+        shared.disconnect(first);
+        assert!(shared.is_active(second));
+        assert_eq!(shared.link(), Link::Wifi);
+
+        shared.disconnect(second);
+        assert!(!shared.is_active(second));
+        assert_eq!(shared.link(), Link::None);
+    }
+
+    #[test]
+    fn queue_resets_when_byte_cap_exceeded() {
+        let shared = Shared::new("tok".into(), None);
+        for _ in 0..3 {
+            shared.push(Packet::H264 { data: vec![1u8; 20 << 20], key: true });
+        }
+        assert!(shared.take_key_request());
+        let q = shared.queue.lock().unwrap();
+        assert!(q.bytes <= MAX_QUEUE_BYTES);
+        assert_eq!(q.len(), 2);
+        assert!(matches!(q.packets.front(), Some(Packet::Reset)));
+        assert!(matches!(q.packets.back(), Some(Packet::H264 { data, .. }) if data.len() == (20 << 20)));
+    }
+
+    #[test]
+    fn oversized_single_packets_are_dropped_safely() {
+        let shared = Shared::new("tok".into(), None);
+        shared.push(Packet::H264 { data: vec![0u8; MAX_QUEUE_BYTES + 1], key: true });
+        assert!(shared.take_key_request());
+        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
+        assert!(shared.take(Duration::ZERO).is_none());
+
+        shared.push(Packet::Jpeg(vec![0u8; MAX_QUEUE_BYTES + 1]));
+        assert!(shared.take(Duration::ZERO).is_none());
+    }
+
+    #[test]
+    fn replacing_jpeg_updates_tracked_bytes() {
+        let shared = Shared::new("tok".into(), None);
+        shared.push(Packet::Jpeg(vec![1u8; 1024]));
+        shared.push(Packet::Jpeg(vec![2u8; 512]));
+        let q = shared.queue.lock().unwrap();
+        assert_eq!(q.len(), 1);
+        assert_eq!(q.bytes, 512);
+    }
+
+    #[test]
+    fn queue_resets_at_max_packet_count() {
+        let shared = Shared::new("tok".into(), None);
+        for i in 0..MAX_QUEUE {
+            shared.push(Packet::H264 { data: vec![i as u8; 16], key: i == 0 });
+        }
+        assert!(!shared.take_key_request());
+        shared.push(Packet::H264 { data: vec![99u8; 16], key: false });
+        assert!(shared.take_key_request());
+        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
+        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::H264 { data, .. }) if data == vec![99u8; 16]));
+        assert!(shared.take(Duration::ZERO).is_none());
     }
 }
