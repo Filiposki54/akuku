@@ -2,7 +2,7 @@
 # shellcheck disable=SC2329
 # The Linux virtual camera, end to end, on a throwaway Ubuntu CI machine:
 # site/install.sh installs Akuku and loads v4l2loopback, a phone page with a fake camera
-# streams to Akuku, and Chrome, Firefox and ffmpeg open the camera named Akuku.
+# streams to Akuku, and Chrome, Firefox and v4l2-ctl open the camera named Akuku.
 # It loads a kernel module and writes /etc/modprobe.d, so it runs only in CI.
 set -uo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 <akuku-linux-x64.tar.gz> <out-dir>" >&2; exit 2; }
@@ -69,8 +69,10 @@ cat "$OUT/v4l2-ctl.txt"
 check "with Akuku running, $DEV announces capture" has_capture "$OUT/v4l2-ctl.txt"
 check "format YUYV" grep -q "'YUYV'" "$OUT/v4l2-ctl.txt"
 
-echo "--- ffmpeg reads $DEV"
-check "ffmpeg reads a frame from $DEV" timeout 20 ffmpeg -loglevel error -y -f v4l2 -i "$DEV" -frames:v 1 "$OUT/ffmpeg.png"
+echo "--- a plain V4L2 reader (as OBS or Zoom use it) streams from $DEV"
+timeout 20 v4l2-ctl -d "$DEV" --stream-mmap --stream-count=5 --stream-to="$WORK/frames.yuyv" > /dev/null 2>&1
+check "v4l2-ctl streams 5 YUYV frames from $DEV ($(stat -c %s "$WORK/frames.yuyv" 2>/dev/null || echo 0) bytes)" \
+  [ "$(stat -c %s "$WORK/frames.yuyv" 2>/dev/null || echo 0)" -eq $((1280 * 720 * 2 * 5)) ]
 
 echo "--- browsers"
 cp packaging/test-linux-camera.html "$WORK/camera.html"
