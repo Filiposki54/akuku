@@ -1,23 +1,31 @@
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, ErrorKind};
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use str0m::config::{DtlsCert, Fingerprint};
 use str0m::channel::ChannelId;
-use str0m::ice::{IceCreds, StunMessage};
+use str0m::config::{DtlsCert, Fingerprint};
+use str0m::ice::{IceCreds, StunMessage, TransId};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 
-use crate::server::Session;
+use crate::server::{Session, Token};
 use crate::shared::{Link, Shared};
 
 const MAX_MESSAGE: u32 = 256 * 1024;
 const MAX_FRAME: usize = 16 << 20;
 const MAX_CLIENTS: usize = 4;
+const MAX_PENDING_PER_IP: usize = 2;
+const UDP_BUF: usize = 65535;
 const AUTH_TIME: Duration = Duration::from_secs(8);
 const SILENCE: Duration = Duration::from_secs(8);
 const CHECK: Duration = Duration::from_millis(150);
+const RATE_LIMIT: usize = 6;
+const RATE_WINDOW: Duration = Duration::from_secs(10);
+const MAX_TRACKED_IPS: usize = 64;
+const REPLAY_TTL: Duration = Duration::from_secs(60);
+const MAX_REPLAY_IDS: usize = 512;
 
 pub struct Cert {
     pub certificate: Vec<u8>,
@@ -28,6 +36,69 @@ pub struct Server {
     cert: Cert,
     ip: Ipv4Addr,
     token: String,
+}
+
+struct RateLimiter {
+    hits: HashMap<IpAddr, VecDeque<Instant>>,
+}
+
+impl RateLimiter {
+    fn new() -> Self {
+        Self { hits: HashMap::new() }
+    }
+
+    fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
+        self.hits.retain(|_, q| {
+            while q.front().is_some_and(|&t| now.saturating_duration_since(t) >= RATE_WINDOW) {
+                q.pop_front();
+            }
+            !q.is_empty()
+        });
+        if !self.hits.contains_key(&ip)
+            && self.hits.len() >= MAX_TRACKED_IPS
+            && let Some(oldest_ip) = self
+                .hits
+                .iter()
+                .min_by_key(|(_, q)| q.back().copied())
+                .map(|(&addr, _)| addr)
+        {
+            self.hits.remove(&oldest_ip);
+        }
+        let q = self.hits.entry(ip).or_default();
+        if q.len() >= RATE_LIMIT {
+            return false;
+        }
+        q.push_back(now);
+        true
+    }
+}
+
+struct ReplayGuard {
+    seen: VecDeque<(TransId, Instant)>,
+}
+
+impl ReplayGuard {
+    fn new() -> Self {
+        Self { seen: VecDeque::new() }
+    }
+
+    fn prune(&mut self, now: Instant) {
+        while self.seen.front().is_some_and(|&(_, t)| now.saturating_duration_since(t) >= REPLAY_TTL) {
+            self.seen.pop_front();
+        }
+    }
+
+    fn reject(&mut self, id: TransId, now: Instant) -> bool {
+        self.prune(now);
+        self.seen.iter().any(|&(existing, _)| existing == id) || self.seen.len() >= MAX_REPLAY_IDS
+    }
+
+    fn record(&mut self, id: TransId, now: Instant) {
+        self.prune(now);
+        if self.seen.len() < MAX_REPLAY_IDS && !self.seen.iter().any(|&(existing, _)| existing == id) {
+            self.seen.push_back((id, now));
+        }
+    }
 }
 
 fn config(cert: &Cert, creds: IceCreds) -> RtcConfig {
@@ -74,6 +145,64 @@ impl Server {
         IceCreds { ufrag: hex(&self.fingerprint()[..4]), pass: hex(self.token.as_bytes()) }
     }
 
+    fn is_transient_recv_error(e: &io::Error) -> bool {
+        matches!(
+            e.kind(),
+            ErrorKind::WouldBlock
+                | ErrorKind::TimedOut
+                | ErrorKind::Interrupted
+                | ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionRefused
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::NotConnected
+                | ErrorKind::NetworkUnreachable
+                | ErrorKind::HostUnreachable
+                | ErrorKind::NetworkDown
+        ) || e.raw_os_error() == Some(10040)
+    }
+
+    fn should_backoff_recv_error(e: &io::Error) -> bool {
+        Self::is_transient_recv_error(e)
+            && !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted)
+    }
+
+    fn verify_stun_request<'a>(creds: &IceCreds, data: &'a [u8]) -> Option<(&'a str, TransId)> {
+        let stun = StunMessage::parse(data).ok()?;
+        if !stun.is_binding_request() {
+            return None;
+        }
+        let (ours, theirs) = stun.username()?.split_once(':')?;
+        if theirs.is_empty() || ours != creds.ufrag {
+            return None;
+        }
+        let hmac = str0m::crypto::from_feature_flags().sha1_hmac_provider;
+        if !stun.verify(creds.pass.as_bytes(), |key, payloads| hmac.sha1_hmac(key, payloads)) {
+            return None;
+        }
+        Some((theirs, stun.trans_id()))
+    }
+
+    fn can_admit_pending(clients: &[Client], ip: IpAddr) -> bool {
+        let unauth_from_ip = clients.iter().filter(|c| c.session.is_none() && c.peer_ip == ip).count();
+        let unauth_total = clients.iter().filter(|c| c.session.is_none()).count();
+        if unauth_from_ip >= MAX_PENDING_PER_IP {
+            true
+        } else {
+            unauth_total < MAX_CLIENTS && clients.len() < MAX_CLIENTS * 2
+        }
+    }
+
+    fn push_pending(clients: &mut Vec<Client>, rtc: Rtc, ip: IpAddr) -> usize {
+        let unauth_from_ip = clients.iter().filter(|c| c.session.is_none() && c.peer_ip == ip).count();
+        if unauth_from_ip >= MAX_PENDING_PER_IP
+            && let Some(oldest) = clients.iter().position(|c| c.session.is_none() && c.peer_ip == ip)
+        {
+            clients.remove(oldest);
+        }
+        clients.push(Client::new(rtc, ip));
+        clients.len() - 1
+    }
+
     fn accept(&self, creds: &IceCreds, remote_ufrag: &str, local: SocketAddr) -> Option<Rtc> {
         let mut rtc = config(&self.cert, creds.clone()).build(Instant::now());
         rtc.add_local_candidate(Candidate::host(local, "udp").ok()?);
@@ -91,7 +220,9 @@ impl Server {
         let local = SocketAddr::from((self.ip, port));
         let creds = self.creds();
         let mut clients: Vec<Client> = Vec::new();
-        let mut buf = vec![0u8; 2048];
+        let mut rate_limiter = RateLimiter::new();
+        let mut replay = ReplayGuard::new();
+        let mut buf = vec![0u8; UDP_BUF];
         loop {
             clients.retain(|c| c.alive());
             let mut wake = Instant::now() + CHECK;
@@ -103,36 +234,40 @@ impl Server {
                 Ok((n, source)) => {
                     let data = &buf[..n];
                     if let Ok(contents) = data.try_into() {
+                        let now = Instant::now();
                         let input = Input::Receive(
-                            Instant::now(),
+                            now,
                             Receive { proto: Protocol::Udp, source, destination: local, contents },
                         );
                         let known = clients.iter().position(|c| c.rtc.accepts(&input));
                         let index = known.or_else(|| {
-                            let stun = StunMessage::parse(data).ok()?;
-                            let (ours, theirs) = stun.split_username()?;
-                            if ours != creds.ufrag {
+                            let (theirs, trans_id) = Self::verify_stun_request(&creds, data)?;
+                            if replay.reject(trans_id, now) {
+                                return None;
+                            }
+                            if !Self::can_admit_pending(&clients, source.ip()) {
+                                return None;
+                            }
+                            if !rate_limiter.allow(source.ip(), now) {
                                 return None;
                             }
                             let rtc = self.accept(&creds, theirs, local)?;
                             if !rtc.accepts(&input) {
                                 return None;
                             }
-                            if clients.iter().filter(|c| c.session.is_none()).count() >= MAX_CLIENTS {
-                                let oldest = clients.iter().position(|c| c.session.is_none())?;
-                                clients.remove(oldest);
-                            }
-                            clients.push(Client::new(rtc));
-                            Some(clients.len() - 1)
+                            replay.record(trans_id, now);
+                            Some(Self::push_pending(&mut clients, rtc, source.ip()))
                         });
                         if let Some(c) = index.and_then(|i| clients.get_mut(i)) {
-                            c.heard = Instant::now();
                             c.input(input);
                         }
                     }
                 }
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::Interrupted) => {}
+                Err(e) if Self::is_transient_recv_error(&e) => {
+                    if Self::should_backoff_recv_error(&e) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
                 Err(e) => return Err(e),
             }
             let now = Instant::now();
@@ -145,6 +280,7 @@ impl Server {
 
 struct Client {
     rtc: Rtc,
+    peer_ip: IpAddr,
     channel: Option<ChannelId>,
     session: Option<Session>,
     started: Instant,
@@ -155,9 +291,19 @@ struct Client {
 }
 
 impl Client {
-    fn new(rtc: Rtc) -> Self {
+    fn new(rtc: Rtc, peer_ip: IpAddr) -> Self {
         let now = Instant::now();
-        Client { rtc, channel: None, session: None, started: now, heard: now, checked: now, partial: Vec::new(), closing: None }
+        Client {
+            rtc,
+            peer_ip,
+            channel: None,
+            session: None,
+            started: now,
+            heard: now,
+            checked: now,
+            partial: Vec::new(),
+            closing: None,
+        }
     }
 
     fn alive(&self) -> bool {
@@ -168,8 +314,14 @@ impl Client {
     }
 
     fn input(&mut self, input: Input) {
-        if self.rtc.handle_input(input).is_err() {
-            self.rtc.disconnect();
+        let is_receive = matches!(input, Input::Receive(..));
+        match self.rtc.handle_input(input) {
+            Ok(()) => {
+                if is_receive {
+                    self.heard = Instant::now();
+                }
+            }
+            Err(_) => self.rtc.disconnect(),
         }
     }
 
@@ -181,7 +333,7 @@ impl Client {
 
     fn message(&mut self, binary: bool, data: &[u8], shared: &Arc<Shared>, token: &str) {
         let Some(session) = &self.session else {
-            if !binary && data.strip_prefix(b"auth:") == Some(token.as_bytes()) {
+            if !binary && data.strip_prefix(b"auth:").is_some_and(|t| Token::verify(token.as_bytes(), t)) {
                 self.session = Some(Session::new(shared.clone(), Link::Wifi));
             } else {
                 self.rtc.disconnect();
@@ -198,7 +350,10 @@ impl Client {
             return;
         }
         let confirm = match data.first() {
-            Some(4 | 5) if self.partial.len() + data.len() > MAX_FRAME => return self.rtc.disconnect(),
+            Some(4 | 5) if self.partial.len().saturating_add(data.len().saturating_sub(1)) > MAX_FRAME => {
+                self.partial.clear();
+                return self.rtc.disconnect();
+            }
             Some(4) => {
                 self.partial.extend_from_slice(&data[1..]);
                 false
@@ -207,7 +362,10 @@ impl Client {
                 self.partial.extend_from_slice(&data[1..]);
                 session.binary(&std::mem::take(&mut self.partial))
             }
-            _ => session.binary(data),
+            _ => {
+                self.partial.clear();
+                session.binary(data)
+            }
         };
         if confirm {
             self.send("k");
@@ -256,11 +414,247 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
 
+    struct TestEnv {
+        server: Server,
+        creds: IceCreds,
+    }
+
+    impl TestEnv {
+        fn new() -> Self {
+            let pair = rcgen::generate_simple_self_signed(vec!["akuku".into()]).unwrap();
+            let cert = Cert {
+                certificate: pair.cert.der().to_vec(),
+                private_key: pair.signing_key.serialize_der(),
+            };
+            let server = Server::new(cert, Ipv4Addr::new(192, 0, 2, 10), "0123456789abcdef0123456789abcdef".into());
+            let creds = server.creds();
+            Self { server, creds }
+        }
+
+        fn build_stun(&self, username: &str, pass: Option<&[u8]>, trans_id: TransId) -> Vec<u8> {
+            let hmac = str0m::crypto::from_feature_flags().sha1_hmac_provider;
+            let msg = StunMessage::binding_request(username, trans_id, true, 1, 1000, false);
+            let mut buf = vec![0u8; 512];
+            let len = msg
+                .to_bytes(pass, &mut buf, |k, p| hmac.sha1_hmac(k, p))
+                .unwrap();
+            buf.truncate(len);
+            buf
+        }
+    }
+
     #[test]
     fn fingerprint_encoding() {
         assert_eq!(base64url(b"Man"), "TWFu");
         assert_eq!(base64url(b"Ma"), "TWE");
         assert_eq!(base64url(&[0xff; 32]).len(), 43);
+    }
+
+    #[test]
+    fn udp_buf_is_max_datagram() {
+        assert_eq!(UDP_BUF, 65535);
+    }
+
+    #[test]
+    fn transient_recv_errors() {
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::TimedOut,
+            ErrorKind::Interrupted,
+            ErrorKind::ConnectionReset,
+            ErrorKind::ConnectionRefused,
+            ErrorKind::ConnectionAborted,
+            ErrorKind::NotConnected,
+            ErrorKind::NetworkUnreachable,
+            ErrorKind::HostUnreachable,
+            ErrorKind::NetworkDown,
+        ] {
+            assert!(Server::is_transient_recv_error(&io::Error::from(kind)));
+        }
+        assert!(Server::is_transient_recv_error(&io::Error::from_raw_os_error(10040)));
+        assert!(Server::should_backoff_recv_error(&io::Error::from_raw_os_error(10040)));
+        assert!(Server::should_backoff_recv_error(&io::Error::from(ErrorKind::ConnectionReset)));
+        assert!(!Server::should_backoff_recv_error(&io::Error::from(ErrorKind::WouldBlock)));
+        assert!(!Server::should_backoff_recv_error(&io::Error::from(ErrorKind::TimedOut)));
+        assert!(!Server::should_backoff_recv_error(&io::Error::from(ErrorKind::Interrupted)));
+        assert!(!Server::is_transient_recv_error(&io::Error::from(ErrorKind::PermissionDenied)));
+        assert!(!Server::is_transient_recv_error(&io::Error::from(ErrorKind::InvalidInput)));
+    }
+
+    #[test]
+    fn stun_verify_before_accept() {
+        let env = TestEnv::new();
+        let tid = TransId::new();
+        let username = format!("{}:remote1", env.creds.ufrag);
+        let valid = env.build_stun(&username, Some(env.creds.pass.as_bytes()), tid);
+        assert_eq!(Server::verify_stun_request(&env.creds, &valid), Some(("remote1", tid)));
+
+        let wrong_pass = env.build_stun(&username, Some(b"wrong-password"), tid);
+        assert_eq!(Server::verify_stun_request(&env.creds, &wrong_pass), None);
+
+        let no_integrity = env.build_stun(&username, None, tid);
+        assert_eq!(Server::verify_stun_request(&env.creds, &no_integrity), None);
+
+        let mut tampered = valid.clone();
+        tampered[25] ^= 0xff;
+        assert_eq!(Server::verify_stun_request(&env.creds, &tampered), None);
+
+        let wrong_ufrag = env.build_stun("00000000:remote1", Some(env.creds.pass.as_bytes()), tid);
+        assert_eq!(Server::verify_stun_request(&env.creds, &wrong_ufrag), None);
+
+        let empty_remote = env.build_stun(&format!("{}:", env.creds.ufrag), Some(env.creds.pass.as_bytes()), tid);
+        assert_eq!(Server::verify_stun_request(&env.creds, &empty_remote), None);
+
+        let hmac = str0m::crypto::from_feature_flags().sha1_hmac_provider;
+        let reply = StunMessage::binding_reply(tid, SocketAddr::from((Ipv4Addr::new(192, 0, 2, 20), 5000)));
+        let mut reply_buf = vec![0u8; 512];
+        let rlen = reply
+            .to_bytes(Some(env.creds.pass.as_bytes()), &mut reply_buf, |k, p| hmac.sha1_hmac(k, p))
+            .unwrap();
+        assert_eq!(Server::verify_stun_request(&env.creds, &reply_buf[..rlen]), None);
+    }
+
+    #[test]
+    fn rate_limiter_per_ip() {
+        let mut limiter = RateLimiter::new();
+        let ip_a = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let ip_b = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+        let t0 = Instant::now();
+        for _ in 0..RATE_LIMIT {
+            assert!(limiter.allow(ip_a, t0));
+        }
+        assert!(!limiter.allow(ip_a, t0));
+        assert!(limiter.allow(ip_b, t0));
+        assert!(limiter.allow(ip_a, t0 + RATE_WINDOW));
+
+        for i in 0..(MAX_TRACKED_IPS + 20) {
+            let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, (i % 250 + 1) as u8));
+            assert!(limiter.allow(ip, t0 + RATE_WINDOW + Duration::from_millis(i as u64)));
+        }
+        assert!(limiter.hits.len() <= MAX_TRACKED_IPS);
+    }
+
+    #[test]
+    fn replay_guard_rejects_duplicate_trans_id() {
+        let mut guard = ReplayGuard::new();
+        let id1 = TransId::new();
+        let id2 = TransId::new();
+        let t0 = Instant::now();
+        // reject() does not consume the transaction ID until record() is called.
+        assert!(!guard.reject(id1, t0));
+        assert!(!guard.reject(id1, t0));
+        guard.record(id1, t0);
+        assert!(guard.reject(id1, t0 + Duration::from_secs(1)));
+        assert!(!guard.reject(id2, t0 + Duration::from_secs(1)));
+        assert!(!guard.reject(id1, t0 + REPLAY_TTL));
+
+        // Full table rejects new IDs rather than evicting unexpired entries before REPLAY_TTL.
+        let mut first = None;
+        for i in 0..MAX_REPLAY_IDS {
+            let id = TransId::new();
+            if i == 0 {
+                first = Some(id);
+            }
+            assert!(!guard.reject(id, t0));
+            guard.record(id, t0);
+        }
+        let overflow = TransId::new();
+        assert!(guard.reject(overflow, t0 + Duration::from_secs(1)));
+        assert!(guard.reject(first.unwrap(), t0 + Duration::from_secs(1)));
+        assert!(!guard.reject(overflow, t0 + REPLAY_TTL));
+    }
+
+    #[test]
+    fn pending_slot_eviction_protects_other_ips() {
+        let env = TestEnv::new();
+        let local = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 10), 8443));
+        let ip_a = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11));
+        let ip_b = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 12));
+        let ip_c = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 13));
+
+        let mut clients = Vec::new();
+        for i in 0..MAX_PENDING_PER_IP {
+            let rtc = env.server.accept(&env.creds, &format!("a{i}"), local).unwrap();
+            Server::push_pending(&mut clients, rtc, ip_a);
+        }
+        for i in 0..MAX_PENDING_PER_IP {
+            let rtc = env.server.accept(&env.creds, &format!("b{i}"), local).unwrap();
+            Server::push_pending(&mut clients, rtc, ip_b);
+        }
+        assert_eq!(clients.len(), MAX_CLIENTS);
+        assert!(!Server::can_admit_pending(&clients, ip_c));
+        assert!(Server::can_admit_pending(&clients, ip_a));
+
+        let rtc_extra = env.server.accept(&env.creds, "a_new", local).unwrap();
+        Server::push_pending(&mut clients, rtc_extra, ip_a);
+        assert_eq!(clients.len(), MAX_CLIENTS);
+        assert_eq!(clients.iter().filter(|c| c.peer_ip == ip_b).count(), MAX_PENDING_PER_IP);
+        assert_eq!(clients.iter().filter(|c| c.peer_ip == ip_a).count(), MAX_PENDING_PER_IP);
+    }
+
+    #[test]
+    fn partial_cleared_on_unfragmented_packet() {
+        let env = TestEnv::new();
+        let local = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 10), 8443));
+        let shared = Arc::new(Shared::new("test-token-12345678".into(), None));
+        let rtc = env.server.accept(&env.creds, "rem1", local).unwrap();
+        let mut client = Client::new(rtc, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 20)));
+        client.message(false, b"auth:test-token-12345678", &shared, &shared.token);
+        assert!(client.session.is_some());
+
+        // Drain initial Reset pushed by Session::new.
+        assert!(matches!(shared.take(Duration::ZERO), Some(crate::shared::Packet::Reset)));
+
+        client.message(true, &[4, 99, 98, 97], &shared, &shared.token);
+        assert_eq!(client.partial, vec![99, 98, 97]);
+
+        // Unfragmented packet (type 0..=3) clears partial before handing to session.
+        client.message(true, &[0, 1, 2], &shared, &shared.token);
+        assert!(client.partial.is_empty());
+        assert!(matches!(shared.take(Duration::ZERO), Some(crate::shared::Packet::Jpeg(d)) if d == vec![1, 2]));
+
+        // Subsequent fragmented frame must not include stale bytes from before.
+        client.message(true, &[4, 0, 10], &shared, &shared.token);
+        client.message(true, &[5, 20, 30], &shared, &shared.token);
+        assert!(client.partial.is_empty());
+        assert!(matches!(shared.take(Duration::ZERO), Some(crate::shared::Packet::Jpeg(d)) if d == vec![10, 20, 30]));
+
+        // Overflow clears partial and disconnects the client.
+        client.partial = vec![0u8; MAX_FRAME];
+        client.message(true, &[4, 1], &shared, &shared.token);
+        assert!(client.partial.is_empty());
+        assert!(!client.rtc.is_alive());
+    }
+
+    #[test]
+    fn client_auth_constant_time() {
+        let env = TestEnv::new();
+        let local = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 10), 8443));
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+
+        let mut c1 = Client::new(
+            env.server.accept(&env.creds, "rem1", local).unwrap(),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 21)),
+        );
+        c1.message(false, b"auth:0123456789abcdef0123456789abcdee", &shared, &shared.token);
+        assert!(c1.session.is_none());
+        assert!(!c1.rtc.is_alive());
+
+        let mut c2 = Client::new(
+            env.server.accept(&env.creds, "rem2", local).unwrap(),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 22)),
+        );
+        c2.message(true, b"auth:0123456789abcdef0123456789abcdef", &shared, &shared.token);
+        assert!(c2.session.is_none());
+        assert!(!c2.rtc.is_alive());
+
+        let mut c3 = Client::new(
+            env.server.accept(&env.creds, "rem3", local).unwrap(),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 23)),
+        );
+        c3.message(false, b"auth:0123456789abcdef0123456789abcdef", &shared, &shared.token);
+        assert!(c3.session.is_some());
+        assert!(c3.rtc.is_alive());
     }
 
     #[test]

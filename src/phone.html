@@ -42,7 +42,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .card .icon{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--button);margin-bottom:4px}
 #notice{background:rgba(32,33,36,.86)}
 #notice:not(:has(button:not([hidden]))){display:none}
-#startText:has(+ #start[hidden]),#takeoverText:has(+ #takeover[hidden]){display:none}
+#startText:has(+ #start[hidden]),#takeoverText:has(+ #takeover[hidden]),#trustText:has(+ #trust[hidden]){display:none}
 .primary{margin-top:6px;padding:12px 24px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:500}
 
 #bar{grid-area:bar;display:flex;justify-content:space-around;padding:8px 0 max(14px,env(safe-area-inset-bottom))}
@@ -108,6 +108,8 @@ button:disabled{opacity:.38;cursor:default}
       <button id="start" class="primary" hidden>Turn camera on</button>
       <p id="takeoverText">This phone is not live. You can take over:</p>
       <button id="takeover" class="primary" hidden>Use this phone</button>
+      <p id="trustText"></p>
+      <button id="trust" class="primary" hidden>Trust and connect</button>
     </div>
   </main>
   <nav id="bar">
@@ -149,13 +151,14 @@ const token = new URLSearchParams(location.hash.slice(1)).get('t');
 const video = $('video');
 let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generation = 0;
 let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
-let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0;
-let jpegOnly = !('VideoEncoder' in window);
+let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0, encoderErrors = 0;
+let jpegOnly = !('VideoEncoder' in window) || !('VideoFrame' in window);
 const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: false, uhd: false, label: 'Main'},
                         {id: 'front', kind: 'f', sixty: false, uhd: false, label: 'Front'}];
 let lenses = BROWSER_LENSES, direct = null;
 let leavingFast = false;
 let micWanted = false, micStream = null, micCtx = null, micNode = null;
+let awaitingTrust = false, pendingTrust = null;
 try { facing = localStorage.getItem('facing') || facing; micWanted = localStorage.getItem('mic') === '1'; } catch {}
 
 function status(text, kind = '') {
@@ -274,13 +277,15 @@ function stopCamera() {
 }
 
 async function startCamera() {
+  if (awaitingTrust || DirectSocket.broken) return;
   $('#start').hidden = true;
   if (!navigator.mediaDevices?.getUserMedia) {
     status('This page needs a secure address. Open the full link from the QR code.', 'warn');
     return;
   }
   stopCamera();
-  jpegOnly = !('VideoEncoder' in window);
+  jpegOnly = !('VideoEncoder' in window) || !('VideoFrame' in window);
+  encoderErrors = 0;
   const gen = generation;
   const size = {width: {ideal: W}, height: {ideal: H}};
   const attempts = [{exact: facing}, {ideal: facing}].flatMap(facingMode =>
@@ -336,6 +341,7 @@ function encoderConfig(codec, w, h) {
 }
 
 function onChunk(chunk) {
+  encoderErrors = 0;
   const sock = ws;
   if (sock?.readyState !== 1) { needKey = true; return; }
   const buf = new Uint8Array(chunk.byteLength + 1);
@@ -343,6 +349,19 @@ function onChunk(chunk) {
   chunk.copyTo(buf.subarray(1));
   sock.send(buf);
   inflight++; sentFrames++; bytes += buf.length;
+}
+
+function onEncoderError(e, target = encoder) {
+  if (target && target !== encoder) return;
+  console.warn('encoder', e);
+  encoderSize = '';
+  needKey = true;
+  try { if (encoder && encoder.state !== 'closed') encoder.close(); } catch {}
+  encoder = null;
+  if (++encoderErrors >= 3 && !jpegOnly) {
+    jpegOnly = true;
+    sendInfo();
+  }
 }
 
 async function ensureEncoder(w, h) {
@@ -358,10 +377,14 @@ async function ensureEncoder(w, h) {
     }
     if (!config) { jpegOnly = true; sendInfo(); return false; }
     if (encoder && encoder.state !== 'closed') encoder.close();
-    encoder = new VideoEncoder({output: onChunk, error: e => {
-      console.warn('encoder', e); encoderSize = ''; needKey = true;
-    }});
-    encoder.configure(config);
+    const enc = new VideoEncoder({output: onChunk, error: e => onEncoderError(e, enc)});
+    encoder = enc;
+    try {
+      enc.configure(config);
+    } catch (e) {
+      onEncoderError(e, enc);
+      return false;
+    }
     encoderSize = size; needKey = true;
     return true;
   } finally { configuring = false; }
@@ -395,7 +418,8 @@ async function handleFrame(frame) {
   const vw = frame.displayWidth, vh = frame.displayHeight;
   const [w, h] = fitSize(vw, vh);
   if (jpegOnly) return sendJpeg(frame, w, h);
-  if (!(await ensureEncoder(w, h)) || encoder.encodeQueueSize > 1) return;
+  if (!(await ensureEncoder(w, h)) || !encoder || encoder.encodeQueueSize > 1) return;
+  const enc = encoder;
   let input = frame;
   if (w !== vw || h !== vh) {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -403,8 +427,10 @@ async function handleFrame(frame) {
     input = new VideoFrame(canvas, {timestamp: frame.timestamp});
   }
   try {
-    encoder.encode(input, {keyFrame: needKey || frameNo % 60 === 0});
+    enc.encode(input, {keyFrame: needKey || frameNo % 60 === 0});
     needKey = false; frameNo++;
+  } catch (e) {
+    onEncoderError(e, enc);
   } finally { if (input !== frame) input.close(); }
 }
 
@@ -421,12 +447,27 @@ async function readFrames(track, gen) {
 
 function videoFrames(gen) {
   const tick = async () => {
-    if (gen !== generation) return;
-    if (video.videoWidth) {
-      const frame = new VideoFrame(video, {timestamp: performance.now() * 1000});
-      try { await handleFrame(frame); } catch (e) { console.warn(e); } finally { frame.close(); }
+    try {
+      if (gen !== generation) return;
+      if (video.videoWidth && video.videoHeight) {
+        if (jpegOnly || typeof VideoFrame === 'undefined') {
+          if (ws?.readyState === 1 && inflight < 4) {
+            const [w, h] = fitSize(video.videoWidth, video.videoHeight);
+            sendJpeg(video, w, h);
+          }
+        } else {
+          const frame = new VideoFrame(video, {timestamp: performance.now() * 1000});
+          try { await handleFrame(frame); } catch (e) { console.warn(e); } finally { frame.close(); }
+        }
+      }
+    } catch (e) {
+      console.warn(e);
+    } finally {
+      if (gen === generation) {
+        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(tick);
+        else setTimeout(tick, 33);
+      }
     }
-    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(tick); else setTimeout(tick, 33);
   };
   tick();
 }
@@ -459,6 +500,7 @@ function updateMic() {
 
 async function syncMic() {
   updateMic();
+  if (awaitingTrust || DirectSocket.broken) return stopMic();
   sendText('mic:' + (micWanted ? 1 : 0));
   const browserMic = micWanted && fast !== 'on' && fast !== 'starting';
   if (!browserMic) return stopMic();
@@ -466,10 +508,15 @@ async function syncMic() {
   try {
     const s = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, sampleRate: 48000,
       echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
-    if (!micWanted || micStream) { s.getTracks().forEach(t => t.stop()); return; }
+    if (!micWanted || micStream || awaitingTrust || DirectSocket.broken || fast === 'on' || fast === 'starting') { s.getTracks().forEach(t => t.stop()); return; }
     micStream = s;
     micCtx = new AudioContext({sampleRate: 48000});
-    await micCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([CAPTURE], {type: 'text/javascript'})));
+    const workletUrl = URL.createObjectURL(new Blob([CAPTURE], {type: 'text/javascript'}));
+    try {
+      await micCtx.audioWorklet.addModule(workletUrl);
+    } finally {
+      URL.revokeObjectURL(workletUrl);
+    }
     micNode = new AudioWorkletNode(micCtx, 'capture');
     micNode.port.onmessage = ({data}) => {
       if (ws?.readyState !== 1 || ws.bufferedAmount > 65536) return;
@@ -527,17 +574,66 @@ function onFast(state, error) {
 const MAX_PART = 200000;
 class DirectSocket {
   static broken = false;
+  static sessionTrusted = new Set();
+
+  static parseTarget(text) {
+    if (typeof text !== 'string') return null;
+    const m = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2}):([1-9]\d{0,4})$/.exec(text);
+    if (!m) return null;
+    const a = +m[1], b = +m[2], c = +m[3], d = +m[4], port = +m[5];
+    if (a > 255 || b > 255 || c > 255 || d > 255 || port < 1 || port > 65535) return null;
+    const allowed = a === 10
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168)
+      || (a === 169 && b === 254)
+      || (a === 127 && b === 0 && c === 0 && d === 1);
+    return allowed ? {ip: `${a}.${b}.${c}.${d}`, port} : null;
+  }
 
   static fingerprint(text) {
+    if (typeof text !== 'string' || !/^[A-Za-z0-9_-]{43}=?$/.test(text)) return null;
     try {
       const bytes = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
       return bytes.length === 32 ? [...bytes].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('') : null;
     } catch { return null; }
   }
 
+  static shortFingerprint(print) {
+    return print.slice(0, 16).toUpperCase().match(/.{4}/g).join(' ');
+  }
+
+  static isTrusted(print) {
+    if (DirectSocket.sessionTrusted.has(print)) return true;
+    try {
+      const saved = JSON.parse(localStorage.getItem('trustedFingerprints') || '[]');
+      return Array.isArray(saved) && saved.includes(print);
+    } catch { return false; }
+  }
+
+  static trust(print) {
+    DirectSocket.sessionTrusted.add(print);
+    try {
+      const prev = JSON.parse(localStorage.getItem('trustedFingerprints') || '[]');
+      const next = [print, ...(Array.isArray(prev) ? prev.filter(x => typeof x === 'string' && x !== print) : [])].slice(0, 20);
+      localStorage.setItem('trustedFingerprints', JSON.stringify(next));
+    } catch {}
+  }
+
+  static requiresConfirmation(print, parsed) {
+    if (!parsed || !print) return false;
+    if (location.protocol === 'file:') return false;
+    if (parsed.ip === '127.0.0.1' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1')) return false;
+    return !DirectSocket.isTrusted(print);
+  }
+
   constructor(target, print) {
     this.readyState = 0;
-    const [ip, port] = target.split(':');
+    const parsed = DirectSocket.parseTarget(target);
+    if (!parsed || typeof print !== 'string' || !/^[0-9a-f]{64}$/.test(print)) {
+      setTimeout(() => this.finish(1006), 0);
+      return;
+    }
+    const {ip, port} = parsed;
     const pc = this.pc = new RTCPeerConnection();
     const dc = this.dc = pc.createDataChannel('akuku');
     dc.binaryType = 'arraybuffer';
@@ -557,7 +653,7 @@ class DirectSocket {
     pc.createOffer().then(o => pc.setLocalDescription(o)).then(() => pc.setRemoteDescription({type: 'answer', sdp}))
       .catch(e => { console.warn('WebRTC', e); this.finish(1006); });
   }
-  get bufferedAmount() { return this.dc.bufferedAmount; }
+  get bufferedAmount() { return this.dc?.bufferedAmount ?? 0; }
   async send(data) {
     if (this.readyState !== 1) return;
     try {
@@ -577,7 +673,7 @@ class DirectSocket {
     if (this.readyState === 3) return;
     clearTimeout(this.timer);
     this.readyState = 3;
-    this.pc.close();
+    this.pc?.close();
     this.onclose?.({code});
   }
 }
@@ -588,8 +684,25 @@ function connect() {
   if (!token) { status('No pairing code. Scan the QR code shown on your computer.', 'warn'); return; }
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams(location.hash.slice(1)), target = params.get('d');
-  const print = target && DirectSocket.fingerprint(params.get('f') || '');
-  if (target && !print) { DirectSocket.broken = true; status('This link is broken. Scan the QR code shown on your computer again.', 'warn'); return; }
+  const parsedTarget = target ? DirectSocket.parseTarget(target) : null;
+  const print = target ? DirectSocket.fingerprint(params.get('f') || '') : null;
+  if (target && (!parsedTarget || !print)) {
+    DirectSocket.broken = true;
+    stopCamera();
+    stopMic();
+    status('This link is broken. Scan the QR code shown on your computer again.', 'warn');
+    return;
+  }
+  if (target && DirectSocket.requiresConfirmation(print, parsedTarget)) {
+    awaitingTrust = true;
+    pendingTrust = print;
+    stopCamera();
+    stopMic();
+    $('#trustText').textContent = `New computer (${parsedTarget.ip}). Fingerprint: ${DirectSocket.shortFingerprint(print)}. Only trust if you just scanned the QR code on your computer.`;
+    $('#trust').hidden = false;
+    status('Confirm new computer', 'warn');
+    return;
+  }
   const sock = ws = target ? new DirectSocket(target, print)
     : new WebSocket(`${proto}//${location.host}/ws?t=${encodeURIComponent(token)}`);
   let opened = false;
@@ -638,7 +751,7 @@ function connect() {
     }
     status(opened ? 'Connection lost, reconnecting…'
                   : 'Cannot reach the computer. Is Akuku running there? Retrying…', 'warn');
-    if (!stream && fast !== 'on') startCamera();
+    if (!stream && !awaitingTrust && !DirectSocket.broken && fast !== 'on' && fast !== 'starting') startCamera();
     retry = setTimeout(connect, 1500);
   };
 }
@@ -652,7 +765,17 @@ setInterval(() => {
 }, 1000);
 
 $('#start').onclick = startCamera;
-$('#takeover').onclick = () => { connect(); if (fast !== 'on') startCamera(); syncMic(); };
+$('#takeover').onclick = () => { connect(); if (!awaitingTrust && !DirectSocket.broken && fast !== 'on' && fast !== 'starting') startCamera(); syncMic(); };
+$('#trust').onclick = () => {
+  if (pendingTrust) DirectSocket.trust(pendingTrust);
+  pendingTrust = null;
+  awaitingTrust = false;
+  $('#trust').hidden = true;
+  status('Connecting to the computer…');
+  connect();
+  syncMic();
+  setTimeout(() => { if (token && !DirectSocket.broken && !awaitingTrust && fast === 'unknown' && !stream) startCamera(); }, 2500);
+};
 $('#m60').onclick = () => {
   if ($('#m60').getAttribute('aria-pressed') === 'true') return;
   stopCamera();
@@ -712,7 +835,7 @@ document.addEventListener('visibilitychange', () => {
 
 updateControls();
 updateMic();
-setTimeout(() => { if (token && !DirectSocket.broken && fast === 'unknown' && !stream) startCamera(); }, 2500);
+setTimeout(() => { if (token && !DirectSocket.broken && !awaitingTrust && fast === 'unknown' && !stream) startCamera(); }, 2500);
 connect();
 </script>
 </html>
