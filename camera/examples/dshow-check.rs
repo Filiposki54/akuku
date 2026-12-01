@@ -512,7 +512,7 @@ mod windows_main {
         }
 
         fn feed(seconds: u64) -> Result<bool> {
-            let mapping = Mapping::create()?;
+            let mut mapping = Mapping::create()?;
             let (w, h) = Bars::SOURCE;
             let bars = Bars::draw(w, h);
             let end = Instant::now() + Duration::from_secs(seconds);
