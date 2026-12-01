@@ -35,7 +35,7 @@ launch() {
   echo $! > "$RUN/akuku.pid"
   for _ in $(seq 40); do
     grep -q '#t=' "$RUN/akuku.log" && [[ -n $(listeners | grep "pid=$(cat "$RUN/akuku.pid")") ]] && { echo "launched: $RUN"; return; }
-    alive akuku || fail "akuku exited: $(tail -3 "$RUN/akuku.log")"
+    kill -0 "$(cat "$RUN/akuku.pid")" 2>/dev/null || fail "akuku exited: $(tail -3 "$RUN/akuku.log")"
     sleep 0.25
   done
   fail "akuku printed no pairing link within 10 s"
