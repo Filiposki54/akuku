@@ -34,6 +34,9 @@ and allow the camera.
 
 Developed and tested with Chrome on Android. Other phones and browsers may work but are untested.
 
+Which video apps see the Akuku camera, and what to do when one does not:
+[camera compatibility](docs/camera-compatibility.md).
+
 ## Private by design
 
 - The phone page is a static page on GitHub Pages. It holds no video and no server code.
