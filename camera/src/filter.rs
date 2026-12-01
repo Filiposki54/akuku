@@ -28,11 +28,11 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree,
     CoUninitialize, IClassFactory, IClassFactory_Impl, IPersist_Impl,
 };
-use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, Result, implement};
+use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, Result, Weak, implement};
 
 use crate::frame::{Liveness, MAX_HEIGHT, MAX_WIDTH, Read};
 use crate::picture::{Pixels, Placeholder};
-use crate::shm::Mapping;
+use crate::shm::{Mapping, ReaderMapping};
 
 const CLSID: GUID = GUID::from_u128(crate::CLSID);
 const PIN_NAME: &str = "Capture";
@@ -223,6 +223,7 @@ impl Drop for MediaType {
     }
 }
 
+#[derive(Clone)]
 struct Link {
     peer: IPin,
     input: IMemInputPin,
@@ -268,6 +269,24 @@ struct Gate {
     ended: AtomicBool,
 }
 
+/// RAII guard for COM initialization on the streaming thread. Only calls `CoUninitialize`
+/// if `CoInitializeEx` succeeded (`S_OK` or `S_FALSE`), and drops after COM handles.
+struct ComApartment(bool);
+
+impl ComApartment {
+    fn enter() -> Self {
+        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
 struct Stream {
     gate: Arc<Gate>,
     allocator: IMemAllocator,
@@ -279,7 +298,7 @@ impl Stream {
         unsafe { link.allocator.Commit()? };
         let gate = Arc::new(Gate {
             stop: AtomicBool::new(false),
-            running: AtomicBool::new(true),
+            running: AtomicBool::new(false),
             start: AtomicI64::new(start),
             ended: AtomicBool::new(false),
         });
@@ -288,15 +307,22 @@ impl Stream {
         let thread = thread::Builder::new()
             .name("akuku-camera".into())
             .spawn(move || {
+                let _com = ComApartment::enter();
                 let job = job;
                 let Agile((input, allocator, clock, gate)) = job;
-                unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok() };
                 Stream::run(&input, &allocator, clock.as_ref(), format, &gate);
                 gate.ended.store(true, Ordering::Release);
-                unsafe { CoUninitialize() };
+                drop((input, allocator, clock));
             })
-            .map_err(|_| Error::from(E_OUTOFMEMORY))?;
+            .map_err(|_| {
+                unsafe { link.allocator.Decommit().ok() };
+                Error::from(E_OUTOFMEMORY)
+            })?;
         Ok(Stream { gate, allocator: link.allocator.clone(), thread })
+    }
+
+    fn activate(&self) {
+        self.gate.running.store(true, Ordering::Release);
     }
 
     fn pause(&self) {
@@ -308,6 +334,10 @@ impl Stream {
         self.gate.start.store(start, Ordering::Relaxed);
         self.gate.running.store(true, Ordering::Release);
         !self.gate.ended.load(Ordering::Acquire)
+    }
+
+    fn sample_too_small(reported: i32, needed: usize) -> bool {
+        usize::try_from(reported).ok().is_none_or(|n| n < needed)
     }
 
     fn run(input: &IMemInputPin, allocator: &IMemAllocator, clock: Option<&IReferenceClock>, format: Format, gate: &Gate) {
@@ -329,7 +359,7 @@ impl Stream {
             let Some(sample) = sample else { return };
             let size = format.sample_size() as usize;
             let Ok(data) = (unsafe { sample.GetPointer() }) else { return };
-            if data.is_null() || (unsafe { sample.GetSize() } as usize) < size {
+            if data.is_null() || Self::sample_too_small(unsafe { sample.GetSize() }, size) {
                 return;
             }
             source.fill(unsafe { std::slice::from_raw_parts_mut(data, size) }, format);
@@ -363,12 +393,18 @@ impl Stream {
         unsafe { self.allocator.Decommit().ok() };
         self.thread.join().ok();
     }
+
+    /// Stops an unactivated stream without decommitting a shared allocator owned by another stream.
+    fn abort(self) {
+        self.gate.stop.store(true, Ordering::Release);
+        self.thread.join().ok();
+    }
 }
 
 /// Where a stream's pictures come from: Akuku's frames while it runs, the placeholder
 /// while it does not. A torn read repeats the last frame instead of flashing the placeholder.
 struct Source {
-    mapping: Option<Mapping>,
+    mapping: Option<ReaderMapping>,
     retry: Instant,
     live: Liveness,
     showing_live: bool,
@@ -423,6 +459,7 @@ impl Source {
 
 struct State {
     mode: FILTER_STATE,
+    epoch: u64,
     graph: *mut c_void,
     name: [u16; 128],
     clock: Option<IReferenceClock>,
@@ -431,11 +468,9 @@ struct State {
     stream: Option<Stream>,
 }
 
-/// What the filter and its one output pin share. `filter` is not a counted reference:
-/// the filter owns the pin, so a counted reference back would keep both alive forever.
+/// What the filter and its one output pin share.
 struct Core {
     state: Mutex<State>,
-    filter: Mutex<*mut c_void>,
 }
 
 unsafe impl Sync for Core {}
@@ -462,17 +497,25 @@ impl Core {
     }
 
     fn stop_stream(&self) {
-        let stream = self.state().stream.take();
+        let stream = {
+            let mut s = self.state();
+            s.epoch = s.epoch.wrapping_add(1);
+            s.stream.take()
+        };
         if let Some(stream) = stream {
             stream.stop();
         }
     }
 }
 
+/// The output pin keeps a strong reference to `Filter` (matching DirectShow `CBasePin`
+/// semantics so releasing `IBaseFilter` before `IPin` never causes UAF or refcount
+/// resurrection), while `Filter` caches only a weak reference to its live `Pin` so there is
+/// no cycle and `IPin` keeps a single COM identity while referenced.
 #[implement(IBaseFilter, IAMFilterMiscFlags)]
 struct Filter {
     core: Arc<Core>,
-    pin: Agile<IPin>,
+    pin: Mutex<Agile<Weak<IPin>>>,
 }
 
 impl Filter {
@@ -480,6 +523,7 @@ impl Filter {
         let core = Arc::new(Core {
             state: Mutex::new(State {
                 mode: State_Stopped,
+                epoch: 0,
                 graph: std::ptr::null_mut(),
                 name: [0; 128],
                 clock: None,
@@ -487,13 +531,22 @@ impl Filter {
                 link: None,
                 stream: None,
             }),
-            filter: Mutex::new(std::ptr::null_mut()),
         });
-        let pin: IPin = Pin { core: core.clone() }.into();
-        let filter: IBaseFilter = Filter { core: core.clone(), pin: Agile(pin) }.into();
+        let filter: IBaseFilter = Filter { core, pin: Mutex::new(Agile(Weak::new())) }.into();
         unsafe { LiveSource::install(&filter) };
-        *core.filter.lock().unwrap_or_else(|e| e.into_inner()) = filter.as_raw();
         filter
+    }
+}
+
+impl Filter_Impl {
+    fn pin(&self) -> IPin {
+        let mut slot = self.pin.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pin) = slot.0.upgrade() {
+            return pin;
+        }
+        let pin: IPin = Pin { core: self.core.clone(), filter: Agile(self.to_interface()) }.into();
+        slot.0 = pin.downgrade().unwrap_or_default();
+        pin
     }
 }
 
@@ -535,7 +588,6 @@ impl LiveSource {
 
 impl Drop for Filter {
     fn drop(&mut self) {
-        *self.core.filter.lock().unwrap_or_else(|e| e.into_inner()) = std::ptr::null_mut();
         self.core.stop_stream();
     }
 }
@@ -558,25 +610,50 @@ impl IMediaFilter_Impl for Filter_Impl {
         if let Some(stream) = &s.stream {
             stream.pause();
         }
+        s.epoch = s.epoch.wrapping_add(1);
         s.mode = State_Paused;
         Ok(())
     }
 
     fn Run(&self, start: i64) -> Result<()> {
-        let mut s = self.core.state();
-        if let Some(stream) = s.stream.take_if(|stream| !stream.resume(start)) {
-            // The thread ended (downstream refused a sample): wait for it, then start anew.
-            drop(s);
-            stream.stop();
-            s = self.core.state();
+        loop {
+            let (link, clock, epoch) = {
+                let mut s = self.core.state();
+                if let Some(stream) = s.stream.take_if(|stream| !stream.resume(start)) {
+                    // The thread ended (downstream refused a sample): wait for it, then start anew.
+                    drop(s);
+                    stream.stop();
+                    continue;
+                }
+                if s.stream.is_some() {
+                    s.mode = State_Running;
+                    return Ok(());
+                }
+                let Some(link) = s.link.clone() else {
+                    s.mode = State_Running;
+                    return Ok(());
+                };
+                (link, s.clock.clone(), s.epoch)
+            };
+            let stream = Stream::start(&link, clock, start)?;
+            let mut s = self.core.state();
+            if s.stream.is_some() {
+                // Another `Run` won the race and owns the committed allocator.
+                drop(s);
+                stream.abort();
+                return Ok(());
+            }
+            if s.epoch != epoch || s.link.is_none() {
+                // A concurrent `Stop`, `Pause`, or `Disconnect` superseded this `Run`.
+                drop(s);
+                stream.stop();
+                return Ok(());
+            }
+            stream.activate();
+            s.stream = Some(stream);
+            s.mode = State_Running;
+            return Ok(());
         }
-        if s.stream.is_none()
-            && let Some(link) = &s.link
-        {
-            s.stream = Some(Stream::start(link, s.clock.clone(), start)?);
-        }
-        s.mode = State_Running;
-        Ok(())
     }
 
     fn GetState(&self, _timeout: u32) -> Result<FILTER_STATE> {
@@ -584,7 +661,7 @@ impl IMediaFilter_Impl for Filter_Impl {
     }
 
     fn SetSyncSource(&self, clock: Ref<IReferenceClock>) -> Result<()> {
-        self.core.state().clock = clock.cloned();
+        let _prev = std::mem::replace(&mut self.core.state().clock, clock.cloned());
         Ok(())
     }
 
@@ -595,7 +672,7 @@ impl IMediaFilter_Impl for Filter_Impl {
 
 impl IBaseFilter_Impl for Filter_Impl {
     fn EnumPins(&self) -> Result<IEnumPins> {
-        Ok(Pins { pin: self.pin.clone(), next: Mutex::new(0) }.into())
+        Ok(Pins { pin: Agile(self.pin()), next: Mutex::new(0) }.into())
     }
 
     fn FindPin(&self, id: &PCWSTR) -> Result<IPin> {
@@ -603,7 +680,7 @@ impl IBaseFilter_Impl for Filter_Impl {
             return Err(E_POINTER.into());
         }
         if unsafe { id.as_wide() }.iter().copied().eq(PIN_NAME.encode_utf16()) {
-            Ok(self.pin.0.clone())
+            Ok(self.pin())
         } else {
             Err(VFW_E_NOT_FOUND.into())
         }
@@ -645,6 +722,7 @@ impl IAMFilterMiscFlags_Impl for Filter_Impl {
 #[implement(IPin, IAMStreamConfig, IKsPropertySet)]
 struct Pin {
     core: Arc<Core>,
+    filter: Agile<IBaseFilter>,
 }
 
 impl IPin_Impl for Pin_Impl {
@@ -673,7 +751,21 @@ impl IPin_Impl for Pin_Impl {
             }
             match Link::negotiate(&peer, format) {
                 Ok(link) => {
-                    self.core.state().link = Some(link);
+                    let mut s = self.core.state();
+                    if s.link.is_some() {
+                        drop(s);
+                        drop(link);
+                        unsafe { peer.Disconnect().ok() };
+                        return Err(VFW_E_ALREADY_CONNECTED.into());
+                    }
+                    if s.mode != State_Stopped {
+                        drop(s);
+                        drop(link);
+                        unsafe { peer.Disconnect().ok() };
+                        return Err(VFW_E_NOT_STOPPED.into());
+                    }
+                    s.link = Some(link);
+                    s.epoch = s.epoch.wrapping_add(1);
                     return Ok(());
                 }
                 Err(_) => {
@@ -689,11 +781,15 @@ impl IPin_Impl for Pin_Impl {
     }
 
     fn Disconnect(&self) -> Result<()> {
-        let mut s = self.core.state();
-        if s.mode != State_Stopped {
-            return Err(VFW_E_NOT_STOPPED.into());
-        }
-        if let Some(link) = s.link.take() {
+        let link = {
+            let mut s = self.core.state();
+            if s.mode != State_Stopped {
+                return Err(VFW_E_NOT_STOPPED.into());
+            }
+            s.epoch = s.epoch.wrapping_add(1);
+            s.link.take()
+        };
+        if let Some(link) = link {
             unsafe { link.allocator.Decommit().ok() };
         }
         Ok(())
@@ -717,9 +813,7 @@ impl IPin_Impl for Pin_Impl {
 
     fn QueryPinInfo(&self, info: *mut PIN_INFO) -> Result<()> {
         let info = unsafe { info.as_mut() }.ok_or(Error::from(E_POINTER))?;
-        let raw = *self.core.filter.lock().unwrap_or_else(|e| e.into_inner());
-        let filter = unsafe { IBaseFilter::from_raw_borrowed(&raw) }.cloned();
-        unsafe { std::ptr::write(&mut info.pFilter, ManuallyDrop::new(filter)) };
+        unsafe { std::ptr::write(&mut info.pFilter, ManuallyDrop::new(Some(self.filter.0.clone()))) };
         info.dir = PINDIR_OUTPUT;
         info.achName = [0; 128];
         for (dst, src) in info.achName.iter_mut().zip(wide(PIN_NAME)) {
@@ -988,4 +1082,39 @@ extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, out: 
 #[unsafe(no_mangle)]
 extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::core::w;
+
+    use super::*;
+
+    #[test]
+    fn sample_size_rejects_negative_and_short_buffers() {
+        assert!(Stream::sample_too_small(-1, 0));
+        assert!(Stream::sample_too_small(i32::MIN, 1));
+        assert!(Stream::sample_too_small(0, 1));
+        assert!(Stream::sample_too_small(63, 64));
+        assert!(!Stream::sample_too_small(0, 0));
+        assert!(!Stream::sample_too_small(64, 64));
+        assert!(!Stream::sample_too_small(128, 64));
+    }
+
+    #[test]
+    fn pin_keeps_filter_alive_for_query_pin_info() {
+        let filter = Filter::create();
+        let pin = unsafe { filter.FindPin(w!("Capture")) }.expect("capture pin");
+        let same = unsafe { filter.FindPin(w!("Capture")) }.expect("same capture pin");
+        assert_eq!(pin.as_raw(), same.as_raw());
+        drop(same);
+        drop(filter);
+
+        let mut info = PIN_INFO::default();
+        unsafe { pin.QueryPinInfo(&mut info) }.expect("QueryPinInfo");
+        assert_eq!(info.dir, PINDIR_OUTPUT);
+        let owner = ManuallyDrop::into_inner(info.pFilter).expect("owning filter");
+        let state = unsafe { owner.GetState(0) }.expect("GetState");
+        assert_eq!(state, State_Stopped);
+    }
 }

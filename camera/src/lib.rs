@@ -6,7 +6,7 @@ mod filter;
 #[cfg(windows)]
 mod shm;
 #[cfg(windows)]
-pub use shm::{Mapping, Registration};
+pub use shm::{Mapping, ReaderMapping, Registration, WriterMapping};
 
 pub const NAME: &str = "Akuku";
 pub const CLSID: u128 = 0x8915de76_b430_43ea_bfeb_a51f371dfb48;

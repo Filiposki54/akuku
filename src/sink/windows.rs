@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use akuku_camera::frame::{MAX_HEIGHT, MAX_WIDTH};
-use akuku_camera::{Mapping, Registration};
+use akuku_camera::{Mapping, Registration, WriterMapping};
 
 use super::yuyv::Yuyv;
 use crate::shared::Shared;
@@ -11,7 +11,7 @@ use crate::shared::Shared;
 pub struct Sink {
     width: u32,
     height: u32,
-    mapping: Option<Mapping>,
+    mapping: Option<WriterMapping>,
     yuyv: Vec<u8>,
     next_open: Instant,
     warned: bool,
@@ -62,8 +62,13 @@ impl Sink {
     }
 
     pub fn write(&mut self, pixels: &[u32], _shared: &Shared, _notify: &dyn Fn()) {
-        let Some(mapping) = &self.mapping else { return };
-        if self.width > MAX_WIDTH || self.height > MAX_HEIGHT {
+        let Some(mapping) = &mut self.mapping else { return };
+        if self.width < 2
+            || self.height < 1
+            || self.width > MAX_WIDTH
+            || self.height > MAX_HEIGHT
+            || !self.width.is_multiple_of(2)
+        {
             return;
         }
         Yuyv::convert(pixels, &mut self.yuyv);
