@@ -5,7 +5,8 @@ RUNS=$ROOT/target/verify-akuku
 RUN=$(cat "$RUNS/current" 2>/dev/null)
 PORT=8443
 CDP=9334
-BIN=$ROOT/target/release/akuku
+BIN=${AKUKU_VERIFY_BIN:-$ROOT/target/release/akuku}
+CHROMIUM=${AKUKU_VERIFY_CHROMIUM:-chromium}
 
 fail() { echo "FAIL: $*" | tee -a "${RUN:-/dev/null}/result.txt" >&2; exit 1; }
 alive() {
@@ -20,7 +21,9 @@ listeners() { ss -Hlntup "( sport = :$PORT )" 2>/dev/null; }
 
 launch() {
   [[ -n $(listeners) ]] && fail "port $PORT is already in use; run doctor, then stop that Akuku yourself"
-  cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
+  if [[ -z ${AKUKU_VERIFY_BIN:-} ]]; then
+    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
+  fi
   RUN=$RUNS/$(date +%Y%m%d-%H%M%S)
   mkdir -p "$RUN/state" "$RUN/cam"
   ln -sfn "$RUN" "$RUNS/latest"; echo "$RUN" > "$RUNS/current"
@@ -44,14 +47,14 @@ doctor() {
   local pid; pid=$(cat "$RUN/akuku.pid")
   listeners | grep -q "udp.*pid=$pid" || fail "UDP $PORT is not owned by this run's akuku"
   listeners | grep -q "tcp.*pid=$pid" || fail "TCP $PORT is not owned by this run's akuku"
-  [[ -z $(find "$ROOT/src" -newer "$BIN" -print -quit) ]] || fail "src/ is newer than the binary; cleanup and launch again"
+  [[ -n ${AKUKU_VERIFY_BIN:-} || -z $(find "$ROOT/src" -newer "$BIN" -print -quit) ]] || fail "src/ is newer than the binary; cleanup and launch again"
   echo "doctor: ok (pid $pid, run $RUN)"
 }
 
 phone() {
   doctor >/dev/null || exit 1
   local frag; frag=$(grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1)
-  setsid chromium --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run \
+  setsid "$CHROMIUM" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run \
     --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
     --disable-features=LocalNetworkAccessChecks --window-size=412,860 "file://$RUN/cam/index.html$frag" \
     > "$RUN/chrome.log" 2>&1 &

@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Akuku camera check</title>
+<video id="v" muted playsinline></video>
+<canvas id="c"></canvas>
+<script>
+// Opened by packaging/test-linux-camera.sh in a browser that has no fake camera.
+// It lists the cameras, opens the one named Akuku, and posts a frame and its statistics.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function stats(canvas) {
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  let sum = 0, sq = 0;
+  const n = data.length / 4;
+  for (let i = 0; i < data.length; i += 4) {
+    const y = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    sum += y;
+    sq += y * y;
+  }
+  const mean = sum / n;
+  return { mean: +mean.toFixed(1), sd: +Math.sqrt(Math.max(0, sq / n - mean * mean)).toFixed(1) };
+}
+
+async function check() {
+  const out = { userAgent: navigator.userAgent };
+  try {
+    const before = await navigator.mediaDevices.enumerateDevices();
+    out.before = before.filter((d) => d.kind === 'videoinput').length;
+    const first = await navigator.mediaDevices.getUserMedia({ video: true });
+    first.getTracks().forEach((t) => t.stop());
+    const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    out.cameras = cameras.map((d) => d.label);
+    const akuku = cameras.find((d) => d.label.includes('Akuku'));
+    if (!akuku) throw new Error('no camera named Akuku');
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: akuku.deviceId } } });
+    const track = stream.getVideoTracks()[0];
+    const { width, height, frameRate } = track.getSettings();
+    out.track = { label: track.label, width, height, frameRate };
+    const video = document.getElementById('v');
+    video.srcObject = stream;
+    await video.play();
+    const canvas = document.getElementById('c');
+    for (let i = 0; i < 60; i++) {
+      await sleep(250);
+      if (!video.videoWidth) continue;
+      canvas.width = 640;
+      canvas.height = Math.round((640 * video.videoHeight) / video.videoWidth);
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      out.frame = stats(canvas);
+      // Akuku's idle picture is flat dark grey; the phone picture is bright and varied.
+      if (out.frame.mean > 30 && out.frame.sd > 10) break;
+    }
+    out.video = { width: video.videoWidth, height: video.videoHeight };
+    out.png = canvas.toDataURL('image/png');
+    track.stop();
+  } catch (e) {
+    out.error = `${e.name || 'Error'}: ${e.message || e}`;
+  }
+  await fetch(`/result${location.search}`, { method: 'POST', body: JSON.stringify(out) });
+}
+check();
+</script>
