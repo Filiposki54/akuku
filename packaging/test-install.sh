@@ -10,6 +10,13 @@ set -eu
 if command -v pacman >/dev/null; then
   pacman -Sy --noconfirm --needed sudo expect python >/dev/null
 else
+  # APT_MIRROR points the container at the mirror next to the host, as GitHub runners use.
+  # The default archive.ubuntu.com is slow or unreachable from there.
+  if [ -n "${APT_MIRROR:-}" ]; then
+    sed -i -e "s|http://archive.ubuntu.com/ubuntu/\?|$APT_MIRROR/|" -e "s|http://security.ubuntu.com/ubuntu/\?|$APT_MIRROR/|" \
+      /etc/apt/sources.list $(ls /etc/apt/sources.list.d/*.sources 2>/dev/null)
+  fi
+  echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sudo curl ca-certificates expect python3 >/dev/null
 fi
@@ -94,7 +101,7 @@ EOF
 status=0
 for scenario in lifecycle driver-fails no-release offline no-sudo; do
   echo "=== $IMAGE: $scenario"
-  ${DOCKER:-docker} run --rm -e SCENARIO="$scenario" \
+  ${DOCKER:-docker} run --rm -e SCENARIO="$scenario" -e APT_MIRROR="${APT_MIRROR:-}" \
     -v "$PWD/site/install.sh:/dl/install.sh:ro" \
     -v "$TAR:/dl/akuku-linux-x64.tar.gz:ro" \
     -v "$TAR.sha256:/dl/akuku-linux-x64.tar.gz.sha256:ro" \

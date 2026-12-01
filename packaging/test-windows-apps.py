@@ -2,16 +2,19 @@
 
 usage: python packaging/test-windows-apps.py <dist> <tools>
 
-<dist> holds AkukuSetup.exe. <tools> holds dshow-check-x64.exe, dshow-check-x86.exe and
-akuku-camera32.dll, built for this commit.
+<dist> holds AkukuSetup.exe. <tools> holds dshow-check-x64.exe and dshow-check-x86.exe, built
+for this commit.
 
-1. Installs Akuku and lists the camera from a 64-bit and a 32-bit process.
+1. Installs Akuku, checks that it registered a 64-bit and a 32-bit camera, and lists the camera
+   from a 64-bit and a 32-bit process. 32-bit apps, such as the 32-bit Discord, load only the
+   32-bit camera.
 2. With Akuku not running, as after a reboot, each kind of app gets the placeholder picture.
 3. With colour bars fed in Akuku's place, DirectShow graphs ask for every pixel format at
    several sizes and frame rates and check the picture. Several graphs run at once, in one
    process and in a 64-bit and a 32-bit process together.
 4. Headless Chrome and Firefox (which has its own DirectShow code, from WebRTC) open the camera
    with getUserMedia at several sizes, both at the same time, and check a real frame.
+5. Uninstalls Akuku and checks that neither a 64-bit nor a 32-bit process lists the camera.
 
 Writes PNGs of what each app received to camera-proof/ and ends with RESULT: PASS or FAIL.
 """
@@ -74,36 +77,43 @@ class Install:
         code = subprocess.run([str(setup), "/S", f"/D={self.dir}"]).returncode
         print(f"installer: exit={code}")
 
-    def clsid(self):
-        key = rf"Software\Classes\CLSID\{CAMERA_CATEGORY}\Instance"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
-            for i in range(winreg.QueryInfoKey(k)[0]):
-                sub = winreg.EnumKey(k, i)
-                with winreg.OpenKey(k, sub) as inst:
-                    if winreg.QueryValueEx(inst, "FriendlyName")[0] == "Akuku":
-                        return sub
-        raise RuntimeError("the installer registered no Akuku camera")
+    VIEWS = {"64-bit": (winreg.KEY_WOW64_64KEY, "akuku-camera.dll"), "32-bit": (winreg.KEY_WOW64_32KEY, "akuku-camera32.dll")}
 
-    def ensure_32_bit(self, dll):
-        """The 32-bit camera ships with the installer once the 32-bit registration lands; until
-        then, register this commit's 32-bit build the same way so 32-bit apps load this code."""
-        if (self.dir / "akuku-camera32.dll").exists():
-            print("32-bit camera: registered by the installer")
-            return
-        clsid = self.clsid()
-        target = self.dir / "akuku-camera32-ci.dll"
-        shutil.copy(dll, target)
-        view = winreg.KEY_WRITE | winreg.KEY_WOW64_32KEY
-        server = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, rf"Software\Classes\CLSID\{clsid}\InprocServer32", 0, view)
-        winreg.SetValueEx(server, "", 0, winreg.REG_SZ, str(target))
-        winreg.SetValueEx(server, "ThreadingModel", 0, winreg.REG_SZ, "Both")
-        inst = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, rf"Software\Classes\CLSID\{CAMERA_CATEGORY}\Instance\{clsid}", 0, view)
-        winreg.SetValueEx(inst, "FriendlyName", 0, winreg.REG_SZ, "Akuku")
-        winreg.SetValueEx(inst, "CLSID", 0, winreg.REG_SZ, clsid)
-        print("32-bit camera: this installer has none yet, so the check registered this commit's 32-bit build")
+    def cameras(self, bits):
+        """The Akuku cameras registered in one registry view, as {clsid: dll path}."""
+        view, _ = self.VIEWS[bits]
+        found = {}
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\CLSID\{CAMERA_CATEGORY}\Instance", 0, winreg.KEY_READ | view)
+        except FileNotFoundError:
+            return found
+        with k:
+            for i in range(winreg.QueryInfoKey(k)[0]):
+                clsid = winreg.EnumKey(k, i)
+                with winreg.OpenKey(k, clsid) as inst:
+                    if winreg.QueryValueEx(inst, "FriendlyName")[0] != "Akuku":
+                        continue
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\CLSID\{clsid}\InprocServer32", 0, winreg.KEY_READ | view) as server:
+                        found[clsid] = winreg.QueryValueEx(server, "")[0]
+                except FileNotFoundError:
+                    found[clsid] = None
+        return found
+
+    def check_registered(self, results):
+        for bits, (_, dll) in self.VIEWS.items():
+            found = self.cameras(bits)
+            want = self.dir / dll
+            ok = len(found) == 1 and all(p is not None and Path(p) == want and want.exists() for p in found.values())
+            shown = ", ".join(f"{c} -> {Path(p).name if p else 'no DLL'}" for c, p in found.items()) or "none"
+            results.check(ok, f"{bits} camera registered by the installer: {shown}", f"installer did not register the {bits} camera with {dll}")
 
     def uninstall(self):
+        # The uninstaller copies itself to a temporary folder and returns before that copy is done.
         subprocess.run([str(self.dir / "uninstall.exe"), "/S"])
+        end = time.time() + 60
+        while time.time() < end and (self.dir.exists() or any(self.cameras(bits) for bits in self.VIEWS)):
+            time.sleep(1)
 
 
 class Check:
@@ -220,7 +230,6 @@ class Run:
         PROOF.mkdir()
         print(f"windows: {platform.platform()}")
         self.install = Install(dist, self.work)
-        self.install.ensure_32_bit(tools / "akuku-camera32.dll")
         self.server = Server()
 
     def grab(self, check, expect, seconds, *specs):
@@ -261,6 +270,7 @@ class Run:
 
     def main(self):
         r = self.results
+        self.install.check_registered(r)
         for check in (self.check64, self.check32):
             ok, out = check.run("list")
             r.check(ok, out, f"{check.exe.stem} does not list Akuku with every format")
@@ -296,7 +306,13 @@ class Run:
         finally:
             feeder.kill()
 
+        print("--- after uninstall")
         self.install.uninstall()
+        r.check(not self.install.dir.exists(), f"install folder after uninstall: {'left behind' if self.install.dir.exists() else 'removed'}", "uninstall left the install folder")
+        for check, bits in ((self.check64, "64-bit"), (self.check32, "32-bit")):
+            ok, out = check.run("list")
+            r.check(not ok and '"Akuku"' not in out, out, f"{bits} apps still list Akuku after uninstall")
+            r.check(not self.install.cameras(bits), f"{bits} registry view after uninstall: {self.install.cameras(bits) or 'clean'}", f"{bits} camera keys left after uninstall")
         for ppm in PROOF.glob("*.ppm"):
             Png.from_ppm(ppm)
         if r.failures:

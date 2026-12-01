@@ -23,6 +23,14 @@ VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey ProductVersion "${VERSION}"
 VIAddVersionKey LegalCopyright "Filiposki54, MIT license"
 
+!macro RegisterCamera DLL
+  WriteRegStr HKCU "${CAMERA}" "" "Akuku"
+  WriteRegStr HKCU "${CAMERA}\InprocServer32" "" "$INSTDIR\${DLL}"
+  WriteRegStr HKCU "${CAMERA}\InprocServer32" ThreadingModel "Both"
+  WriteRegStr HKCU "${CAMERA_INSTANCE}" FriendlyName "Akuku"
+  WriteRegStr HKCU "${CAMERA_INSTANCE}" CLSID "${CAMERA_CLSID}"
+!macroend
+
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
@@ -33,9 +41,12 @@ Section
   Sleep 300
   SetOutPath "$INSTDIR"
   Delete "$INSTDIR\*.old"
+  System::Call 'kernel32::GetTickCount()i.r0'
   ${If} ${FileExists} "$INSTDIR\akuku-camera.dll"
-    System::Call 'kernel32::GetTickCount()i.r0'
     Rename "$INSTDIR\akuku-camera.dll" "$INSTDIR\akuku-camera-$0.old"
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\akuku-camera32.dll"
+    Rename "$INSTDIR\akuku-camera32.dll" "$INSTDIR\akuku-camera32-$0.old"
   ${EndIf}
   File /r /x READ-ME-FIRST.txt "${SRC}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -56,17 +67,22 @@ Section
   DeleteRegValue HKCU "Software\Akuku" ObsOffered
   DeleteRegKey /ifempty HKCU "Software\Akuku"
   SetRegView 64
-  WriteRegStr HKCU "${CAMERA}" "" "Akuku"
-  WriteRegStr HKCU "${CAMERA}\InprocServer32" "" "$INSTDIR\akuku-camera.dll"
-  WriteRegStr HKCU "${CAMERA}\InprocServer32" ThreadingModel "Both"
-  WriteRegStr HKCU "${CAMERA_INSTANCE}" FriendlyName "Akuku"
-  WriteRegStr HKCU "${CAMERA_INSTANCE}" CLSID "${CAMERA_CLSID}"
+  !insertmacro RegisterCamera "akuku-camera.dll"
+  ; 32-bit apps, such as the 32-bit Discord, read the 32-bit view and load a 32-bit DLL.
   SetRegView 32
+  !insertmacro RegisterCamera "akuku-camera32.dll"
 SectionEnd
 
 Function .onInstSuccess
-  IfSilent +2
+  IfSilent done
+  ; Video apps list cameras when they start, so one that is already open misses the new camera.
+  nsExec::Exec 'cmd /c tasklist /NH | findstr /I /B /C:"Discord.exe" /C:"Zoom.exe" /C:"ms-teams.exe" /C:"Teams.exe"'
+  Pop $0
+  ${If} $0 == 0
+    MessageBox MB_OK|MB_ICONINFORMATION "Discord, Zoom or Teams is open. Quit it fully and open it again to see the Akuku camera. For Discord, right-click its icon next to the clock and choose Quit Discord."
+  ${EndIf}
   Exec '"$INSTDIR\akuku.exe"'
+  done:
 FunctionEnd
 
 Section Uninstall
@@ -79,6 +95,8 @@ Section Uninstall
   DeleteRegKey HKCU "${CAMERA_INSTANCE}"
   DeleteRegKey HKCU "${CAMERA}"
   SetRegView 32
+  DeleteRegKey HKCU "${CAMERA_INSTANCE}"
+  DeleteRegKey HKCU "${CAMERA}"
   RMDir /r /REBOOTOK "$INSTDIR"
   DeleteRegKey HKCU "${UNINST}"
 SectionEnd

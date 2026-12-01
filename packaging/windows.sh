@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 ROOT=$PWD OUT=$(realpath -m "${1:-dist}")
 CACHE=${AKUKU_BUILD_CACHE:-$HOME/.cache/akuku-build}
 T=x86_64-w64-mingw32 TARGET=x86_64-pc-windows-gnullvm
+# 32-bit apps, such as the 32-bit Discord, load only a 32-bit camera DLL.
+T32=i686-w64-mingw32 TARGET32=i686-pc-windows-gnullvm
 mkdir -p "$CACHE" "$OUT"
 
 fetch() {
@@ -24,23 +26,31 @@ FF=("$CACHE"/ffmpeg/*/) SC=("$CACHE"/scrcpy/*/)
 export PATH="$CACHE/mingw/bin:$PATH" FFMPEG_DIR="${FF[0]%/}"
 export LIBCLANG_PATH="${LIBCLANG_PATH:-/usr/lib}"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER="$T-clang"
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$HOME=home --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$ROOT=."
+RUSTFLAGS_WIN="-C target-feature=+crt-static --remap-path-prefix=$HOME=home --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$ROOT=."
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="$RUSTFLAGS_WIN" CARGO_TARGET_I686_PC_WINDOWS_GNULLVM_RUSTFLAGS="$RUSTFLAGS_WIN"
+export CARGO_TARGET_I686_PC_WINDOWS_GNULLVM_LINKER="$T32-clang"
 export CC_x86_64_pc_windows_gnullvm="$T-clang" AR_x86_64_pc_windows_gnullvm=llvm-ar
 export BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_gnullvm="--target=$T --sysroot=$CACHE/mingw/$T -isystem $CACHE/mingw/$T/include -D__IMMINTRIN_H -D__X86INTRIN_H"
 cargo build --profile "${PROFILE:-dist}" --locked --target "$TARGET"
+cargo build --profile "${PROFILE:-dist}" --locked --target "$TARGET32" -p akuku-camera --lib
 
 EXE=$(sed -n 's/^name = "\(.*\)"/\1/p' Cargo.toml | head -1)
 BIN=${CARGO_TARGET_DIR:-target}/$TARGET/${PROFILE:-dist}
+BIN32=${CARGO_TARGET_DIR:-target}/$TARGET32/${PROFILE:-dist}
 D=$(mktemp -d)/$EXE
 mkdir -p "$D/licenses"
 cp "$BIN/$EXE.exe" "$D/"
 cp "$BIN/akuku_camera.dll" "$D/akuku-camera.dll"
+cp "$BIN32/akuku_camera.dll" "$D/akuku-camera32.dll"
 for f in avcodec-63 avutil-61 swresample-7; do cp "${SC[0]}$f.dll" "$D/"; done
 cp "${FF[0]}bin/swscale-10.dll" "${SC[0]}scrcpy-server" "$D/"
 cp LICENSE THIRD-PARTY.md packaging/READ-ME-FIRST.txt "$D/"
 cp packaging/texts/* assets/OFL.txt "$D/licenses/"
 python3 packaging/licenses.py "$TARGET" > "$D/licenses/RUST-LIBRARIES.txt"
-if grep -aqF "$HOME/" "$D/$EXE.exe" "$D/akuku-camera.dll"; then echo "build path leaked into the program" >&2; exit 1; fi
+# The 32-bit libunwind from llvm-mingw carries llvm-mingw's own build path, which on GitHub
+# runners sits under the same home folder. Any other path under $HOME is ours and fails the build.
+LEAKS=$(strings -a "$D/$EXE.exe" "$D/akuku-camera.dll" "$D/akuku-camera32.dll" | grep -F "$HOME/" | grep -vF "$HOME/work/llvm-mingw/llvm-mingw/llvm-project/libunwind/" || true)
+if [ -n "$LEAKS" ]; then echo "build path leaked into the program" >&2; exit 1; fi
 python3 -c 'import shutil,sys; shutil.make_archive(sys.argv[1],"zip",sys.argv[2],sys.argv[3])' "$OUT/$EXE-windows-x64" "$(dirname "$D")" "$EXE"
 (cd "$OUT" && sha256sum "$EXE-windows-x64.zip" | tee "$EXE-windows-x64.zip.sha256")
 VERSION=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)
