@@ -23,11 +23,16 @@ if (-not (Test-Path $menu)) { $fail.Add('no Start menu shortcut') }
 if (-not $ver) { $fail.Add('not registered in Apps and features') }
 Log "files: $((Get-ChildItem (Split-Path $exe) -Name) -join ' ')"
 $clsid = '{8915DE76-B430-43EA-BFEB-A51F371DFB48}'
-$camKeys = "HKCU:\Software\Classes\CLSID\$clsid", "HKCU:\Software\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid"
-$camDll = (Get-ItemProperty "$($camKeys[0])\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
-$camName = (Get-ItemProperty $camKeys[1] -ErrorAction SilentlyContinue).FriendlyName
-Log "camera: name=$camName dll_exists=$([bool]($camDll -and (Test-Path $camDll)))"
-if ($camName -ne 'Akuku' -or -not ($camDll -and (Test-Path $camDll))) { $fail.Add('camera not registered') }
+# 64-bit apps read Classes\CLSID, 32-bit apps such as the 32-bit Discord read Classes\WOW6432Node\CLSID.
+$camKeys = foreach ($v in 'CLSID', 'WOW6432Node\CLSID') {
+  "HKCU:\Software\Classes\$v\$clsid", "HKCU:\Software\Classes\$v\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid"
+}
+foreach ($i in 0, 2) {
+  $camDll = (Get-ItemProperty "$($camKeys[$i])\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
+  $camName = (Get-ItemProperty $camKeys[$i + 1] -ErrorAction SilentlyContinue).FriendlyName
+  Log "camera: view=$(('64-bit', '', '32-bit')[$i]) name=$camName dll=$(if ($camDll) { Split-Path $camDll -Leaf }) dll_exists=$([bool]($camDll -and (Test-Path $camDll)))"
+  if ($camName -ne 'Akuku' -or -not ($camDll -and (Test-Path $camDll))) { $fail.Add("camera not registered for $(('64-bit', '', '32-bit')[$i]) apps") }
+}
 
 $p = Start-Process $exe -PassThru -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
 Start-Sleep 6
