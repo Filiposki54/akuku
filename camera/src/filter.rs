@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::mem::{ManuallyDrop, size_of};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -13,10 +13,10 @@ use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
 use windows::Win32::Media::DirectShow::{
     AM_FILTER_MISC_FLAGS_IS_SOURCE, AMPROPERTY_PIN_CATEGORY, E_PROP_ID_UNSUPPORTED, E_PROP_SET_UNSUPPORTED, FILTER_INFO,
     FILTER_STATE, IAMFilterMiscFlags, IAMFilterMiscFlags_Impl, IAMStreamConfig, IAMStreamConfig_Impl, IBaseFilter,
-    IBaseFilter_Impl, IEnumMediaTypes, IEnumMediaTypes_Impl, IEnumPins, IEnumPins_Impl, IFilterGraph, IMediaFilter_Impl,
+    IBaseFilter_Impl, IBaseFilter_Vtbl, IEnumMediaTypes, IEnumMediaTypes_Impl, IEnumPins, IEnumPins_Impl, IFilterGraph, IMediaFilter_Impl,
     IMemAllocator, IMemInputPin, IPin, IPin_Impl, PIN_DIRECTION, PIN_INFO, PINDIR_OUTPUT, State_Paused, State_Running,
     State_Stopped, VFW_E_ALREADY_CONNECTED, VFW_E_INVALIDMEDIATYPE, VFW_E_NO_ACCEPTABLE_TYPES, VFW_E_NOT_CONNECTED,
-    VFW_E_NOT_FOUND, VFW_E_NOT_STOPPED, VIDEO_STREAM_CONFIG_CAPS,
+    VFW_E_NOT_FOUND, VFW_E_NOT_STOPPED, VFW_S_CANT_CUE, VIDEO_STREAM_CONFIG_CAPS,
 };
 use windows::Win32::Media::IReferenceClock;
 use windows::Win32::Media::KernelStreaming::{IKsPropertySet, IKsPropertySet_Impl};
@@ -164,6 +164,16 @@ impl Format {
             t => t.clamp(FASTEST, SLOWEST),
         };
         Some(Format { pixels, width: width as u32, height: height as u32, interval })
+    }
+
+    /// Whether `mt` names one exact format rather than a partial type with blanks to fill in.
+    fn is_complete(mt: *const AM_MEDIA_TYPE) -> bool {
+        unsafe { mt.as_ref() }.is_some_and(|mt| {
+            mt.majortype != GUID::zeroed()
+                && mt.subtype != GUID::zeroed()
+                && mt.formattype != GUID::zeroed()
+                && !mt.pbFormat.is_null()
+        })
     }
 
     fn fits(&self, mt: *const AM_MEDIA_TYPE) -> bool {
@@ -453,8 +463,45 @@ impl Filter {
         });
         let pin: IPin = Pin { core: core.clone() }.into();
         let filter: IBaseFilter = Filter { core: core.clone(), pin: Agile(pin) }.into();
+        unsafe { LiveSource::install(&filter) };
         *core.filter.lock().unwrap_or_else(|e| e.into_inner()) = filter.as_raw();
         filter
+    }
+}
+
+/// Makes `IMediaFilter::GetState` answer `VFW_S_CANT_CUE` while paused, as a live source
+/// must. Without it the Filter Graph Manager, asked to run a stopped graph, pauses it and
+/// waits for every renderer to get a frame first; a live source sends none while paused,
+/// so any graph with a renderer (a preview window, the Sample Grabber and Null Renderer)
+/// stays paused forever. The generated `GetState` can only return `S_OK` with a state, so
+/// the filter's `IBaseFilter` vtable gets a copy whose `GetState` wraps the generated one.
+struct LiveSource;
+
+type GetState = unsafe extern "system" fn(*mut c_void, u32, *mut FILTER_STATE) -> HRESULT;
+
+static GENERATED: OnceLock<GetState> = OnceLock::new();
+static PATCHED: OnceLock<IBaseFilter_Vtbl> = OnceLock::new();
+
+impl LiveSource {
+    /// # Safety
+    /// `filter` is a `Filter` just made by `#[implement]`, not yet shared with another thread.
+    /// Its `IBaseFilter` pointer (also its `IMediaFilter` and `IPersist`) points at the slot
+    /// that holds its vtable pointer, so the slot is swapped for the patched copy.
+    unsafe fn install(filter: &IBaseFilter) {
+        let slot = filter.as_raw() as *mut *const IBaseFilter_Vtbl;
+        let patched = PATCHED.get_or_init(|| {
+            let mut vtable = unsafe { std::ptr::read(*slot) };
+            GENERATED.get_or_init(|| vtable.base__.GetState);
+            vtable.base__.GetState = Self::get_state;
+            vtable
+        });
+        unsafe { *slot = patched };
+    }
+
+    unsafe extern "system" fn get_state(this: *mut c_void, timeout: u32, state: *mut FILTER_STATE) -> HRESULT {
+        let Some(generated) = GENERATED.get() else { return E_UNEXPECTED };
+        let hr = unsafe { generated(this, timeout, state) };
+        if hr == S_OK && unsafe { state.as_ref() } == Some(&State_Paused) { VFW_S_CANT_CUE } else { hr }
     }
 }
 
@@ -577,6 +624,8 @@ impl IPin_Impl for Pin_Impl {
         }
         let candidates = match Format::parse(mt) {
             Some(format) => vec![format],
+            // A complete type the camera cannot send is refused, not swapped for another size.
+            None if Format::is_complete(mt) => return Err(VFW_E_NO_ACCEPTABLE_TYPES.into()),
             None => self.core.formats().into_iter().filter(|f| f.fits(mt)).collect(),
         };
         let me: IPin = self.to_interface();
