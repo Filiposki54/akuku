@@ -308,6 +308,7 @@ class Run:
 
         print("--- after uninstall")
         self.install.uninstall()
+        r.check(not self.install.dir.exists(), f"install folder after uninstall: {'left behind' if self.install.dir.exists() else 'removed'}", "uninstall left the install folder")
         for check, bits in ((self.check64, "64-bit"), (self.check32, "32-bit")):
             ok, out = check.run("list")
             r.check(not ok and '"Akuku"' not in out, out, f"{bits} apps still list Akuku after uninstall")
