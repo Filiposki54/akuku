@@ -8,7 +8,7 @@ The program itself is under the [MIT license](LICENSE). The Windows package also
 | FFmpeg: `swscale-10.dll` (unmodified, n9.0.2-39-g7adfbe40dc) | LGPL 3 or later | [build scripts](https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-10-31-12-59), [FFmpeg commit](https://github.com/FFmpeg/FFmpeg/commit/7adfbe40dc) |
 | `scrcpy-server` 5.0.1 (unmodified) | Apache 2.0 | [scrcpy](https://github.com/Genymobile/scrcpy/tree/v5.0.1) |
 | Noto Sans (subset, built into the program) | SIL OFL 1.1 | [Noto fonts](https://github.com/notofonts/latin-greek-cyrillic) |
-| Rust libraries (built into the program) | MIT, Apache 2.0, BSD and similar | listed in `licenses/RUST-LIBRARIES.txt` |
+| Rust libraries (built into the program) | MIT, Apache 2.0, BSD, ISC, MPL-2.0, WTFPL and similar | listed in `licenses/RUST-LIBRARIES.txt` |
 
 The Linux package (`akuku-linux-x64.tar.gz`) contains `libavcodec`, `libavutil`, `libswscale` and
 `libswresample` from the same FFmpeg-Builds release (n9.0.2-39-g7adfbe40dc, LGPL, unmodified) in its

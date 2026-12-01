@@ -33,6 +33,27 @@ pub struct Config {
     pub usb: bool,
 }
 
+impl Config {
+    const MIN_WIDTH: u32 = 160;
+    const MIN_HEIGHT: u32 = 120;
+    const MAX_WIDTH: u32 = 3840;
+    const MAX_HEIGHT: u32 = 2160;
+
+    fn parse_size(value: &str) -> Option<(u32, u32)> {
+        let (w, h) = value.split_once('x')?;
+        let (w, h): (u32, u32) = (w.parse().ok()?, h.parse().ok()?);
+        if !(Self::MIN_WIDTH..=Self::MAX_WIDTH).contains(&w)
+            || !(Self::MIN_HEIGHT..=Self::MAX_HEIGHT).contains(&h)
+            || !w.is_multiple_of(2)
+            || !h.is_multiple_of(2)
+        {
+            return None;
+        }
+        w.checked_mul(h)?.checked_mul(4).and_then(|n| usize::try_from(n).ok())?;
+        Some((w, h))
+    }
+}
+
 #[cfg(target_os = "linux")]
 const USAGE: &str = "Usage: akuku [options]\n\n\
      --size WIDTHxHEIGHT  camera resolution (default: last chosen on the phone, 1280x720)\n\
@@ -78,13 +99,7 @@ fn parse_args() -> Config {
         match arg.as_str() {
             "--size" => {
                 let v = args.next().unwrap_or_else(|| usage());
-                let (w, h) = v.split_once('x').unwrap_or_else(|| usage());
-                let size: (u32, u32) =
-                    (w.parse().unwrap_or_else(|_| usage()), h.parse().unwrap_or_else(|_| usage()));
-                if size.0 < 160 || size.1 < 120 || !size.0.is_multiple_of(2) {
-                    usage()
-                }
-                cfg.size = Some(size);
+                cfg.size = Some(Config::parse_size(&v).unwrap_or_else(|| usage()));
             }
             #[cfg(target_os = "linux")]
             "--device" => cfg.device = Some(args.next().unwrap_or_else(|| usage())),
@@ -198,7 +213,38 @@ fn main() {
         window::run(event_loop, shared.clone());
         fast::shutdown(&shared);
     } else {
-        output::run(shared, cfg.device, Box::new(|| {}));
+        output::run_headless(shared, cfg.device);
     }
     audio::cleanup();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_size_validates_bounds_parity_and_overflow() {
+        assert_eq!(Config::parse_size("160x120"), Some((160, 120)));
+        assert_eq!(Config::parse_size("1280x720"), Some((1280, 720)));
+        assert_eq!(Config::parse_size("1920x1080"), Some((1920, 1080)));
+        assert_eq!(Config::parse_size("3840x2160"), Some((3840, 2160)));
+
+        for bad in [
+            "158x120",
+            "160x118",
+            "161x120",
+            "1280x721",
+            "3842x2160",
+            "3840x2162",
+            "4096x2160",
+            "100000x100000",
+            "4294967296x120",
+            "1280",
+            "1280x720x30",
+            "",
+            "abcxdef",
+        ] {
+            assert_eq!(Config::parse_size(bad), None, "expected None for {bad}");
+        }
+    }
 }

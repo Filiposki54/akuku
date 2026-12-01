@@ -10,28 +10,48 @@ block() {
 }
 added() { grep '^+' | grep -v '^+++' || true; }
 
-if [[ $(jq -r .tool_name <<<"$input") != Bash ]]; then
-  jq -r '.tool_input | .. | strings' <<<"$input" | "$check" || block
+if ! command -v jq >/dev/null 2>&1; then
+  if ! grep -qE '"tool_name"[[:space:]]*:[[:space:]]*"Bash"' <<<"$input" || grep -qE '\b(gh|git)\b' <<<"$input"; then
+    echo "Blocked: jq is required to check outgoing content." >&2
+    exit 2
+  fi
+  exit 0
+fi
+tool_name=$(jq -er '.tool_name // empty' <<<"$input") || {
+  echo "Blocked: could not parse hook input." >&2
+  exit 2
+}
+
+if [[ $tool_name != Bash ]]; then
+  strings=$(jq -r '.tool_input | .. | strings' <<<"$input") || {
+    echo "Blocked: could not extract tool input." >&2
+    exit 2
+  }
+  printf '%s\n' "$strings" | "$check" || block
   exit 0
 fi
 
-publish='\bgh +(pr +(create|edit|comment|review|close)|issue +(create|edit|comment|close)|gist +(create|edit)|release +(create|edit|upload)|api\b.*(-f|-F|--field|--raw-field|--input|-X *(POST|PATCH|PUT)))\b|\bgit\b.*\b(commit|push|tag|notes)\b'
-cmd=$(jq -r .tool_input.command <<<"$input")
+gh_flags='((-[A-Za-z0-9-]+(=[^ ;&|]+)?)( +[^- ;&|][^ ;&|]*)? +)*'
+publish="\bgh +${gh_flags}(pr +${gh_flags}(create|edit|comment|review|close)|issue +${gh_flags}(create|edit|comment|close)|gist +${gh_flags}(create|edit)|release +${gh_flags}(create|edit|upload)|api\b.*(-f|-F|--field|--raw-field|--input|-X *(POST|PATCH|PUT)))\b|\bgit\b.*\b(commit|push|tag|notes)\b"
+cmd=$(jq -er '.tool_input.command // empty' <<<"$input") || {
+  echo "Blocked: could not extract command." >&2
+  exit 2
+}
 segments=$(sed -E 's/(&&|\|\||;)/\n/g' <<<"$cmd" | grep -E "$publish") || exit 0
-args='(--body-file|--notes-file|--input|--file|-F|<)[ =]*["'\'']?[^ "'\'';&|)]+|=@[^ "'\'';&|)]+|\bcd +["'\'']?[^ "'\'';&|)]+'
-gists=$(grep -oE '\bgist +(create|edit)\b.*' <<<"$cmd" | tr -s ' ' '\n')
+args='(--body-file|--notes-file|--input|--file|-F|<)[ =]*["'\'']?[^ "'\'';&|)]+["'\'']?|=@["'\'']?[^ "'\'';&|)]+["'\'']?|\bcd +["'\'']?[^ "'\'';&|)]+["'\'']?'
+gists=$(grep -oE '\bgist\b.*\b(create|edit)\b.*' <<<"$cmd" | tr -s ' ' '\n')
 
 {
   shown=$cmd
   while read -r word; do
-    path=$(sed -E 's/^(--[a-z-]+|-F|<|=@|cd)[ =]*//; s/^["'\'']//' <<<"$word")
+    path=$(sed -E 's/^(--[a-z-]+|-F|<|=@|cd)[ =]*//; s/^["'\'']//; s/["'\'']$//' <<<"$word")
     [[ -e $path ]] || continue
     [[ -f $path ]] && cat -- "$path"
     shown=${shown//"$path"/<path>}
   done < <(grep -oE "$args" <<<"$cmd"; printf '%s\n' "$gists")
   while read -r dir; do
     [[ -d $dir ]] && shown=${shown//"$dir"/<path>}
-  done < <(grep -oE '(^|[;&|]) *[A-Za-z_][A-Za-z0-9_]*=["'\'']?[^ "'\'';&|)]+' <<<"$cmd" | sed -E 's/^[;&|]? *[A-Za-z_][A-Za-z0-9_]*=["'\'']?//')
+  done < <(grep -oE '(^|[;&|]) *[A-Za-z_][A-Za-z0-9_]*=["'\'']?[^ "'\'';&|)]+["'\'']?' <<<"$cmd" | sed -E 's/^[;&|]? *[A-Za-z_][A-Za-z0-9_]*=["'\'']?//; s/["'\'']$//')
   printf '%s\n' "$shown"
   if grep -qE '\bgit\b.*\bcommit\b' <<<"$segments"; then
     git diff --cached | added

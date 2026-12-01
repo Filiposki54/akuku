@@ -1,5 +1,6 @@
+use std::collections::VecDeque;
 use std::io::{self, Read};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -9,15 +10,15 @@ use crate::cameras::{self, Direct};
 use crate::shared::{Fast, Packet, Shared};
 
 const REMOTE: &str = "/data/local/tmp/akuku-server.jar";
+const ADB_TIMEOUT: Duration = Duration::from_secs(10);
+const ADB_PUSH_TIMEOUT: Duration = Duration::from_secs(15);
+const ADB_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_LOG_BYTES: usize = 16 * 1024;
 
-fn adb(serial: &str, args: &[&str]) -> Result<String, String> {
-    let out = crate::tools::command("adb")
-        .arg("-s")
-        .arg(serial)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("adb: {e}"))?;
+fn adb_with_timeout(serial: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let mut cmd = crate::tools::command("adb");
+    cmd.arg("-s").arg(serial).args(args);
+    let out = crate::tools::run_output(&mut cmd, timeout).map_err(|e| format!("adb: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -25,12 +26,24 @@ fn adb(serial: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
+fn adb(serial: &str, args: &[&str]) -> Result<String, String> {
+    adb_with_timeout(serial, args, ADB_TIMEOUT)
+}
+
 fn server_version() -> Result<String, String> {
-    let out = crate::tools::command("scrcpy").arg("--version").output().map_err(|_| {
-        "scrcpy not found in PATH, install the scrcpy package".to_string()
+    let mut cmd = crate::tools::command("scrcpy");
+    cmd.arg("--version");
+    let out = crate::tools::run_output(&mut cmd, ADB_TIMEOUT).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => "scrcpy not found in PATH, install the scrcpy package".to_string(),
+        io::ErrorKind::TimedOut => "scrcpy --version timed out".to_string(),
+        _ => format!("scrcpy: {e}"),
     })?;
     let text = String::from_utf8_lossy(&out.stdout);
-    text.split_whitespace().nth(1).map(str::to_string).ok_or_else(|| "Unknown scrcpy version".into())
+    let version = text.split_whitespace().nth(1).ok_or_else(|| "Unknown scrcpy version".to_string())?;
+    if !crate::tools::is_safe_token(version) {
+        return Err("Invalid scrcpy version".into());
+    }
+    Ok(version.to_string())
 }
 
 fn random_id() -> u32 {
@@ -39,17 +52,71 @@ fn random_id() -> u32 {
     u32::from_le_bytes(b) & 0x7fff_ffff
 }
 
-struct Session {
+struct Forward {
     serial: String,
     port: u16,
+}
+
+impl Forward {
+    fn parse_port(output: &str) -> Result<u16, String> {
+        let trimmed = output.trim();
+        trimmed
+            .parse::<u16>()
+            .ok()
+            .filter(|&port| port != 0)
+            .ok_or_else(|| format!("Unexpected adb forward port: {trimmed}"))
+    }
+
+    fn open(serial: &str, remote: &str) -> Result<Self, String> {
+        let out = adb(serial, &["forward", "tcp:0", remote])?;
+        let port = Self::parse_port(&out)?;
+        Ok(Forward { serial: serial.to_string(), port })
+    }
+}
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        let _ = adb_with_timeout(&self.serial, &["forward", "--remove", &format!("tcp:{}", self.port)], ADB_CLEANUP_TIMEOUT);
+    }
+}
+
+#[derive(Default)]
+struct TailLog {
+    bytes: VecDeque<u8>,
+}
+
+impl TailLog {
+    fn push(&mut self, chunk: &[u8]) {
+        if chunk.len() >= MAX_LOG_BYTES {
+            self.bytes.clear();
+            self.bytes.extend(&chunk[chunk.len() - MAX_LOG_BYTES..]);
+            return;
+        }
+        let overflow = self.bytes.len().saturating_add(chunk.len()).saturating_sub(MAX_LOG_BYTES);
+        if overflow > 0 {
+            self.bytes.drain(..overflow);
+        }
+        self.bytes.extend(chunk);
+    }
+
+    fn text(&self) -> String {
+        let (a, b) = self.bytes.as_slices();
+        let mut all = Vec::with_capacity(a.len() + b.len());
+        all.extend_from_slice(a);
+        all.extend_from_slice(b);
+        String::from_utf8_lossy(&all).into_owned()
+    }
+}
+
+struct Session {
     child: Child,
+    _forward: Forward,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = adb(&self.serial, &["forward", "--remove", &format!("tcp:{}", self.port)]);
     }
 }
 
@@ -114,22 +181,23 @@ fn connect(port: u16, dummy: bool) -> Option<TcpStream> {
 fn prepare(serial: &str) -> Result<String, String> {
     let version = server_version()?;
     let server = crate::tools::scrcpy_server()?;
-    adb(serial, &["push", &server.to_string_lossy(), REMOTE]).map_err(|e| format!("Could not push the server to the phone: {e}"))?;
+    adb_with_timeout(serial, &["push", &server.to_string_lossy(), REMOTE], ADB_PUSH_TIMEOUT)
+        .map_err(|e| format!("Could not push the server to the phone: {e}"))?;
     Ok(format!("CLASSPATH={REMOTE} app_process / com.genymobile.scrcpy.Server {version}"))
 }
 
 fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> {
     let mic = shared.mic();
     let generation = shared.generation();
+    let (width, height) = shared.size();
+    let camera = direct.options(shared.screen_angle(), width.max(height))?;
     let server = prepare(serial)?;
     let scid = random_id();
-    let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
-    adb(serial, &["forward", &format!("tcp:{port}"), &format!("localabstract:scrcpy_{scid:08x}")])?;
+    let forward = Forward::open(serial, &format!("localabstract:scrcpy_{scid:08x}"))?;
+    let port = forward.port;
 
     let audio = if mic { "audio=true audio_source=mic audio_codec=raw" } else { "audio=false" };
-    let (width, height) = shared.size();
-    let camera = direct.options(shared.screen_angle(), width.max(height));
-    let bit_rate = if width * height > 1920 * 1080 { 40_000_000 } else { 20_000_000 };
+    let bit_rate = if u64::from(width) * u64::from(height) > 1920 * 1080 { 40_000_000 } else { 20_000_000 };
     let command = format!(
         "{server} scid={scid:08x} log_level=warn video_source=camera {camera} {audio} control=false \
          tunnel_forward=true send_device_meta=false send_stream_meta=false \
@@ -142,7 +210,7 @@ fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> 
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("adb: {e}"))?;
-    let log = Arc::new(Mutex::new(String::new()));
+    let log = Arc::new(Mutex::new(TailLog::default()));
     for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as _)]
         .into_iter()
         .flatten()
@@ -152,16 +220,16 @@ fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> 
             let mut pipe = pipe;
             let mut buf = [0u8; 4096];
             while let Ok(n @ 1..) = pipe.read(&mut buf) {
-                log.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+                log.lock().unwrap().push(&buf[..n]);
             }
         });
     }
-    let mut session = Session { serial: serial.to_string(), port, child };
+    let mut session = Session { child, _forward: forward };
     let failed = |session: &mut Session| {
         let _ = session.child.kill();
         let _ = session.child.wait();
         thread::sleep(Duration::from_millis(200));
-        explain(&log.lock().unwrap())
+        explain(&log.lock().unwrap().text())
     };
 
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -284,5 +352,36 @@ pub fn controller(shared: Arc<Shared>) {
                 shared.set_fast(Fast::Failed(e));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tail_log_keeps_last_16kb_safely() {
+        let mut log = TailLog::default();
+        log.push(b"hello");
+        assert_eq!(log.text(), "hello");
+
+        let filler = vec![b'a'; MAX_LOG_BYTES];
+        log.push(&filler);
+        log.push("żółć\nERROR: boom".as_bytes());
+        assert_eq!(log.bytes.len(), MAX_LOG_BYTES);
+        assert!(log.text().ends_with("ERROR: boom"));
+
+        let huge = vec![b'x'; MAX_LOG_BYTES * 2];
+        log.push(&huge);
+        assert_eq!(log.bytes.len(), MAX_LOG_BYTES);
+        assert!(log.text().bytes().all(|b| b == b'x'));
+    }
+
+    #[test]
+    fn forward_parse_port_validates_output() {
+        assert_eq!(Forward::parse_port("41234\n").unwrap(), 41234);
+        assert!(Forward::parse_port("0\n").is_err());
+        assert!(Forward::parse_port("").is_err());
+        assert!(Forward::parse_port("not-a-port").is_err());
     }
 }

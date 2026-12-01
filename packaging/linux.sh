@@ -21,7 +21,9 @@ cargo build --profile "${PROFILE:-dist}" --locked --target "$TARGET"
 
 EXE=$(sed -n 's/^name = "\(.*\)"/\1/p' Cargo.toml | head -1)
 BIN=${CARGO_TARGET_DIR:-target}/$TARGET/${PROFILE:-dist}
-D=$(mktemp -d)/$EXE
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+D=$TMP/$EXE
 mkdir -p "$D/lib" "$D/licenses"
 cp "$BIN/$EXE" "$D/"
 needed() { readelf -d "$1" | sed -n 's/.*(NEEDED).*\[\(lib\(av\|sw\)[^]]*\)\]/\1/p'; }
@@ -39,5 +41,5 @@ cp LICENSE THIRD-PARTY.md "$D/"
 cp packaging/texts/GPL-3.0.txt packaging/texts/LGPL-2.1.txt packaging/texts/LGPL-3.0.txt assets/OFL.txt "$D/licenses/"
 python3 packaging/licenses.py "$TARGET" > "$D/licenses/RUST-LIBRARIES.txt"
 if grep -aqF "$HOME/" "$D/$EXE"; then echo "build path leaked into the program" >&2; exit 1; fi
-tar -C "$(dirname "$D")" --owner=0 --group=0 -czf "$OUT/$EXE-linux-x64.tar.gz" "$EXE"
+tar -C "$TMP" --owner=0 --group=0 -czf "$OUT/$EXE-linux-x64.tar.gz" "$EXE"
 (cd "$OUT" && sha256sum "$EXE-linux-x64.tar.gz" | tee "$EXE-linux-x64.tar.gz.sha256")

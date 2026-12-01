@@ -20,6 +20,7 @@ const STALE: Duration = Duration::from_secs(2);
 const IDLE_TICK: Duration = Duration::from_millis(100);
 const IDLE_COLOR: u32 = 0x10_12_18;
 const MIN_INTERVAL: Duration = Duration::from_millis(12);
+const MAX_FRAME_DIM: usize = 4096;
 
 enum Picture {
     Rgb { rgb: Vec<u8>, width: usize, height: usize },
@@ -46,11 +47,15 @@ impl Slot {
 }
 
 fn decode_jpeg(jpeg: &[u8]) -> Result<Picture, String> {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGB)
+        .set_max_width(MAX_FRAME_DIM)
+        .set_max_height(MAX_FRAME_DIM);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
     let rgb = decoder.decode().map_err(|e| format!("{e:?}"))?;
     let (width, height) = decoder.dimensions().ok_or("no dimensions")?;
-    if width == 0 || height == 0 || rgb.len() < width * height * 3 {
+    let expected = width.checked_mul(height).and_then(|n| n.checked_mul(3)).ok_or("dimensions overflow")?;
+    if width == 0 || height == 0 || width > MAX_FRAME_DIM || height > MAX_FRAME_DIM || rgb.len() < expected {
         return Err("incomplete frame".into());
     }
     Ok(Picture::Rgb { rgb, width, height })
@@ -82,7 +87,11 @@ impl H264 {
             if self.decoder.receive_frame(&mut frame).is_err() {
                 return Ok(latest);
             }
-            if frame.width() > 0 && frame.height() > 0 {
+            if frame.width() > 0
+                && frame.height() > 0
+                && frame.width() as usize <= MAX_FRAME_DIM
+                && frame.height() as usize <= MAX_FRAME_DIM
+            {
                 latest = Some(frame);
             }
         }
@@ -122,7 +131,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 waiting_key = false;
                 if h264.is_none() {
                     let (w, h) = shared.size();
-                    match H264::new(w * h > 1920 * 1080) {
+                    match H264::new(u64::from(w) * u64::from(h) > 1920 * 1080) {
                         Ok(d) => h264 = Some(d),
                         Err(e) => {
                             eprintln!("No H.264 decoder: {e}");
@@ -261,7 +270,52 @@ impl Renderer {
     }
 }
 
+struct VideoOut {
+    width: u32,
+    height: u32,
+    frame: Frame,
+    renderer: Renderer,
+    sink: Sink,
+}
+
+impl VideoOut {
+    fn new(shared: &Shared, device: Option<String>) -> Self {
+        let (width, height) = shared.size();
+        VideoOut {
+            width,
+            height,
+            frame: Frame { width, height, pixels: vec![IDLE_COLOR; (width as usize) * (height as usize)] },
+            renderer: Renderer::default(),
+            sink: Sink::new(width, height, device),
+        }
+    }
+
+    fn sync_size(&mut self, shared: &Shared) {
+        let want = shared.size();
+        if want != (self.width, self.height) {
+            if self.sink.size() != want {
+                self.sink.resize(want);
+            }
+            (self.width, self.height) = want;
+            self.frame = Frame {
+                width: self.width,
+                height: self.height,
+                pixels: vec![IDLE_COLOR; (self.width as usize) * (self.height as usize)],
+            };
+            self.renderer = Renderer::default();
+        }
+    }
+}
+
 pub fn run(shared: Arc<Shared>, device: Option<String>, notify: Notify) {
+    run_inner(shared, device, Some(notify));
+}
+
+pub fn run_headless(shared: Arc<Shared>, device: Option<String>) {
+    run_inner(shared, device, None);
+}
+
+fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>) {
     if let Err(e) = ffmpeg::init() {
         eprintln!("Could not start the video decoder: {e}");
     }
@@ -272,44 +326,43 @@ pub fn run(shared: Arc<Shared>, device: Option<String>, notify: Notify) {
         thread::Builder::new().name("decoder".into()).spawn(move || decode_loop(shared, slot)).unwrap();
     }
 
-    let (mut width, mut height) = shared.size();
-    let mut frame = Frame { width, height, pixels: vec![IDLE_COLOR; (width * height) as usize] };
-    let mut renderer = Renderer::default();
-    let mut sink = Sink::new(width, height, device);
+    let noop = || {};
+    let notify_ref: &dyn Fn() = match &notify {
+        Some(f) => f.as_ref(),
+        None => &noop,
+    };
+    let mut out = VideoOut::new(&shared, device);
     let mut last_frame: Option<Instant> = None;
     let (mut fps_count, mut fps_since) = (0u32, Instant::now());
 
     loop {
-        let want = shared.size();
-        if want != (width, height) {
-            if sink.size() != want {
-                sink.resize(want);
-            }
-            (width, height) = want;
-            frame = Frame { width, height, pixels: vec![IDLE_COLOR; (width * height) as usize] };
-            renderer = Renderer::default();
-        }
-        sink.poll(&shared, &*notify);
+        out.sync_size(&shared);
+        out.sink.poll(&shared, notify_ref);
+        out.sync_size(&shared);
 
         let changed = match slot.take(IDLE_TICK) {
             Some(Picture::Rgb { rgb, width: w, height: h }) => {
-                fit_rgb(&rgb, w, h, &mut frame);
+                fit_rgb(&rgb, w, h, &mut out.frame);
                 true
             }
-            Some(Picture::Yuv { frame: decoded, blend }) => match renderer.render(&decoded, blend.as_ref(), &mut frame) {
-                Ok(()) => true,
-                Err(e) => {
-                    eprintln!("Could not scale the picture: {e}");
-                    false
+            Some(Picture::Yuv { frame: decoded, blend }) => {
+                match out.renderer.render(&decoded, blend.as_ref(), &mut out.frame) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        eprintln!("Could not scale the picture: {e}");
+                        false
+                    }
                 }
-            },
+            }
             None => {
                 if last_frame.is_some_and(|t| t.elapsed() > STALE) {
                     last_frame = None;
-                    frame.pixels.fill(IDLE_COLOR);
-                    shared.set_frame(None);
+                    out.frame.pixels.fill(IDLE_COLOR);
+                    if notify.is_some() {
+                        shared.set_frame(None);
+                    }
                     shared.set_camera(None);
-                    notify();
+                    notify_ref();
                 }
                 false
             }
@@ -318,8 +371,14 @@ pub fn run(shared: Arc<Shared>, device: Option<String>, notify: Notify) {
         if changed {
             last_frame = Some(Instant::now());
             fps_count += 1;
-            shared.set_frame(Some(Arc::new(Frame { width, height, pixels: frame.pixels.clone() })));
-            notify();
+            if let Some(notify) = &notify {
+                shared.set_frame(Some(Arc::new(Frame {
+                    width: out.width,
+                    height: out.height,
+                    pixels: out.frame.pixels.clone(),
+                })));
+                notify();
+            }
         }
         if fps_since.elapsed() >= Duration::from_secs(1) {
             shared.set_fps(fps_count);
@@ -329,6 +388,70 @@ pub fn run(shared: Arc<Shared>, device: Option<String>, notify: Notify) {
         if !changed && last_frame.is_some_and(|t| t.elapsed() < IDLE_TICK) {
             continue;
         }
-        sink.write(&frame.pixels, &shared, &*notify);
+        if shared.size() == (out.width, out.height) && out.sink.size() == (out.width, out.height) {
+            out.sink.write(&out.frame.pixels, &shared, notify_ref);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_rect_handles_exact_letterbox_pillarbox_and_extreme_aspect() {
+        assert_eq!(fit_rect(1280, 720, 1280, 720), (0, 0, 1280, 720));
+        assert_eq!(fit_rect(1600, 800, 800, 800), (0, 200, 800, 400));
+        assert_eq!(fit_rect(800, 1600, 800, 800), (200, 0, 400, 800));
+        let (_, _, tw, th) = fit_rect(4096, 1, 100, 100);
+        assert!(tw >= 1 && th >= 1);
+    }
+
+    #[test]
+    fn fit_rgb_exact_and_scaled() {
+        let rgb = vec![0x11, 0x22, 0x33, 0xaa, 0xbb, 0xcc];
+        let mut exact = Frame { width: 2, height: 1, pixels: vec![0; 2] };
+        fit_rgb(&rgb, 2, 1, &mut exact);
+        assert_eq!(exact.pixels, vec![0x0011_2233, 0x00aa_bbcc]);
+
+        let mut scaled = Frame { width: 2, height: 2, pixels: vec![0xffff_ffff; 4] };
+        fit_rgb(&rgb, 2, 1, &mut scaled);
+        assert_eq!(scaled.pixels, vec![0x0011_2233, 0x00aa_bbcc, 0, 0]);
+    }
+
+    #[test]
+    fn decode_jpeg_rejects_invalid_and_oversized_dimensions() {
+        assert!(decode_jpeg(b"not a jpeg").is_err());
+
+        // Minimal 1x1 baseline grayscale/color-convertible JPEG (SOI, APP0, DQT, SOF0 1x1, DHT, SOS, data, EOI)
+        #[rustfmt::skip]
+        const JPEG_1X1: &[u8] = &[
+            0xff, 0xd8,
+            0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+            0xff, 0xdb, 0x00, 0x43, 0x00,
+            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
+            0xff, 0xc4, 0x00, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xff, 0xc4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x3f,
+            0xff, 0xd9,
+        ];
+        match decode_jpeg(JPEG_1X1) {
+            Ok(Picture::Rgb { rgb, width, height }) => {
+                assert_eq!((width, height), (1, 1));
+                assert_eq!(rgb.len(), 3);
+            }
+            Ok(Picture::Yuv { .. }) => panic!("expected RGB picture"),
+            Err(e) => panic!("expected 1x1 JPEG to decode: {e}"),
+        }
+
+        // Same header with SOF0 dimensions set to 5000x5000 (0x1388 x 0x1388), exceeding MAX_JPEG_DIM (4096)
+        let mut oversized = JPEG_1X1.to_vec();
+        let sof = oversized.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        oversized[sof + 5..sof + 9].copy_from_slice(&[0x13, 0x88, 0x13, 0x88]);
+        assert!(decode_jpeg(&oversized).is_err());
     }
 }

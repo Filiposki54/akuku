@@ -1,6 +1,7 @@
-use std::process::Stdio;
+use std::time::Duration;
 
 const MAX_FPS: u32 = 60;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -32,14 +33,17 @@ pub struct Direct {
 }
 
 impl Direct {
-    pub fn options(&self, screen_angle: u32, max_size: u32) -> String {
+    pub fn options(&self, screen_angle: u32, max_size: u32) -> Result<String, String> {
+        if !crate::tools::is_safe_token(&self.camera_id) {
+            return Err("Invalid camera id".into());
+        }
         let turn = if self.front { (self.sensor + screen_angle) % 360 } else { (self.sensor + 360 - screen_angle % 360) % 360 };
         let camera = if self.high_speed {
             format!("camera_id={} camera_size=1920x1080 camera_fps=120 camera_high_speed=true", self.camera_id)
         } else {
             format!("camera_id={} camera_ar=16:9 max_size={max_size} camera_fps={}", self.camera_id, self.fps)
         };
-        format!("{camera} capture_orientation={turn}")
+        Ok(format!("{camera} capture_orientation={turn}"))
     }
 
     pub fn describe(&self) -> String {
@@ -85,10 +89,16 @@ struct Listed {
 fn parse_list(text: &str) -> Vec<Listed> {
     let mut out: Vec<Listed> = Vec::new();
     let mut in_high_speed = false;
+    let mut current_valid = false;
     for line in text.lines().map(str::trim) {
         if let Some(rest) = line.strip_prefix("--camera-id=") {
             in_high_speed = false;
-            let id = rest.split_whitespace().next().unwrap_or_default().to_string();
+            let id = rest.split_whitespace().next().unwrap_or_default();
+            if !crate::tools::is_safe_token(id) {
+                current_valid = false;
+                continue;
+            }
+            current_valid = true;
             let fps = between(rest, "fps={", "}")
                 .map(|list| list.split(',').filter_map(|v| v.trim().parse().ok()).filter(|&f| f <= MAX_FPS).max())
                 .unwrap_or_default()
@@ -97,14 +107,14 @@ fn parse_list(text: &str) -> Vec<Listed> {
                 .and_then(|z| z.split(", ").next())
                 .and_then(|min| min.replace(',', ".").parse::<f32>().ok())
                 .is_some_and(|min| min < 1.0);
-            out.push(Listed { id, front: rest.contains("(front"), fps, high_speed: false, uhd: false, logical });
+            out.push(Listed { id: id.to_string(), front: rest.contains("(front"), fps, high_speed: false, uhd: false, logical });
         } else if line.starts_with("High speed capture") {
             in_high_speed = true;
-        } else if !in_high_speed && line == "- 3840x2160" {
+        } else if current_valid && !in_high_speed && line == "- 3840x2160" {
             if let Some(last) = out.last_mut() {
                 last.uhd = true;
             }
-        } else if in_high_speed && line.starts_with("- 1920x1080") {
+        } else if current_valid && in_high_speed && line.starts_with("- 1920x1080") {
             let fast = between(line, "fps={", "}")
                 .is_some_and(|list| list.split(',').filter_map(|v| v.trim().parse::<u32>().ok()).any(|f| f >= 120));
             if let Some(last) = out.last_mut() {
@@ -172,12 +182,9 @@ fn parse_optics(text: &str) -> Vec<(String, Optics)> {
 }
 
 fn adb_shell(serial: &str, command: &str) -> Option<String> {
-    let out = crate::tools::command("adb")
-        .args(["-s", serial, "shell", command])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let mut cmd = crate::tools::command("adb");
+    cmd.args(["-s", serial, "shell", command]);
+    let out = crate::tools::run_output(&mut cmd, PROBE_TIMEOUT).ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -287,5 +294,28 @@ mod tests {
     fn without_optics() {
         let lenses = name(&parse_list(LIST), &[]);
         assert_eq!(lenses[2].label, "Back 2");
+    }
+
+    #[test]
+    fn rejects_unsafe_camera_ids_without_corrupting_previous_camera() {
+        let malicious = "\
+    --camera-id=0 (back, 1920x1080, fps={30})
+    --camera-id=1;id (back, 3840x2160, fps={30})
+        - 3840x2160
+      High speed capture (--camera-high-speed):
+        - 1920x1080 (fps={120})
+    --camera-id=$(whoami) (front, 1920x1080, fps={30})
+    --camera-id= (front, 1920x1080, fps={30})";
+        let listed = parse_list(malicious);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "0");
+        assert!(!listed[0].uhd);
+        assert!(!listed[0].high_speed);
+
+        let good = Direct { camera_id: "0".into(), label: "Main".into(), fps: 30, high_speed: false, front: false, sensor: 90 };
+        assert!(good.options(0, 1920).is_ok());
+
+        let bad = Direct { camera_id: "0;id".into(), ..good };
+        assert!(bad.options(0, 1920).is_err());
     }
 }

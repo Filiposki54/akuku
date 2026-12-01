@@ -1,9 +1,64 @@
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub const SERVER_ENV: &str = "AKUKU_SCRCPY_SERVER";
 
 const SERVER_FILE: &str = "scrcpy-server";
+const MAX_CMD_OUTPUT: usize = 1 << 20;
+
+struct CommandRunner;
+
+impl CommandRunner {
+    fn drain_capped(mut reader: impl Read, limit: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let room = limit.saturating_sub(out.len());
+                    if room > 0 {
+                        out.extend_from_slice(&buf[..n.min(room)]);
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        out
+    }
+}
+
+pub fn is_safe_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub fn run_output(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let stdout = child.stdout.take().map(|r| thread::spawn(move || CommandRunner::drain_capped(r, MAX_CMD_OUTPUT)));
+    let stderr = child.stderr.take().map(|r| thread::spawn(move || CommandRunner::drain_capped(r, MAX_CMD_OUTPUT)));
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"));
+            }
+            None => thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let stdout = stdout.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+    Ok(Output { status, stdout, stderr })
+}
 
 fn exe_name(name: &str) -> String {
     if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
@@ -63,4 +118,41 @@ pub fn scrcpy_server() -> Result<PathBuf, String> {
         .into_iter()
         .find(|p| Path::new(p).is_file())
         .ok_or_else(|| format!("scrcpy-server not found, set its path in {SERVER_ENV}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_token_whitelist() {
+        for ok in ["0", "back_0", "3.1", "5.0.1-rc1"] {
+            assert!(is_safe_token(ok), "expected valid: {ok}");
+        }
+        let too_long = "a".repeat(65);
+        for bad in ["", "0;id", "$(id)", "0\nid", "../x", "a b", too_long.as_str()] {
+            assert!(!is_safe_token(bad), "expected invalid: {bad}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_output_returns_stdout() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo hello"]);
+        let out = run_output(&mut cmd, Duration::from_secs(2)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"hello\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_output_times_out() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("10");
+        let start = Instant::now();
+        let err = run_output(&mut cmd, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
 }

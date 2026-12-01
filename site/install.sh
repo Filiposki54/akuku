@@ -4,6 +4,7 @@ set -eu
 REPO=Filiposki54/akuku
 URL=${AKUKU_URL:-https://github.com/$REPO/releases/latest/download/akuku-linux-x64.tar.gz}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/akuku
 APP=$DATA/akuku
 BIN=$HOME/.local/bin
 DESKTOP=$DATA/applications/akuku.desktop
@@ -12,6 +13,7 @@ PAGE=https://filiposki54.github.io/akuku/
 tmp=""
 keepalive=""
 explained=""
+root_reason="to add the webcam driver and open the firewall"
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -21,7 +23,10 @@ interactive() { if (: </dev/tty) 2>/dev/null; then "$@" </dev/tty; else "$@" </d
 
 finish() {
   status=$?
-  [ -z "$keepalive" ] || kill "$keepalive" 2>/dev/null || true
+  if [ -n "$keepalive" ]; then
+    kill "$keepalive" 2>/dev/null || true
+    sudo -k 2>/dev/null || true
+  fi
   [ -z "$tmp" ] || rm -rf "$tmp"
   if [ "$status" -ne 0 ] && [ -z "$explained" ]; then
     printf '\033[1;31mAkuku: setup stopped because the step above failed.\033[0m\n' >&2
@@ -35,7 +40,7 @@ trap 'explained=1; exit 130' INT TERM
 as_root() {
   if [ -z "$keepalive" ]; then
     has sudo || fail "this step needs administrator rights, but sudo is missing. Install sudo, or ask the computer's administrator to run this command."
-    say "Akuku needs your password once, to add the webcam driver and open the firewall"
+    say "Akuku needs your password once, $root_reason"
     interactive sudo -v || fail "sudo did not accept the password, or your account may not use sudo. Ask the computer's administrator for help."
     (while sleep 50; do sudo -n -v 2>/dev/null || exit; done) </dev/null >/dev/null 2>&1 &
     keepalive=$!
@@ -43,14 +48,26 @@ as_root() {
   sudo "$@"
 }
 
+try_as_root() {
+  if [ -z "$keepalive" ]; then
+    has sudo || return 1
+    say "Akuku needs your password once, $root_reason"
+    interactive sudo -v || return 1
+    (while sleep 50; do sudo -n -v 2>/dev/null || exit; done) </dev/null >/dev/null 2>&1 &
+    keepalive=$!
+  fi
+  sudo "$@"
+}
+
 uninstall() {
+  root_reason="to remove the firewall rules"
   pkill -x akuku 2>/dev/null || true
-  rm -rf "$APP" "$DESKTOP"
-  [ -L "$BIN/akuku" ] && rm -f "$BIN/akuku"
+  rm -rf "$APP" "$DESKTOP" "$STATE/ufw-rfc1918"
+  if [ -L "$BIN/akuku" ]; then rm -f "$BIN/akuku"; fi
   say "Akuku is removed."
   note "The virtual camera module stays. To remove it too:"
   note "sudo rm -f /etc/modprobe.d/akuku.conf /etc/modules-load.d/akuku.conf"
-  note "Port 8443 stays open in your firewall; close it there if you like."
+  close_firewall
 }
 
 apt() { interactive as_root apt-get -o DPkg::Lock::Timeout=300 "$@"; }
@@ -147,30 +164,92 @@ setup_camera() {
 open_firewall() {
   if systemctl is-active -q ufw 2>/dev/null; then
     if [ -r /etc/ufw/user.rules ]; then
-      grep -qs 'dport 8443' /etc/ufw/user.rules && return
-    elif [ -d "$APP" ]; then
+      grep -qsE '(10\.0\.0\.0/8.*--dport 8443|--dport 8443.*10\.0\.0\.0/8)' /etc/ufw/user.rules &&
+        grep -qsE '(172\.16\.0\.0/12.*--dport 8443|--dport 8443.*172\.16\.0\.0/12)' /etc/ufw/user.rules &&
+        grep -qsE '(192\.168\.0\.0/16.*--dport 8443|--dport 8443.*192\.168\.0\.0/16)' /etc/ufw/user.rules &&
+        ! grep -qsE '^-A ufw-user-input .*--dport 8443 -j ACCEPT' /etc/ufw/user.rules &&
+        return
+    elif [ -f "$STATE/ufw-rfc1918" ]; then
       return
     fi
-    say "Opening port 8443 in the firewall (ufw) for the phone"
-    as_root ufw allow 8443 comment Akuku >/dev/null
+    say "Opening port 8443 in the firewall (ufw) for your local network"
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+      as_root ufw allow from "$net" to any port 8443 proto tcp comment Akuku >/dev/null
+      as_root ufw allow from "$net" to any port 8443 proto udp comment Akuku >/dev/null
+    done
+    as_root ufw delete allow 8443 >/dev/null 2>&1 || true
+    mkdir -p "$STATE" && : >"$STATE/ufw-rfc1918"
   elif systemctl is-active -q firewalld 2>/dev/null; then
-    firewall-cmd -q --query-port=8443/udp 2>/dev/null && return
-    say "Opening port 8443 in the firewall (firewalld) for the phone"
-    as_root firewall-cmd -q --permanent --add-port=8443/tcp --add-port=8443/udp
+    have_all=1
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+      for proto in tcp udp; do
+        rule="rule family=\"ipv4\" source address=\"$net\" port port=\"8443\" protocol=\"$proto\" accept"
+        firewall-cmd -q --query-rich-rule="$rule" 2>/dev/null || have_all=""
+      done
+    done
+    if [ -n "$have_all" ] && ! firewall-cmd -q --query-port=8443/tcp 2>/dev/null && ! firewall-cmd -q --query-port=8443/udp 2>/dev/null; then
+      return
+    fi
+    say "Opening port 8443 in the firewall (firewalld) for your local network"
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+      for proto in tcp udp; do
+        rule="rule family=\"ipv4\" source address=\"$net\" port port=\"8443\" protocol=\"$proto\" accept"
+        as_root firewall-cmd -q --permanent --add-rich-rule="$rule"
+      done
+    done
+    as_root firewall-cmd -q --permanent --remove-port=8443/tcp --remove-port=8443/udp 2>/dev/null || true
     as_root firewall-cmd -q --reload
   fi
+}
+
+close_firewall() {
+  if systemctl is-active -q ufw 2>/dev/null; then
+    say "Closing port 8443 in the firewall (ufw)"
+    if ! try_as_root ufw delete allow 8443 >/dev/null 2>&1; then
+      if [ -z "$keepalive" ]; then
+        note "Skipped firewall cleanup (no sudo access). Close port 8443 in ufw if needed."
+        return 0
+      fi
+    fi
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+      try_as_root ufw delete allow from "$net" to any port 8443 proto tcp >/dev/null 2>&1 || true
+      try_as_root ufw delete allow from "$net" to any port 8443 proto udp >/dev/null 2>&1 || true
+    done
+  elif systemctl is-active -q firewalld 2>/dev/null; then
+    say "Closing port 8443 in the firewall (firewalld)"
+    if ! try_as_root firewall-cmd -q --permanent --remove-port=8443/tcp --remove-port=8443/udp 2>/dev/null; then
+      if [ -z "$keepalive" ]; then
+        note "Skipped firewall cleanup (no sudo access). Close port 8443 in firewalld if needed."
+        return 0
+      fi
+    fi
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+      for proto in tcp udp; do
+        rule="rule family=\"ipv4\" source address=\"$net\" port port=\"8443\" protocol=\"$proto\" accept"
+        try_as_root firewall-cmd -q --permanent --remove-rich-rule="$rule" 2>/dev/null || true
+      done
+    done
+    try_as_root firewall-cmd -q --reload 2>/dev/null || true
+  fi
+}
+
+fetch() {
+  case $URL in
+    https://*) curl --proto '=https' --tlsv1.2 "$@" ;;
+    *) curl "$@" ;;
+  esac
 }
 
 download_app() {
   say "Downloading Akuku"
   tmp=$(mktemp -d)
-  code=$(curl -L --progress-bar -o "$tmp/akuku.tar.gz" -w '%{http_code}' "$URL") ||
+  code=$(fetch -L --progress-bar -o "$tmp/akuku.tar.gz" -w '%{http_code}' "$URL") ||
     fail "could not download Akuku. Check your internet connection and paste the command again."
   case $code in
     404) fail "the newest Akuku release has no Linux download yet. Please try again later, or see $PAGE" ;;
     [45]??) fail "the download server answered with error $code. Please try again in a few minutes." ;;
   esac
-  sum=$(curl -fsSL "$URL.sha256") ||
+  sum=$(fetch -fsSL "$URL.sha256") ||
     fail "could not download the checksum. Check your internet connection and paste the command again."
   sum=${sum%% *}
   echo "$sum  $tmp/akuku.tar.gz" | sha256sum -c --quiet - >/dev/null 2>&1 ||

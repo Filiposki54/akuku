@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -7,8 +6,12 @@ use std::time::Duration;
 use crate::shared::{Link, Shared, UsbState};
 use crate::tools;
 
+const ADB_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn adb(args: &[&str]) -> Option<String> {
-    let out = tools::command("adb").args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let mut cmd = tools::command("adb");
+    cmd.args(args);
+    let out = tools::run_output(&mut cmd, ADB_TIMEOUT).ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
