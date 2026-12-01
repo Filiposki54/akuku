@@ -21,8 +21,8 @@ use windows::Win32::Media::DirectShow::{
 use windows::Win32::Media::IReferenceClock;
 use windows::Win32::Media::KernelStreaming::{IKsPropertySet, IKsPropertySet_Impl};
 use windows::Win32::Media::MediaFoundation::{
-    AM_MEDIA_TYPE, AMPROPSETID_Pin, CLSID_MemoryAllocator, FORMAT_VideoInfo, MEDIASUBTYPE_YUY2, MEDIATYPE_Video,
-    PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
+    AM_MEDIA_TYPE, AMPROPSETID_Pin, CLSID_MemoryAllocator, FORMAT_VideoInfo, MEDIASUBTYPE_I420, MEDIASUBTYPE_NV12,
+    MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32, MEDIASUBTYPE_YUY2, MEDIATYPE_Video, PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree,
@@ -30,13 +30,17 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, Result, implement};
 
-use crate::frame::{Liveness, MAX_HEIGHT, MAX_WIDTH, Read, Yuy2};
+use crate::frame::{Liveness, MAX_HEIGHT, MAX_WIDTH, Read};
+use crate::picture::{Pixels, Placeholder};
 use crate::shm::Mapping;
 
 const CLSID: GUID = GUID::from_u128(crate::CLSID);
 const PIN_NAME: &str = "Capture";
 const UNITS: i64 = 10_000_000;
-const SIZES: [(u32, u32); 4] = [(1280, 720), (1920, 1080), (640, 360), (3840, 2160)];
+/// 16:9 sizes first, then the 4:3 sizes that older apps and Chrome's default (640×480)
+/// ask for. A 16:9 frame is shown in a 4:3 size with bars, not stretched.
+const SIZES: [(u32, u32); 9] =
+    [(1280, 720), (1920, 1080), (640, 360), (960, 540), (848, 480), (640, 480), (320, 240), (1280, 960), (3840, 2160)];
 const FASTEST: i64 = UNITS / 60;
 const SLOWEST: i64 = UNITS / 5;
 const KSPROPERTY_SUPPORT_GET: u32 = 1;
@@ -47,20 +51,38 @@ fn wide(text: &str) -> impl Iterator<Item = u16> + '_ {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Format {
+    pixels: Pixels,
     width: u32,
     height: u32,
     interval: i64,
 }
 
 impl Format {
-    const DEFAULT: Format = Format { width: 1280, height: 720, interval: UNITS / 30 };
+    const DEFAULT: Format = Format { pixels: Pixels::Yuy2, width: 1280, height: 720, interval: UNITS / 30 };
 
+    /// Every pixel format at every size, YUY2 first so the first entries stay what they were.
     fn offered() -> impl Iterator<Item = Format> {
-        SIZES.into_iter().map(|(width, height)| Format { width, height, ..Format::DEFAULT })
+        Pixels::ALL.into_iter().flat_map(|pixels| {
+            SIZES.into_iter().map(move |(width, height)| Format { pixels, width, height, ..Format::DEFAULT })
+        })
     }
 
     fn sample_size(&self) -> u32 {
-        self.width * self.height * 2
+        self.pixels.frame_size(self.width, self.height) as u32
+    }
+
+    fn subtype(pixels: Pixels) -> GUID {
+        match pixels {
+            Pixels::Yuy2 => MEDIASUBTYPE_YUY2,
+            Pixels::I420 => MEDIASUBTYPE_I420,
+            Pixels::Nv12 => MEDIASUBTYPE_NV12,
+            Pixels::Rgb24 => MEDIASUBTYPE_RGB24,
+            Pixels::Rgb32 => MEDIASUBTYPE_RGB32,
+        }
+    }
+
+    fn pixels(subtype: GUID) -> Option<Pixels> {
+        Pixels::ALL.into_iter().find(|&p| Self::subtype(p) == subtype)
     }
 
     fn header(&self) -> VIDEOINFOHEADER {
@@ -75,8 +97,8 @@ impl Format {
                 biWidth: self.width as i32,
                 biHeight: self.height as i32,
                 biPlanes: 1,
-                biBitCount: 16,
-                biCompression: u32::from_le_bytes(*b"YUY2"),
+                biBitCount: self.pixels.bits(),
+                biCompression: self.pixels.compression(),
                 biSizeImage: self.sample_size(),
                 ..Default::default()
             },
@@ -92,7 +114,7 @@ impl Format {
         unsafe { format.write(self.header()) };
         *mt = AM_MEDIA_TYPE {
             majortype: MEDIATYPE_Video,
-            subtype: MEDIASUBTYPE_YUY2,
+            subtype: Self::subtype(self.pixels),
             bFixedSizeSamples: true.into(),
             bTemporalCompression: false.into(),
             lSampleSize: self.sample_size(),
@@ -120,8 +142,8 @@ impl Format {
 
     fn parse(mt: *const AM_MEDIA_TYPE) -> Option<Format> {
         let mt = unsafe { mt.as_ref()? };
+        let pixels = Self::pixels(mt.subtype)?;
         if mt.majortype != MEDIATYPE_Video
-            || mt.subtype != MEDIASUBTYPE_YUY2
             || mt.formattype != FORMAT_VideoInfo
             || (mt.cbFormat as usize) < size_of::<VIDEOINFOHEADER>()
             || mt.pbFormat.is_null()
@@ -130,20 +152,26 @@ impl Format {
         }
         let vih = unsafe { (mt.pbFormat as *const VIDEOINFOHEADER).read_unaligned() };
         let (width, height) = (vih.bmiHeader.biWidth, vih.bmiHeader.biHeight);
-        if width < 2 || width % 2 == 1 || height < 1 || width > MAX_WIDTH as i32 || height > MAX_HEIGHT as i32 {
+        // A negative height asks for top-down RGB, which this camera does not send.
+        if width < 2 || height < 2 || width > MAX_WIDTH as i32 || height > MAX_HEIGHT as i32 {
+            return None;
+        }
+        if !pixels.allows(width as u32, height as u32) {
             return None;
         }
         let interval = match vih.AvgTimePerFrame {
             0 => Format::DEFAULT.interval,
             t => t.clamp(FASTEST, SLOWEST),
         };
-        Some(Format { width: width as u32, height: height as u32, interval })
+        Some(Format { pixels, width: width as u32, height: height as u32, interval })
     }
 
     fn fits(&self, mt: *const AM_MEDIA_TYPE) -> bool {
         let Some(mt) = (unsafe { mt.as_ref() }) else { return true };
         let any = |want: GUID, have: GUID| want == GUID::zeroed() || want == have;
-        any(mt.majortype, MEDIATYPE_Video) && any(mt.subtype, MEDIASUBTYPE_YUY2) && any(mt.formattype, FORMAT_VideoInfo)
+        any(mt.majortype, MEDIATYPE_Video)
+            && any(mt.subtype, Self::subtype(self.pixels))
+            && any(mt.formattype, FORMAT_VideoInfo)
     }
 
     fn caps(&self) -> VIDEO_STREAM_CONFIG_CAPS {
@@ -251,7 +279,7 @@ impl Stream {
         format: Format,
         stop: &AtomicBool,
     ) {
-        let mut source = Source::new();
+        let mut source = Source::new(format);
         let interval = Duration::from_nanos(format.interval as u64 * 100);
         let mut due = Instant::now();
         let mut count = 0i64;
@@ -299,16 +327,33 @@ impl Stream {
     }
 }
 
+/// Where a stream's pictures come from: Akuku's frames while it runs, the placeholder
+/// while it does not. A torn read repeats the last frame instead of flashing the placeholder.
 struct Source {
     mapping: Option<Mapping>,
     retry: Instant,
     live: Liveness,
+    showing_live: bool,
+    frame: Vec<u8>,
+    next: Vec<u8>,
+    placeholder: Vec<u8>,
 }
 
 impl Source {
-    fn new() -> Self {
+    fn new(format: Format) -> Self {
         let now = Instant::now();
-        Source { mapping: None, retry: now, live: Liveness::new(now) }
+        let (width, height) = (format.width as usize, format.height as usize);
+        let mut placeholder = vec![0u8; width * height * 2];
+        Placeholder::draw(&mut placeholder, width, height);
+        Source {
+            mapping: None,
+            retry: now,
+            live: Liveness::new(now),
+            showing_live: false,
+            frame: vec![0u8; width * height * 2],
+            next: vec![0u8; width * height * 2],
+            placeholder,
+        }
     }
 
     fn fill(&mut self, out: &mut [u8], format: Format) {
@@ -318,16 +363,23 @@ impl Source {
             self.retry = now + Duration::from_secs(1);
         }
         let (width, height) = (format.width as usize, format.height as usize);
-        let shown = self.mapping.as_ref().is_some_and(|m| {
-            (0..3).find_map(|_| match m.slot().read(out, width, height) {
-                Read::Frame { seq } => Some(self.live.is_live(seq, now)),
+        if let Some(mapping) = &self.mapping {
+            let read = (0..3).find_map(|_| match mapping.slot().read(&mut self.next, width, height) {
+                Read::Frame { seq } => Some(Some(seq)),
                 Read::Torn => None,
-                Read::Empty => Some(false),
-            }) == Some(true)
-        });
-        if !shown {
-            Yuy2::fill_black(out);
+                Read::Empty => Some(None),
+            });
+            match read {
+                Some(Some(seq)) => {
+                    std::mem::swap(&mut self.frame, &mut self.next);
+                    self.showing_live = self.live.is_live(seq, now);
+                }
+                Some(None) => self.showing_live = false,
+                None => {}
+            }
         }
+        let picture = if self.showing_live { &self.frame } else { &self.placeholder };
+        format.pixels.convert(picture, width, height, out);
     }
 }
 
@@ -635,8 +687,16 @@ impl IPin_Impl for Pin_Impl {
 
 impl IAMStreamConfig_Impl for Pin_Impl {
     fn SetFormat(&self, mt: *const AM_MEDIA_TYPE) -> Result<()> {
-        let format = Format::parse(mt).ok_or(Error::from(VFW_E_INVALIDMEDIATYPE))?;
         let mut s = self.core.state();
+        if mt.is_null() {
+            // A null type resets the pin to its default formats.
+            if s.link.is_some() {
+                return Err(VFW_E_ALREADY_CONNECTED.into());
+            }
+            s.preferred = None;
+            return Ok(());
+        }
+        let format = Format::parse(mt).ok_or(Error::from(VFW_E_INVALIDMEDIATYPE))?;
         match &s.link {
             Some(link) if link.format != format => Err(VFW_E_ALREADY_CONNECTED.into()),
             _ => {
@@ -655,7 +715,7 @@ impl IAMStreamConfig_Impl for Pin_Impl {
             return Err(E_POINTER.into());
         }
         unsafe {
-            *count = SIZES.len() as i32;
+            *count = Format::offered().count() as i32;
             *size = size_of::<VIDEO_STREAM_CONFIG_CAPS>() as i32;
         }
         Ok(())

@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicU32, Ordering, fence};
 use std::time::{Duration, Instant};
 
+use crate::picture::Fit;
+
 pub const MAX_WIDTH: u32 = 3840;
 pub const MAX_HEIGHT: u32 = 2160;
 const MAGIC: u32 = u32::from_le_bytes(*b"AKC1");
@@ -61,7 +63,7 @@ impl Slot {
         h.magic.store(MAGIC, Ordering::Release);
     }
 
-    /// Scales the current frame into `out`, a YUY2 picture of `width`×`height`.
+    /// Fits the current frame into `out`, a YUY2 picture of `width`×`height`.
     pub fn read(&self, out: &mut [u8], width: usize, height: usize) -> Read {
         let h = self.header();
         if h.magic.load(Ordering::Acquire) != MAGIC {
@@ -76,7 +78,7 @@ impl Slot {
             return Read::Empty;
         }
         let src = unsafe { std::slice::from_raw_parts(self.base.add(HEADER), (sw * sh * 2) as usize) };
-        Yuy2::scale(src, sw as usize, sh as usize, out, width, height);
+        Fit::scale(src, sw as usize, sh as usize, out, width, height);
         fence(Ordering::Acquire);
         if h.seq.load(Ordering::Relaxed) != seq {
             return Read::Torn;
@@ -93,21 +95,6 @@ impl Yuy2 {
     pub fn fill_black(out: &mut [u8]) {
         for px in out.as_chunks_mut::<4>().0 {
             *px = Self::BLACK;
-        }
-    }
-
-    pub fn scale(src: &[u8], sw: usize, sh: usize, out: &mut [u8], dw: usize, dh: usize) {
-        let out = &mut out[..dw * dh * 2];
-        if (sw, sh) == (dw, dh) {
-            out.copy_from_slice(&src[..dw * dh * 2]);
-            return;
-        }
-        let xmap: Vec<usize> = (0..dw / 2).map(|i| (i * 2 * sw / dw) & !1).collect();
-        for (y, row) in out.chunks_exact_mut(dw * 2).enumerate() {
-            let src_row = &src[(y * sh / dh) * sw * 2..][..sw * 2];
-            for (px, &sx) in row.as_chunks_mut::<4>().0.iter_mut().zip(&xmap) {
-                px.copy_from_slice(&src_row[sx * 2..sx * 2 + 4]);
-            }
         }
     }
 }
@@ -174,18 +161,6 @@ mod tests {
         slot.header().seq.store(5, Ordering::Relaxed);
         let mut out = vec![0u8; 16];
         assert_eq!(slot.read(&mut out, 4, 2), Read::Torn);
-    }
-
-    #[test]
-    fn scaling_keeps_whole_pixel_pairs() {
-        let src: Vec<u8> = (0..4u8).flat_map(|p| [p * 10, p * 10 + 1, p * 10 + 2, p * 10 + 3]).collect();
-        let mut out = vec![0u8; 4 * 2];
-        Yuy2::scale(&src, 8, 1, &mut out, 4, 1);
-        assert_eq!(out, [0, 1, 2, 3, 20, 21, 22, 23]);
-        let mut up = vec![0u8; 16 * 2 * 2];
-        Yuy2::scale(&src, 8, 1, &mut up, 16, 2);
-        assert_eq!(&up[..8], &[0, 1, 2, 3, 0, 1, 2, 3]);
-        assert_eq!(&up[32..40], &[0, 1, 2, 3, 0, 1, 2, 3]);
     }
 
     #[test]
