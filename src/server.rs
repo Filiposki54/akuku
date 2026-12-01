@@ -1,21 +1,261 @@
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::future::Ready;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum_server::tls_rustls::RustlsConfig;
+use axum_server::accept::Accept;
+use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 use serde::Deserialize;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::TcpStream;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::cameras::{self, Kind};
 use crate::setup::{SIZES, UHD};
 use crate::shared::{Fast, Link, Packet, Shared};
 
 const REPLACED: u16 = 4000;
+const MAX_CONNECTIONS: usize = 16;
+const MAX_CONNECTIONS_PER_IP: usize = 4;
+const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const CSP: &str = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' blob:; worker-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+pub struct Token;
+
+impl Token {
+    fn key() -> &'static [u8; 32] {
+        static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+        KEY.get_or_init(|| {
+            let mut key = [0u8; 32];
+            rustls::crypto::ring::default_provider()
+                .secure_random
+                .fill(&mut key)
+                .expect("system randomness");
+            key
+        })
+    }
+
+    /// Constant-time token verification via per-process keyed double-HMAC.
+    pub fn verify(expected: &[u8], provided: &[u8]) -> bool {
+        if expected.is_empty() || provided.is_empty() {
+            return false;
+        }
+        let key = Self::key();
+        let hmac = str0m::crypto::from_feature_flags().sha1_hmac_provider;
+        let a = hmac.sha1_hmac(key, &[expected]);
+        let b = hmac.sha1_hmac(key, &[provided]);
+        let mut diff = 0u8;
+        for (&x, &y) in a.iter().zip(b.iter()) {
+            diff |= std::hint::black_box(x ^ y);
+        }
+        if std::hint::black_box(diff) != 0 || expected.len() != provided.len() {
+            return false;
+        }
+        let mut raw_diff = 0u8;
+        for (&x, &y) in expected.iter().zip(provided.iter()) {
+            raw_diff |= std::hint::black_box(x ^ y);
+        }
+        std::hint::black_box(raw_diff) == 0
+    }
+}
+
+struct OriginCheck;
+
+impl OriginCheck {
+    fn is_valid_port(port: &str) -> bool {
+        !port.is_empty() && !port.starts_with('0') && port.parse::<u16>().is_ok_and(|p| p > 0)
+    }
+
+    fn is_clean_authority(s: &str) -> bool {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b'@' | b'?' | b'#'))
+    }
+
+    fn is_localhost_origin(origin: &str) -> bool {
+        let Some(authority) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else {
+            return false;
+        };
+        if !Self::is_clean_authority(authority) {
+            return false;
+        }
+        if let Some(rest) = authority.strip_prefix("[::1]") {
+            return rest.is_empty() || rest.strip_prefix(':').is_some_and(Self::is_valid_port);
+        }
+        let (host, port) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        if port.is_some_and(|p| !Self::is_valid_port(p)) {
+            return false;
+        }
+        host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1"
+    }
+
+    fn is_ip_authority(authority: &str) -> bool {
+        if !Self::is_clean_authority(authority) {
+            return false;
+        }
+        if let Some(inner) = authority.strip_prefix('[') {
+            let Some((ip, rest)) = inner.split_once(']') else {
+                return false;
+            };
+            return ip.parse::<Ipv6Addr>().is_ok()
+                && (rest.is_empty() || rest.strip_prefix(':').is_some_and(Self::is_valid_port));
+        }
+        let (host, port) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        port.is_none_or(Self::is_valid_port) && host.parse::<Ipv4Addr>().is_ok()
+    }
+
+    fn allowed(origin: Option<&str>, host: Option<&str>, link: Link) -> bool {
+        let Some(origin) = origin else {
+            return false;
+        };
+        if origin.is_empty() || origin == "null" {
+            return false;
+        }
+        if origin == "https://filiposki54.github.io" || Self::is_localhost_origin(origin) {
+            return true;
+        }
+        if link != Link::Wifi {
+            return false;
+        }
+        let Some(host) = host.filter(|h| Self::is_clean_authority(h)) else {
+            return false;
+        };
+        let Some(origin_authority) = origin.strip_prefix("https://") else {
+            return false;
+        };
+        Self::is_ip_authority(origin_authority) && origin_authority.eq_ignore_ascii_case(host)
+    }
+}
+
+struct IpPermit {
+    counts: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl Drop for IpPermit {
+    fn drop(&mut self) {
+        let mut map = self.counts.lock().unwrap();
+        if let Some(count) = map.get_mut(&self.ip) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                map.remove(&self.ip);
+            }
+        }
+    }
+}
+
+struct LimitedStream<I> {
+    inner: I,
+    _permit: OwnedSemaphorePermit,
+    _ip_permit: IpPermit,
+}
+
+impl<I: AsyncRead + Unpin> AsyncRead for LimitedStream<I> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<I: AsyncWrite + Unpin> AsyncWrite for LimitedStream<I> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+}
+
+#[derive(Clone)]
+struct LimitAcceptor {
+    permits: Arc<Semaphore>,
+    per_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    per_ip_limit: usize,
+    #[cfg(test)]
+    total_limit: usize,
+}
+
+impl LimitAcceptor {
+    fn new(limit: usize, per_ip_limit: usize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(limit)),
+            per_ip: Arc::new(Mutex::new(HashMap::new())),
+            per_ip_limit,
+            #[cfg(test)]
+            total_limit: limit,
+        }
+    }
+
+    #[cfg(test)]
+    fn active(&self) -> usize {
+        self.total_limit.saturating_sub(self.permits.available_permits())
+    }
+}
+
+impl<S> Accept<TcpStream, S> for LimitAcceptor {
+    type Stream = LimitedStream<TcpStream>;
+    type Service = S;
+    type Future = Ready<io::Result<(Self::Stream, Self::Service)>>;
+
+    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        let res = (|| {
+            let ip = stream.peer_addr()?.ip();
+            let permit = self
+                .permits
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| io::Error::new(io::ErrorKind::ConnectionRefused, "too many connections"))?;
+            let mut counts = self.per_ip.lock().unwrap();
+            let entry = counts.entry(ip).or_insert(0);
+            if *entry >= self.per_ip_limit {
+                return Err(io::Error::new(io::ErrorKind::ConnectionRefused, "too many connections from peer"));
+            }
+            *entry += 1;
+            drop(counts);
+            Ok((
+                LimitedStream {
+                    inner: stream,
+                    _permit: permit,
+                    _ip_permit: IpPermit { counts: self.per_ip.clone(), ip },
+                },
+                service,
+            ))
+        })();
+        std::future::ready(res)
+    }
+}
 
 #[derive(Clone)]
 struct App {
@@ -34,6 +274,9 @@ async fn page(State(app): State<App>) -> Response {
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
             (header::REFERRER_POLICY, "no-referrer"),
+            (header::X_FRAME_OPTIONS, "DENY"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_SECURITY_POLICY, CSP),
         ],
         app.page.as_str().to_owned(),
     )
@@ -45,8 +288,15 @@ struct Pairing {
     t: String,
 }
 
-async fn ws(State(app): State<App>, Query(q): Query<Pairing>, upgrade: WebSocketUpgrade) -> Response {
-    if q.t != app.shared.token {
+async fn ws(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(q): Query<Pairing>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    if !OriginCheck::allowed(origin, host, app.link) || !Token::verify(app.shared.token.as_bytes(), q.t.as_bytes()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     upgrade
@@ -234,7 +484,13 @@ impl Session {
             out.push(lenses.clone());
             self.lenses = Some(lenses);
         }
-        let direct = format!("direct:{}", shared.direct().map(|d| format!("{},{}", d.camera_id, d.high_speed as u8)).unwrap_or_default());
+        let direct = format!(
+            "direct:{}",
+            shared
+                .direct()
+                .map(|d| format!("{},{}", d.camera_id, (d.high_speed || d.fps >= 60) as u8))
+                .unwrap_or_default()
+        );
         if self.direct.as_ref() != Some(&direct) {
             out.push(direct.clone());
             self.direct = Some(direct);
@@ -266,7 +522,7 @@ async fn session(mut socket: WebSocket, app: App) {
                         return;
                     }
                 }
-                Some(Ok(Message::Text(text))) => session.text(text.as_str()),
+                Some(Ok(Message::Text(text))) if session.active() => session.text(text.as_str()),
                 Some(Ok(_)) => {}
                 _ => return,
             },
@@ -294,21 +550,234 @@ pub fn run(shared: Arc<Shared>, tls: Option<Arc<rustls::ServerConfig>>) {
         let wifi = router(App { shared, link: Link::Wifi, page });
 
         let usb_server = async {
-            match tokio::net::TcpListener::bind(("127.0.0.1", crate::USB_PORT)).await {
-                Ok(listener) => {
-                    let _ = axum::serve(listener, usb).await;
-                }
-                Err(e) => eprintln!("USB disabled, port {} is busy: {e}", crate::USB_PORT),
+            let addr = SocketAddr::from(([127, 0, 0, 1], crate::USB_PORT));
+            let mut server = axum_server::bind(addr)
+                .acceptor(LimitAcceptor::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP))
+                .first_request_timeout(HTTP_TIMEOUT);
+            server.http_builder().http1().header_read_timeout(HTTP_TIMEOUT);
+            server
+                .http_builder()
+                .http2()
+                .keep_alive_interval(Some(HTTP_TIMEOUT))
+                .keep_alive_timeout(HTTP_TIMEOUT);
+            if let Err(e) = server.serve(usb.into_make_service()).await {
+                eprintln!("USB disabled, port {} is busy: {e}", crate::USB_PORT);
             }
         };
         let wifi_server = async {
             let Some(tls) = tls else { return };
             let addr = SocketAddr::from(([0, 0, 0, 0], crate::WIFI_PORT));
-            let server = axum_server::bind_rustls(addr, RustlsConfig::from_config(tls));
+            let acceptor = RustlsAcceptor::new(RustlsConfig::from_config(tls))
+                .handshake_timeout(HTTP_TIMEOUT)
+                .acceptor(LimitAcceptor::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP));
+            let mut server = axum_server::bind(addr)
+                .acceptor(acceptor)
+                .first_request_timeout(HTTP_TIMEOUT);
+            server.http_builder().http1().header_read_timeout(HTTP_TIMEOUT);
+            server
+                .http_builder()
+                .http2()
+                .keep_alive_interval(Some(HTTP_TIMEOUT))
+                .keep_alive_timeout(HTTP_TIMEOUT);
             if let Err(e) = server.serve(wifi.into_make_service()).await {
                 eprintln!("Wi-Fi fallback disabled, port {} is busy: {e}", crate::WIFI_PORT);
             }
         };
         tokio::join!(usb_server, wifi_server);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cameras::Direct;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn token_verify_constant_time() {
+        assert!(Token::verify(b"abcdef0123456789", b"abcdef0123456789"));
+        assert!(!Token::verify(b"abcdef0123456789", b"abcdef0123456788"));
+        assert!(!Token::verify(b"abcdef0123456789", b"abcdef012345678"));
+        assert!(!Token::verify(b"abcdef0123456789", b"abcdef01234567890"));
+        assert!(!Token::verify(b"abcdef0123456789", b""));
+        assert!(!Token::verify(b"", b""));
+        assert!(!Token::verify(b"", b"abcdef"));
+    }
+
+    #[test]
+    fn origin_check() {
+        assert!(OriginCheck::allowed(Some("https://filiposki54.github.io"), Some("192.0.2.10:8443"), Link::Wifi));
+        assert!(OriginCheck::allowed(Some("http://localhost"), Some("localhost:8765"), Link::Usb));
+        assert!(OriginCheck::allowed(Some("http://localhost:8765"), Some("localhost:8765"), Link::Usb));
+        assert!(OriginCheck::allowed(Some("https://127.0.0.1:8443"), Some("127.0.0.1:8443"), Link::Wifi));
+        assert!(OriginCheck::allowed(Some("http://[::1]:8765"), Some("[::1]:8765"), Link::Usb));
+        assert!(OriginCheck::allowed(Some("https://192.0.2.10:8443"), Some("192.0.2.10:8443"), Link::Wifi));
+
+        assert!(!OriginCheck::allowed(None, Some("127.0.0.1:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("null"), Some("127.0.0.1:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some(""), Some("127.0.0.1:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("https://evil.example"), Some("127.0.0.1:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("http://evil.example:8765"), Some("evil.example:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("https://evil.example:8443"), Some("evil.example:8443"), Link::Wifi));
+        assert!(!OriginCheck::allowed(Some("http://192.0.2.10:8765"), Some("192.0.2.10:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("https://filiposki54.github.io.evil.example"), Some("192.0.2.10:8443"), Link::Wifi));
+        assert!(!OriginCheck::allowed(Some("http://filiposki54.github.io"), Some("192.0.2.10:8443"), Link::Wifi));
+        assert!(!OriginCheck::allowed(Some("https://filiposki54.github.io:8443"), Some("192.0.2.10:8443"), Link::Wifi));
+        assert!(!OriginCheck::allowed(Some("http://localhost.evil.example"), Some("localhost:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("http://localhost:8765/path"), Some("localhost:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("http://user@localhost:8765"), Some("localhost:8765"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("http://192.0.2.10:8443"), Some("192.0.2.10:8443"), Link::Wifi));
+        assert!(!OriginCheck::allowed(Some("https://192.0.2.10:8443"), Some("192.0.2.10:8443"), Link::Usb));
+        assert!(!OriginCheck::allowed(Some("https://192.0.2.10:8443"), Some("192.0.2.10:8443"), Link::None));
+    }
+
+    #[test]
+    fn direct_updates_native_60fps() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let mut sess = Session::new(shared.clone(), Link::Usb);
+        shared.start_direct(Direct {
+            camera_id: "0".into(),
+            label: "Main".into(),
+            fps: 60,
+            high_speed: false,
+            front: false,
+            sensor: 90,
+        });
+        assert!(sess.updates().contains(&"direct:0,1".to_string()));
+
+        shared.start_direct(Direct {
+            camera_id: "2".into(),
+            label: "Wide".into(),
+            fps: 30,
+            high_speed: false,
+            front: false,
+            sensor: 90,
+        });
+        assert!(sess.updates().contains(&"direct:2,0".to_string()));
+
+        shared.start_direct(Direct {
+            camera_id: "0".into(),
+            label: "Main".into(),
+            fps: 120,
+            high_speed: true,
+            front: false,
+            sensor: 90,
+        });
+        assert!(sess.updates().contains(&"direct:0,1".to_string()));
+    }
+
+    #[test]
+    fn replaced_session_becomes_inactive() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let s1 = Session::new(shared.clone(), Link::Wifi);
+        assert!(s1.active());
+        let s2 = Session::new(shared, Link::Wifi);
+        assert!(!s1.active());
+        assert!(s2.active());
+    }
+
+    async fn raw_request(addr: SocketAddr, req: &str) -> String {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut chunk).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") && req.contains("Upgrade: websocket") {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    #[test]
+    fn http_headers_ws_auth_and_limits() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let token = "0123456789abcdef0123456789abcdef";
+            let shared = Arc::new(Shared::new(token.into(), None));
+            let app = router(App {
+                shared,
+                link: Link::Usb,
+                page: Arc::new("<!doctype html><title>Akuku</title>".into()),
+            });
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let handle = axum_server::Handle::new();
+            let acceptor = LimitAcceptor::new(4, 2);
+            let mut server = axum_server::from_tcp(listener)
+                .unwrap()
+                .handle(handle.clone())
+                .acceptor(acceptor.clone())
+                .first_request_timeout(Duration::from_millis(200));
+            server.http_builder().http1().header_read_timeout(Duration::from_millis(200));
+            let task = tokio::spawn(async move {
+                let _ = server.serve(app.into_make_service()).await;
+            });
+
+            let addr = handle.listening().await.unwrap();
+
+            // GET / security headers
+            let page_resp = raw_request(
+                addr,
+                "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+            let lower = page_resp.to_ascii_lowercase();
+            assert!(lower.starts_with("http/1.1 200 ok"), "{page_resp}");
+            assert!(lower.contains("x-frame-options: deny"), "{page_resp}");
+            assert!(lower.contains("x-content-type-options: nosniff"), "{page_resp}");
+            assert!(lower.contains("cache-control: no-store"), "{page_resp}");
+            assert!(lower.contains("referrer-policy: no-referrer"), "{page_resp}");
+            assert!(lower.contains("content-security-policy:"), "{page_resp}");
+            assert!(lower.contains("frame-ancestors 'none'"), "{page_resp}");
+            assert!(lower.contains("script-src 'unsafe-inline' blob:"), "{page_resp}");
+
+            // /ws Origin & Token checks
+            let ws_req = |origin: Option<&str>, tok: &str| {
+                let org = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
+                format!(
+                    "GET /ws?t={tok} HTTP/1.1\r\nHost: 127.0.0.1\r\n{org}Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+                )
+            };
+            assert!(raw_request(addr, &ws_req(None, token)).await.starts_with("HTTP/1.1 403"));
+            assert!(raw_request(addr, &ws_req(Some("null"), token)).await.starts_with("HTTP/1.1 403"));
+            assert!(raw_request(addr, &ws_req(Some("https://evil.example"), token)).await.starts_with("HTTP/1.1 403"));
+            assert!(raw_request(addr, &ws_req(Some("https://filiposki54.github.io"), "wrong-token")).await.starts_with("HTTP/1.1 403"));
+            assert!(raw_request(addr, &ws_req(Some("https://filiposki54.github.io"), token)).await.starts_with("HTTP/1.1 101"));
+
+            // Per-IP LimitAcceptor (per_ip_limit = 2) + first_request_timeout frees permits.
+            let _idle1 = TcpStream::connect(addr).await.unwrap();
+            let _idle2 = TcpStream::connect(addr).await.unwrap();
+            let wait_start = tokio::time::Instant::now();
+            while acceptor.active() < 2 {
+                assert!(wait_start.elapsed() < Duration::from_secs(2));
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let mut over = TcpStream::connect(addr).await.unwrap();
+            let _ = over.write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").await;
+            let mut over_buf = Vec::new();
+            let _ = over.read_to_end(&mut over_buf).await;
+            assert!(!String::from_utf8_lossy(&over_buf).contains("200 OK"));
+
+            // Wait deterministically for first_request_timeout to drop idle connections and free permits.
+            let timeout_start = tokio::time::Instant::now();
+            while acceptor.active() > 0 {
+                assert!(timeout_start.elapsed() < Duration::from_secs(2));
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let recovered = raw_request(
+                addr,
+                "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+            assert!(recovered.starts_with("HTTP/1.1 200 OK"), "{recovered}");
+
+            handle.shutdown();
+            let _ = task.await;
+        });
+    }
 }
