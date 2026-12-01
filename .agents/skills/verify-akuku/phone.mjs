@@ -8,7 +8,7 @@ const tab = await phoneTab(port).catch((e) => { log(e.message); process.exit(1);
 let page = '';
 let fps = 0;
 for (let i = 0; i < 60; i++) {
-  page = await tab.eval('document.body.innerText');
+  page = (await tab.eval("document.body?.innerText ?? ''")) ?? '';
   fps = +(page.match(/computer: (\d+) fps/)?.[1] ?? 0);
   if (page.includes('Live on your computer') && fps > 0) break;
   await new Promise((r) => setTimeout(r, 500));
