@@ -55,6 +55,20 @@ uninstall() {
 
 apt() { interactive as_root apt-get -o DPkg::Lock::Timeout=300 "$@"; }
 
+# The headers package that follows kernel updates, for example linux-headers-generic,
+# so DKMS rebuilds the camera driver for each new kernel.
+kernel_headers_meta() {
+  flavour=$(uname -r | sed 's/^[0-9.]*-[0-9]*-//')
+  [ "$flavour" != "$(uname -r)" ] || return 0
+  # shellcheck disable=SC2016
+  dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' "linux-image-$flavour*" 2>/dev/null |
+    while read -r status package; do
+      [ "$status" = ii ] || continue
+      headers=linux-headers-${package#linux-image-}
+      if apt-cache show "$headers" >/dev/null 2>&1; then echo "$headers"; fi
+    done
+}
+
 install_module() {
   say "Installing the virtual camera (v4l2loopback), this may take a minute"
   if has pacman; then
@@ -67,6 +81,7 @@ install_module() {
     set -- v4l2loopback-dkms
     headers=linux-headers-$(uname -r)
     if apt-cache show "$headers" >/dev/null 2>&1; then set -- "$headers" "$@"; fi
+    for meta in $(kernel_headers_meta); do set -- "$meta" "$@"; done
     apt install -y "$@" && return
     if dpkg -s v4l2loopback-dkms >/dev/null 2>&1; then
       note "Removing the camera driver package that did not build, so your system stays clean"
@@ -98,16 +113,31 @@ setup_camera() {
   if [ ! -d /etc/modprobe.d ] || [ ! -d /etc/modules-load.d ]; then
     as_root mkdir -p /etc/modprobe.d /etc/modules-load.d
   fi
-  if [ ! -e /sys/module/v4l2loopback ]; then
-    if ! grep -qs v4l2loopback /etc/modprobe.d/*.conf; then
-      echo 'options v4l2loopback devices=1 card_label="Akuku" exclusive_caps=1' |
-        as_root tee /etc/modprobe.d/akuku.conf >/dev/null
+  # exclusive_caps=1: Chrome, Meet, Discord and Zoom list only devices that capture and do not output.
+  # video_nr=10 keeps /dev/video0 for the real webcam, which some apps open by default.
+  options='options v4l2loopback devices=1 video_nr=10 card_label="Akuku" exclusive_caps=1'
+  ours=""
+  if [ -e /etc/modprobe.d/akuku.conf ] || ! grep -qs v4l2loopback /etc/modprobe.d/*.conf; then
+    ours=1
+    if [ "$(cat /etc/modprobe.d/akuku.conf 2>/dev/null)" != "$options" ]; then
+      echo "$options" | as_root tee /etc/modprobe.d/akuku.conf >/dev/null
     fi
+  fi
+  if [ ! -e /sys/module/v4l2loopback ]; then
     as_root modprobe v4l2loopback || {
       note "The camera driver did not load. With Secure Boot on, the driver must be signed:"
       note "restart, choose \"Enroll MOK\" and type the password you set during setup."
+      note "If you just updated the system, restart the computer first."
       note "Until then the picture shows only in the Akuku window."
     }
+  fi
+  if [ -e /sys/module/v4l2loopback ] && ! grep -qs Y /sys/module/v4l2loopback/parameters/exclusive_caps; then
+    note "The webcam driver is loaded without exclusive_caps=1, so Chrome, Meet and Discord do not list Akuku."
+    if [ -n "$ours" ]; then
+      note "Restart the computer to load it with the right settings."
+    else
+      note "Add exclusive_caps=1 to the v4l2loopback options in /etc/modprobe.d, then restart the computer."
+    fi
   fi
   if ! grep -qs v4l2loopback /etc/modules-load.d/*.conf; then
     echo v4l2loopback | as_root tee /etc/modules-load.d/akuku.conf >/dev/null
@@ -196,6 +226,7 @@ main() {
   fi
   camera=$(cat /sys/devices/virtual/video4linux/*/name 2>/dev/null | head -n 1)
   note "In Meet, Discord or OBS pick the camera named ${camera:-Akuku}."
+  note "Start Akuku before the call: Chrome, Meet and Discord list the camera only while Akuku runs."
 }
 
 main "$@"
