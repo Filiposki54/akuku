@@ -76,17 +76,16 @@ jobs:
         with:
           name: windows
           path: dist
-      - name: Build the DirectShow checker (64-bit and 32-bit) and the 32-bit camera
+      - name: Build the DirectShow checker (64-bit and 32-bit)
         shell: pwsh
         run: |
           rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
           New-Item -ItemType Directory tools | Out-Null
           foreach ($t in @(@{ triple = 'x86_64-pc-windows-msvc'; arch = 'x64' }, @{ triple = 'i686-pc-windows-msvc'; arch = 'x86' })) {
-            cargo build --release --locked -p akuku-camera --lib --example dshow-check --target $t.triple
+            cargo build --release --locked -p akuku-camera --example dshow-check --target $t.triple
             if ($LASTEXITCODE) { exit 1 }
             Copy-Item "target/$($t.triple)/release/examples/dshow-check.exe" "tools/dshow-check-$($t.arch).exe"
           }
-          Copy-Item target/i686-pc-windows-msvc/release/akuku_camera.dll tools/akuku-camera32.dll
       - run: python packaging/test-windows-apps.py dist tools
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
