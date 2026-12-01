@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::mem::{ManuallyDrop, size_of};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -13,16 +13,16 @@ use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
 use windows::Win32::Media::DirectShow::{
     AM_FILTER_MISC_FLAGS_IS_SOURCE, AMPROPERTY_PIN_CATEGORY, E_PROP_ID_UNSUPPORTED, E_PROP_SET_UNSUPPORTED, FILTER_INFO,
     FILTER_STATE, IAMFilterMiscFlags, IAMFilterMiscFlags_Impl, IAMStreamConfig, IAMStreamConfig_Impl, IBaseFilter,
-    IBaseFilter_Impl, IEnumMediaTypes, IEnumMediaTypes_Impl, IEnumPins, IEnumPins_Impl, IFilterGraph, IMediaFilter_Impl,
+    IBaseFilter_Impl, IBaseFilter_Vtbl, IEnumMediaTypes, IEnumMediaTypes_Impl, IEnumPins, IEnumPins_Impl, IFilterGraph, IMediaFilter_Impl,
     IMemAllocator, IMemInputPin, IPin, IPin_Impl, PIN_DIRECTION, PIN_INFO, PINDIR_OUTPUT, State_Paused, State_Running,
     State_Stopped, VFW_E_ALREADY_CONNECTED, VFW_E_INVALIDMEDIATYPE, VFW_E_NO_ACCEPTABLE_TYPES, VFW_E_NOT_CONNECTED,
-    VFW_E_NOT_FOUND, VFW_E_NOT_STOPPED, VIDEO_STREAM_CONFIG_CAPS,
+    VFW_E_NOT_FOUND, VFW_E_NOT_STOPPED, VFW_S_CANT_CUE, VIDEO_STREAM_CONFIG_CAPS,
 };
 use windows::Win32::Media::IReferenceClock;
 use windows::Win32::Media::KernelStreaming::{IKsPropertySet, IKsPropertySet_Impl};
 use windows::Win32::Media::MediaFoundation::{
-    AM_MEDIA_TYPE, AMPROPSETID_Pin, CLSID_MemoryAllocator, FORMAT_VideoInfo, MEDIASUBTYPE_YUY2, MEDIATYPE_Video,
-    PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
+    AM_MEDIA_TYPE, AMPROPSETID_Pin, CLSID_MemoryAllocator, FORMAT_VideoInfo, MEDIASUBTYPE_I420, MEDIASUBTYPE_NV12,
+    MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32, MEDIASUBTYPE_YUY2, MEDIATYPE_Video, PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree,
@@ -30,13 +30,17 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, Result, implement};
 
-use crate::frame::{Liveness, MAX_HEIGHT, MAX_WIDTH, Read, Yuy2};
+use crate::frame::{Liveness, MAX_HEIGHT, MAX_WIDTH, Read};
+use crate::picture::{Pixels, Placeholder};
 use crate::shm::Mapping;
 
 const CLSID: GUID = GUID::from_u128(crate::CLSID);
 const PIN_NAME: &str = "Capture";
 const UNITS: i64 = 10_000_000;
-const SIZES: [(u32, u32); 4] = [(1280, 720), (1920, 1080), (640, 360), (3840, 2160)];
+/// 16:9 sizes first, then the 4:3 sizes that older apps and Chrome's default (640×480)
+/// ask for. A 16:9 frame is shown in a 4:3 size with bars, not stretched.
+const SIZES: [(u32, u32); 9] =
+    [(1280, 720), (1920, 1080), (640, 360), (960, 540), (848, 480), (640, 480), (320, 240), (1280, 960), (3840, 2160)];
 const FASTEST: i64 = UNITS / 60;
 const SLOWEST: i64 = UNITS / 5;
 const KSPROPERTY_SUPPORT_GET: u32 = 1;
@@ -47,20 +51,38 @@ fn wide(text: &str) -> impl Iterator<Item = u16> + '_ {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Format {
+    pixels: Pixels,
     width: u32,
     height: u32,
     interval: i64,
 }
 
 impl Format {
-    const DEFAULT: Format = Format { width: 1280, height: 720, interval: UNITS / 30 };
+    const DEFAULT: Format = Format { pixels: Pixels::Yuy2, width: 1280, height: 720, interval: UNITS / 30 };
 
+    /// Every pixel format at every size, YUY2 first so the first entries stay what they were.
     fn offered() -> impl Iterator<Item = Format> {
-        SIZES.into_iter().map(|(width, height)| Format { width, height, ..Format::DEFAULT })
+        Pixels::ALL.into_iter().flat_map(|pixels| {
+            SIZES.into_iter().map(move |(width, height)| Format { pixels, width, height, ..Format::DEFAULT })
+        })
     }
 
     fn sample_size(&self) -> u32 {
-        self.width * self.height * 2
+        self.pixels.frame_size(self.width, self.height) as u32
+    }
+
+    fn subtype(pixels: Pixels) -> GUID {
+        match pixels {
+            Pixels::Yuy2 => MEDIASUBTYPE_YUY2,
+            Pixels::I420 => MEDIASUBTYPE_I420,
+            Pixels::Nv12 => MEDIASUBTYPE_NV12,
+            Pixels::Rgb24 => MEDIASUBTYPE_RGB24,
+            Pixels::Rgb32 => MEDIASUBTYPE_RGB32,
+        }
+    }
+
+    fn pixels(subtype: GUID) -> Option<Pixels> {
+        Pixels::ALL.into_iter().find(|&p| Self::subtype(p) == subtype)
     }
 
     fn header(&self) -> VIDEOINFOHEADER {
@@ -75,8 +97,8 @@ impl Format {
                 biWidth: self.width as i32,
                 biHeight: self.height as i32,
                 biPlanes: 1,
-                biBitCount: 16,
-                biCompression: u32::from_le_bytes(*b"YUY2"),
+                biBitCount: self.pixels.bits(),
+                biCompression: self.pixels.compression(),
                 biSizeImage: self.sample_size(),
                 ..Default::default()
             },
@@ -92,7 +114,7 @@ impl Format {
         unsafe { format.write(self.header()) };
         *mt = AM_MEDIA_TYPE {
             majortype: MEDIATYPE_Video,
-            subtype: MEDIASUBTYPE_YUY2,
+            subtype: Self::subtype(self.pixels),
             bFixedSizeSamples: true.into(),
             bTemporalCompression: false.into(),
             lSampleSize: self.sample_size(),
@@ -120,8 +142,8 @@ impl Format {
 
     fn parse(mt: *const AM_MEDIA_TYPE) -> Option<Format> {
         let mt = unsafe { mt.as_ref()? };
+        let pixels = Self::pixels(mt.subtype)?;
         if mt.majortype != MEDIATYPE_Video
-            || mt.subtype != MEDIASUBTYPE_YUY2
             || mt.formattype != FORMAT_VideoInfo
             || (mt.cbFormat as usize) < size_of::<VIDEOINFOHEADER>()
             || mt.pbFormat.is_null()
@@ -130,20 +152,36 @@ impl Format {
         }
         let vih = unsafe { (mt.pbFormat as *const VIDEOINFOHEADER).read_unaligned() };
         let (width, height) = (vih.bmiHeader.biWidth, vih.bmiHeader.biHeight);
-        if width < 2 || width % 2 == 1 || height < 1 || width > MAX_WIDTH as i32 || height > MAX_HEIGHT as i32 {
+        // A negative height asks for top-down RGB, which this camera does not send.
+        if width < 2 || height < 2 || width > MAX_WIDTH as i32 || height > MAX_HEIGHT as i32 {
+            return None;
+        }
+        if !pixels.allows(width as u32, height as u32) {
             return None;
         }
         let interval = match vih.AvgTimePerFrame {
             0 => Format::DEFAULT.interval,
             t => t.clamp(FASTEST, SLOWEST),
         };
-        Some(Format { width: width as u32, height: height as u32, interval })
+        Some(Format { pixels, width: width as u32, height: height as u32, interval })
+    }
+
+    /// Whether `mt` names one exact format rather than a partial type with blanks to fill in.
+    fn is_complete(mt: *const AM_MEDIA_TYPE) -> bool {
+        unsafe { mt.as_ref() }.is_some_and(|mt| {
+            mt.majortype != GUID::zeroed()
+                && mt.subtype != GUID::zeroed()
+                && mt.formattype != GUID::zeroed()
+                && !mt.pbFormat.is_null()
+        })
     }
 
     fn fits(&self, mt: *const AM_MEDIA_TYPE) -> bool {
         let Some(mt) = (unsafe { mt.as_ref() }) else { return true };
         let any = |want: GUID, have: GUID| want == GUID::zeroed() || want == have;
-        any(mt.majortype, MEDIATYPE_Video) && any(mt.subtype, MEDIASUBTYPE_YUY2) && any(mt.formattype, FORMAT_VideoInfo)
+        any(mt.majortype, MEDIATYPE_Video)
+            && any(mt.subtype, Self::subtype(self.pixels))
+            && any(mt.formattype, FORMAT_VideoInfo)
     }
 
     fn caps(&self) -> VIDEO_STREAM_CONFIG_CAPS {
@@ -218,8 +256,20 @@ struct Agile<T>(T);
 unsafe impl<T> Send for Agile<T> {}
 unsafe impl<T> Sync for Agile<T> {}
 
+/// What the filter tells its streaming thread. Pausing only closes `running`: a paused
+/// renderer holds the thread inside `Receive` until the graph runs or stops, so waiting
+/// for the thread in `Pause` would deadlock. The thread is joined in `Stop`, after the
+/// graph has stopped everything downstream.
+struct Gate {
+    stop: AtomicBool,
+    running: AtomicBool,
+    start: AtomicI64,
+    /// Set when the thread stops delivering, before it winds down.
+    ended: AtomicBool,
+}
+
 struct Stream {
-    stop: Arc<AtomicBool>,
+    gate: Arc<Gate>,
     allocator: IMemAllocator,
     thread: JoinHandle<()>,
 }
@@ -227,35 +277,51 @@ struct Stream {
 impl Stream {
     fn start(link: &Link, clock: Option<IReferenceClock>, start: i64) -> Result<Stream> {
         unsafe { link.allocator.Commit()? };
-        let stop = Arc::new(AtomicBool::new(false));
-        let job = Agile((link.input.clone(), link.allocator.clone(), clock, stop.clone()));
+        let gate = Arc::new(Gate {
+            stop: AtomicBool::new(false),
+            running: AtomicBool::new(true),
+            start: AtomicI64::new(start),
+            ended: AtomicBool::new(false),
+        });
+        let job = Agile((link.input.clone(), link.allocator.clone(), clock, gate.clone()));
         let format = link.format;
         let thread = thread::Builder::new()
             .name("akuku-camera".into())
             .spawn(move || {
                 let job = job;
-                let Agile((input, allocator, clock, stop)) = job;
+                let Agile((input, allocator, clock, gate)) = job;
                 unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok() };
-                Stream::run(&input, &allocator, clock.as_ref(), start, format, &stop);
+                Stream::run(&input, &allocator, clock.as_ref(), format, &gate);
+                gate.ended.store(true, Ordering::Release);
                 unsafe { CoUninitialize() };
             })
             .map_err(|_| Error::from(E_OUTOFMEMORY))?;
-        Ok(Stream { stop, allocator: link.allocator.clone(), thread })
+        Ok(Stream { gate, allocator: link.allocator.clone(), thread })
     }
 
-    fn run(
-        input: &IMemInputPin,
-        allocator: &IMemAllocator,
-        clock: Option<&IReferenceClock>,
-        start: i64,
-        format: Format,
-        stop: &AtomicBool,
-    ) {
-        let mut source = Source::new();
+    fn pause(&self) {
+        self.gate.running.store(false, Ordering::Relaxed);
+    }
+
+    /// Runs again from `start`, unless the thread has ended (downstream refused a sample).
+    fn resume(&self, start: i64) -> bool {
+        self.gate.start.store(start, Ordering::Relaxed);
+        self.gate.running.store(true, Ordering::Release);
+        !self.gate.ended.load(Ordering::Acquire)
+    }
+
+    fn run(input: &IMemInputPin, allocator: &IMemAllocator, clock: Option<&IReferenceClock>, format: Format, gate: &Gate) {
+        let mut source = Source::new(format);
         let interval = Duration::from_nanos(format.interval as u64 * 100);
         let mut due = Instant::now();
         let mut count = 0i64;
-        while !stop.load(Ordering::Relaxed) {
+        while !gate.stop.load(Ordering::Acquire) {
+            if !gate.running.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+                due = Instant::now();
+                continue;
+            }
+            let start = gate.start.load(Ordering::Relaxed);
             let mut sample = None;
             if unsafe { allocator.GetBuffer(&mut sample, None, None, 0) }.is_err() {
                 return;
@@ -293,22 +359,39 @@ impl Stream {
     }
 
     fn stop(self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.gate.stop.store(true, Ordering::Release);
         unsafe { self.allocator.Decommit().ok() };
         self.thread.join().ok();
     }
 }
 
+/// Where a stream's pictures come from: Akuku's frames while it runs, the placeholder
+/// while it does not. A torn read repeats the last frame instead of flashing the placeholder.
 struct Source {
     mapping: Option<Mapping>,
     retry: Instant,
     live: Liveness,
+    showing_live: bool,
+    frame: Vec<u8>,
+    next: Vec<u8>,
+    placeholder: Vec<u8>,
 }
 
 impl Source {
-    fn new() -> Self {
+    fn new(format: Format) -> Self {
         let now = Instant::now();
-        Source { mapping: None, retry: now, live: Liveness::new(now) }
+        let (width, height) = (format.width as usize, format.height as usize);
+        let mut placeholder = vec![0u8; width * height * 2];
+        Placeholder::draw(&mut placeholder, width, height);
+        Source {
+            mapping: None,
+            retry: now,
+            live: Liveness::new(now),
+            showing_live: false,
+            frame: vec![0u8; width * height * 2],
+            next: vec![0u8; width * height * 2],
+            placeholder,
+        }
     }
 
     fn fill(&mut self, out: &mut [u8], format: Format) {
@@ -318,16 +401,23 @@ impl Source {
             self.retry = now + Duration::from_secs(1);
         }
         let (width, height) = (format.width as usize, format.height as usize);
-        let shown = self.mapping.as_ref().is_some_and(|m| {
-            (0..3).find_map(|_| match m.slot().read(out, width, height) {
-                Read::Frame { seq } => Some(self.live.is_live(seq, now)),
+        if let Some(mapping) = &self.mapping {
+            let read = (0..3).find_map(|_| match mapping.slot().read(&mut self.next, width, height) {
+                Read::Frame { seq } => Some(Some(seq)),
                 Read::Torn => None,
-                Read::Empty => Some(false),
-            }) == Some(true)
-        });
-        if !shown {
-            Yuy2::fill_black(out);
+                Read::Empty => Some(None),
+            });
+            match read {
+                Some(Some(seq)) => {
+                    std::mem::swap(&mut self.frame, &mut self.next);
+                    self.showing_live = self.live.is_live(seq, now);
+                }
+                Some(None) => self.showing_live = false,
+                None => {}
+            }
         }
+        let picture = if self.showing_live { &self.frame } else { &self.placeholder };
+        format.pixels.convert(picture, width, height, out);
     }
 }
 
@@ -401,8 +491,45 @@ impl Filter {
         });
         let pin: IPin = Pin { core: core.clone() }.into();
         let filter: IBaseFilter = Filter { core: core.clone(), pin: Agile(pin) }.into();
+        unsafe { LiveSource::install(&filter) };
         *core.filter.lock().unwrap_or_else(|e| e.into_inner()) = filter.as_raw();
         filter
+    }
+}
+
+/// Makes `IMediaFilter::GetState` answer `VFW_S_CANT_CUE` while paused, as a live source
+/// must. Without it the Filter Graph Manager, asked to run a stopped graph, pauses it and
+/// waits for every renderer to get a frame first; a live source sends none while paused,
+/// so any graph with a renderer (a preview window, the Sample Grabber and Null Renderer)
+/// stays paused forever. The generated `GetState` can only return `S_OK` with a state, so
+/// the filter's `IBaseFilter` vtable gets a copy whose `GetState` wraps the generated one.
+struct LiveSource;
+
+type GetState = unsafe extern "system" fn(*mut c_void, u32, *mut FILTER_STATE) -> HRESULT;
+
+static GENERATED: OnceLock<GetState> = OnceLock::new();
+static PATCHED: OnceLock<IBaseFilter_Vtbl> = OnceLock::new();
+
+impl LiveSource {
+    /// # Safety
+    /// `filter` is a `Filter` just made by `#[implement]`, not yet shared with another thread.
+    /// Its `IBaseFilter` pointer (also its `IMediaFilter` and `IPersist`) points at the slot
+    /// that holds its vtable pointer, so the slot is swapped for the patched copy.
+    unsafe fn install(filter: &IBaseFilter) {
+        let slot = filter.as_raw() as *mut *const IBaseFilter_Vtbl;
+        let patched = PATCHED.get_or_init(|| {
+            let mut vtable = unsafe { std::ptr::read(*slot) };
+            GENERATED.get_or_init(|| vtable.base__.GetState);
+            vtable.base__.GetState = Self::get_state;
+            vtable
+        });
+        unsafe { *slot = patched };
+    }
+
+    unsafe extern "system" fn get_state(this: *mut c_void, timeout: u32, state: *mut FILTER_STATE) -> HRESULT {
+        let Some(generated) = GENERATED.get() else { return E_UNEXPECTED };
+        let hr = unsafe { generated(this, timeout, state) };
+        if hr == S_OK && unsafe { state.as_ref() } == Some(&State_Paused) { VFW_S_CANT_CUE } else { hr }
     }
 }
 
@@ -427,19 +554,28 @@ impl IMediaFilter_Impl for Filter_Impl {
     }
 
     fn Pause(&self) -> Result<()> {
-        self.core.stop_stream();
-        self.core.state().mode = State_Paused;
+        let mut s = self.core.state();
+        if let Some(stream) = &s.stream {
+            stream.pause();
+        }
+        s.mode = State_Paused;
         Ok(())
     }
 
     fn Run(&self, start: i64) -> Result<()> {
         let mut s = self.core.state();
-        s.mode = State_Running;
+        if let Some(stream) = s.stream.take_if(|stream| !stream.resume(start)) {
+            // The thread ended (downstream refused a sample): wait for it, then start anew.
+            drop(s);
+            stream.stop();
+            s = self.core.state();
+        }
         if s.stream.is_none()
             && let Some(link) = &s.link
         {
             s.stream = Some(Stream::start(link, s.clock.clone(), start)?);
         }
+        s.mode = State_Running;
         Ok(())
     }
 
@@ -525,6 +661,8 @@ impl IPin_Impl for Pin_Impl {
         }
         let candidates = match Format::parse(mt) {
             Some(format) => vec![format],
+            // A complete type the camera cannot send is refused, not swapped for another size.
+            None if Format::is_complete(mt) => return Err(VFW_E_NO_ACCEPTABLE_TYPES.into()),
             None => self.core.formats().into_iter().filter(|f| f.fits(mt)).collect(),
         };
         let me: IPin = self.to_interface();
@@ -635,8 +773,16 @@ impl IPin_Impl for Pin_Impl {
 
 impl IAMStreamConfig_Impl for Pin_Impl {
     fn SetFormat(&self, mt: *const AM_MEDIA_TYPE) -> Result<()> {
-        let format = Format::parse(mt).ok_or(Error::from(VFW_E_INVALIDMEDIATYPE))?;
         let mut s = self.core.state();
+        if mt.is_null() {
+            // A null type resets the pin to its default formats.
+            if s.link.is_some() {
+                return Err(VFW_E_ALREADY_CONNECTED.into());
+            }
+            s.preferred = None;
+            return Ok(());
+        }
+        let format = Format::parse(mt).ok_or(Error::from(VFW_E_INVALIDMEDIATYPE))?;
         match &s.link {
             Some(link) if link.format != format => Err(VFW_E_ALREADY_CONNECTED.into()),
             _ => {
@@ -655,7 +801,7 @@ impl IAMStreamConfig_Impl for Pin_Impl {
             return Err(E_POINTER.into());
         }
         unsafe {
-            *count = SIZES.len() as i32;
+            *count = Format::offered().count() as i32;
             *size = size_of::<VIDEO_STREAM_CONFIG_CAPS>() as i32;
         }
         Ok(())

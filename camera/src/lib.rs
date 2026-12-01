@@ -1,4 +1,5 @@
 pub mod frame;
+pub mod picture;
 
 #[cfg(windows)]
 mod filter;

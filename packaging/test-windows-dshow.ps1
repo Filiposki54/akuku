@@ -38,7 +38,7 @@ $listed = @(Devices)
 if (-not ($listed -match '"Akuku" \(video\)')) { $fail.Add('ffmpeg lists no video device named Akuku') }
 
 $idle = Grab 'without-akuku'
-"frame without Akuku running: mean luma $idle (black is 16)"
+"frame without Akuku running: mean luma $idle (the placeholder)"
 if ($idle -lt 0) { $fail.Add('no frame from the Akuku camera') }
 
 $app = Start-Process "$work\akuku\akuku.exe" -ArgumentList '--no-usb' -WorkingDirectory "$work\akuku" -PassThru
