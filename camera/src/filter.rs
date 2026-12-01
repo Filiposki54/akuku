@@ -264,6 +264,8 @@ struct Gate {
     stop: AtomicBool,
     running: AtomicBool,
     start: AtomicI64,
+    /// Set when the thread stops delivering, before it winds down.
+    ended: AtomicBool,
 }
 
 struct Stream {
@@ -275,7 +277,12 @@ struct Stream {
 impl Stream {
     fn start(link: &Link, clock: Option<IReferenceClock>, start: i64) -> Result<Stream> {
         unsafe { link.allocator.Commit()? };
-        let gate = Arc::new(Gate { stop: AtomicBool::new(false), running: AtomicBool::new(true), start: AtomicI64::new(start) });
+        let gate = Arc::new(Gate {
+            stop: AtomicBool::new(false),
+            running: AtomicBool::new(true),
+            start: AtomicI64::new(start),
+            ended: AtomicBool::new(false),
+        });
         let job = Agile((link.input.clone(), link.allocator.clone(), clock, gate.clone()));
         let format = link.format;
         let thread = thread::Builder::new()
@@ -285,6 +292,7 @@ impl Stream {
                 let Agile((input, allocator, clock, gate)) = job;
                 unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok() };
                 Stream::run(&input, &allocator, clock.as_ref(), format, &gate);
+                gate.ended.store(true, Ordering::Release);
                 unsafe { CoUninitialize() };
             })
             .map_err(|_| Error::from(E_OUTOFMEMORY))?;
@@ -298,8 +306,8 @@ impl Stream {
     /// Runs again from `start`, unless the thread has ended (downstream refused a sample).
     fn resume(&self, start: i64) -> bool {
         self.gate.start.store(start, Ordering::Relaxed);
-        self.gate.running.store(true, Ordering::Relaxed);
-        !self.thread.is_finished()
+        self.gate.running.store(true, Ordering::Release);
+        !self.gate.ended.load(Ordering::Acquire)
     }
 
     fn run(input: &IMemInputPin, allocator: &IMemAllocator, clock: Option<&IReferenceClock>, format: Format, gate: &Gate) {
@@ -307,8 +315,8 @@ impl Stream {
         let interval = Duration::from_nanos(format.interval as u64 * 100);
         let mut due = Instant::now();
         let mut count = 0i64;
-        while !gate.stop.load(Ordering::Relaxed) {
-            if !gate.running.load(Ordering::Relaxed) {
+        while !gate.stop.load(Ordering::Acquire) {
+            if !gate.running.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_millis(5));
                 due = Instant::now();
                 continue;
@@ -351,7 +359,7 @@ impl Stream {
     }
 
     fn stop(self) {
-        self.gate.stop.store(true, Ordering::Relaxed);
+        self.gate.stop.store(true, Ordering::Release);
         unsafe { self.allocator.Decommit().ok() };
         self.thread.join().ok();
     }
@@ -556,8 +564,8 @@ impl IMediaFilter_Impl for Filter_Impl {
 
     fn Run(&self, start: i64) -> Result<()> {
         let mut s = self.core.state();
-        s.mode = State_Running;
         if let Some(stream) = s.stream.take_if(|stream| !stream.resume(start)) {
+            // The thread ended (downstream refused a sample): wait for it, then start anew.
             drop(s);
             stream.stop();
             s = self.core.state();
@@ -567,6 +575,7 @@ impl IMediaFilter_Impl for Filter_Impl {
         {
             s.stream = Some(Stream::start(link, s.clock.clone(), start)?);
         }
+        s.mode = State_Running;
         Ok(())
     }
 

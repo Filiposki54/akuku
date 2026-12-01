@@ -253,7 +253,9 @@ mod windows_main {
                 let mut mt = std::ptr::null_mut();
                 let mut caps = VIDEO_STREAM_CONFIG_CAPS::default();
                 unsafe { config.GetStreamCaps(i, &mut mt, (&raw mut caps).cast())? };
-                types.push(MediaType(mt));
+                if !mt.is_null() {
+                    types.push(MediaType(mt));
+                }
             }
             Ok(types)
         }
@@ -373,20 +375,17 @@ mod windows_main {
 
         /// Stops the graph and says whether it delivered the expected picture at the asked rate.
         fn finish(&self, expect: &str, seconds: f64, save: Option<&Path>) -> Result<bool> {
-            let r = self.received();
-            let frames = r.frames;
-            drop(r);
+            // What arrived while running; pausing and stopping must not change the count.
+            let r = std::mem::take(&mut *self.received());
             let paused = self.pause()?;
             unsafe { self.control.Stop()? };
-            let mut r = self.received();
-            r.frames = frames;
             let spec = self.spec;
             let (w, h) = (spec.width as usize, spec.height as usize);
             let span = match (r.first, r.last) {
                 (Some(a), Some(b)) => (b - a).as_secs_f64(),
                 _ => 0.0,
             };
-            let fps = if span > 0.0 { (r.frames - 1) as f64 / span } else { 0.0 };
+            let fps = if span > 0.0 { r.frames.saturating_sub(1) as f64 / span } else { 0.0 };
             let mut problems = Vec::new();
             if paused != VFW_S_CANT_CUE {
                 problems.push(format!("paused graph reports {paused:?}, not VFW_S_CANT_CUE"));
