@@ -130,7 +130,8 @@ setup_camera() {
       note "If you just updated the system, restart the computer first."
       note "Until then the picture shows only in the Akuku window."
     }
-  elif ! grep -qs Y /sys/module/v4l2loopback/parameters/exclusive_caps; then
+  fi
+  if [ -e /sys/module/v4l2loopback ] && ! grep -qs Y /sys/module/v4l2loopback/parameters/exclusive_caps; then
     note "The webcam driver is loaded without exclusive_caps=1, so Chrome, Meet and Discord do not list Akuku."
     if [ -n "$ours" ]; then
       note "Restart the computer to load it with the right settings."
