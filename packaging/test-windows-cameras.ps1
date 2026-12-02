@@ -48,6 +48,13 @@ $setup = Start-Process "$work\AkukuSetup.exe" -ArgumentList '/S', "/D=$work\akuk
 $listed = @(Devices)
 "directshow after install: $($listed -join ' ; ')"
 if (-not ($listed -match '"Akuku" \(video\)')) { $fail.Add('ffmpeg lists no video device named Akuku') }
+$clsid = '{8915DE76-B430-43EA-BFEB-A51F371DFB48}'
+foreach ($v in 'CLSID', 'WOW6432Node\CLSID') {
+  $inst = Get-ItemProperty "HKLM:\Software\Classes\$v\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid" -ErrorAction SilentlyContinue
+  $ok = [bool]($inst -and $inst.FriendlyName -eq 'Akuku' -and $inst.FilterData -and $inst.FilterData.Length -gt 0)
+  "registry HKLM $v FilterData: $ok"
+  if (-not $ok) { $fail.Add("HKLM $v missing FilterData") }
+}
 
 $idle = Grab 'without-akuku'
 "frame without Akuku running: mean luma $idle (the placeholder)"

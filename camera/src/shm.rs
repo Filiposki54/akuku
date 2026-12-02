@@ -11,7 +11,7 @@ use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS,
     MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile, VirtualQuery,
 };
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::core::{Error, HSTRING, PCWSTR, Result, w};
 
 use crate::frame::{Liveness, Read, ReaderSlot, WriterSlot};
@@ -267,16 +267,20 @@ pub struct Registration;
 impl Registration {
     pub fn dll() -> Option<PathBuf> {
         let key = HSTRING::from(format!("Software\\Classes\\CLSID\\{}\\InprocServer32", crate::CLSID_TEXT));
-        let mut buf = [0u16; 1024];
-        let mut len = (buf.len() * 2) as u32;
-        let rc = unsafe {
-            RegGetValueW(HKEY_CURRENT_USER, &key, PCWSTR::null(), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
-        };
-        if rc.is_err() {
-            return None;
+        for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+            let mut buf = [0u16; 1024];
+            let mut len = (buf.len() * 2) as u32;
+            let rc = unsafe {
+                RegGetValueW(root, &key, PCWSTR::null(), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+            };
+            if rc.is_ok() {
+                let text = String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]);
+                let path = PathBuf::from(text);
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
         }
-        let text = String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]);
-        let path = PathBuf::from(text);
-        path.is_file().then_some(path)
+        None
     }
 }
