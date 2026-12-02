@@ -148,6 +148,7 @@ pub struct Shared {
     fps: AtomicU32,
     mic: AtomicBool,
     size: Mutex<(u32, u32)>,
+    base_size: Mutex<(u32, u32)>,
     size_busy: AtomicBool,
     lenses: Mutex<Vec<Lens>>,
     direct: Mutex<Option<Direct>>,
@@ -176,6 +177,7 @@ impl Shared {
             fps: AtomicU32::new(0),
             mic: AtomicBool::new(false),
             size: Mutex::new((1280, 720)),
+            base_size: Mutex::new((1280, 720)),
             size_busy: AtomicBool::new(false),
             lenses: Mutex::new(Vec::new()),
             direct: Mutex::new(None),
@@ -369,6 +371,13 @@ impl Shared {
 
     pub fn set_size(&self, size: (u32, u32)) {
         *self.size.lock().unwrap() = size;
+        if size != crate::setup::UHD {
+            *self.base_size.lock().unwrap() = size;
+        }
+    }
+
+    pub fn base_size(&self) -> (u32, u32) {
+        *self.base_size.lock().unwrap()
     }
 
     #[cfg(target_os = "linux")]
