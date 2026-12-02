@@ -2,9 +2,12 @@
 
 Akuku shows up in other apps as a camera named **Akuku**:
 
-- **Windows:** the installer registers `akuku-camera.dll`, a 64-bit DirectShow video source, for the
-  current user. Apps that read DirectShow cameras see it. It offers YUY2, I420, NV12, RGB24 and RGB32. While
-  the Akuku program is not running, it shows a picture that says to open Akuku.
+- **Windows:** the installer registers `akuku-camera.dll` (64-bit) and `akuku-camera32.dll` (32-bit)
+  DirectShow video sources machine-wide in `HKLM` (through `IFilterMapper2::RegisterFilter`, so the
+  registration carries `FilterData`); if the elevated step is declined, it falls back to per-user `HKCU`
+  registration. On Windows 11 it also registers a Media Foundation virtual camera, so the Camera app and
+  other Store apps list Akuku too. The DirectShow camera offers YUY2, I420, NV12, RGB24 and RGB32. While
+  the Akuku program is not running, the cameras show a picture that says to open Akuku.
 - **Linux:** Akuku writes the picture to a `v4l2loopback` device. The install command loads the module with
   `devices=1 video_nr=10 card_label="Akuku" exclusive_caps=1`, so the camera is `/dev/video10`.
 
@@ -30,17 +33,20 @@ missing or an entry is wrong, open an issue with the app name, its version and y
 | Zoom desktop | ❔ untested | ❔ untested | ❔ untested | Not checked in the app itself. On Windows see the DirectShow row. |
 | Microsoft Teams desktop | ❔ untested | ❔ untested | — | Not checked in the app itself. On Linux, Microsoft offers Teams as a web app (December 2026); see the browser row. |
 | OBS Studio (Video Capture Device source) | ❔ untested | ❔ untested | ✅ works | Linux: manual, by the maintainer. |
-| Windows Camera app | ❌ unsupported | ❌ unsupported | — | By design: the Camera app lists only Media Foundation cameras, and Akuku is a DirectShow camera. See [Windows Camera app](#the-windows-camera-app-does-not-show-akuku). |
-| 32-bit Windows apps | ❌ unsupported | ❌ unsupported | — | The installer registers only the 64-bit camera. CI `windows-apps` already checks a 32-bit build of the camera that it registers itself, but the installer does not ship it yet. See [32-bit apps](#a-32-bit-app-does-not-show-akuku-windows). |
-| Apps in another Windows user account | ❌ unsupported | ❌ unsupported | — | By design: the installer registers the camera for the current user only. Install Akuku in each account that needs it. |
+| Windows Camera app | ❌ unsupported | ✅ works | — | Windows 11: CI `windows-camera` lists the Media Foundation camera with `MFEnumDeviceSources` and grabs frames with and without Akuku running; the Camera app itself is not opened in CI. Windows 10 has no Media Foundation virtual camera API, so the Camera app cannot list Akuku there. See [Windows Camera app](#the-windows-camera-app-does-not-show-akuku). |
+| 32-bit Windows apps | ✅ works | ✅ works | — | The installer ships and registers `akuku-camera32.dll` in the 32-bit registry view. CI `windows-apps` builds a 32-bit checker, lists the camera from a 32-bit process and grabs frames in every format, also while a 64-bit process holds the camera at the same time. See [32-bit apps](#a-32-bit-app-does-not-show-akuku-windows). |
+| Apps in another Windows user account | ✅ works | ⚠️ known issue | — | The DirectShow filters are registered machine-wide in `HKLM`, so every account lists the camera there. On Windows 11 the Media Foundation camera (Camera app) is per-user: run AkukuSetup.exe in that account to add it. Not CI-tested across accounts. |
 | Flatpak apps | — | — | ⚠️ known issue | The sandbox must allow camera devices. See [Flatpak and Snap](#flatpak-and-snap-apps-linux). |
 | Snap apps | — | — | ⚠️ known issue | The snap's `camera` interface must be connected. See [Flatpak and Snap](#flatpak-and-snap-apps-linux). |
 
 About the Windows columns: CI `windows-apps` runs twice, on `windows-2022` (Windows Server 2022, which has
 the Windows 10 camera stack) and on `windows-latest` (Windows Server 2025, which has the Windows 11 camera
-stack). No check runs on Windows 10 itself. `windows-camera` and `windows-apps` run on every pull request;
-`linux-camera` runs on pull requests that change the app, the installer or that test, and on every push to
-`main`. The manual checks are repeated before a release.
+stack). No check runs on Windows 10 itself. `windows-camera` runs on `windows-latest` and checks the
+installer's `HKLM` registrations of the 64-bit and 32-bit filters (including `FilterData`), the DirectShow
+list and frames with FFmpeg, and — on build 22000 and later — the Media Foundation camera. `windows-camera`
+and `windows-apps` run on every pull request; `linux-camera` runs on pull requests that change the app, the
+installer or that test, and on every push to `main`. The manual checks are repeated before a release:
+`packaging/test-windows.sh` opens Edge with the phone page and a camera page in a Windows 11 VM.
 
 ## Troubleshooting
 
@@ -63,20 +69,27 @@ Akuku is writing to it, so start Akuku before the video app.
 
 ### A 32-bit app does not show Akuku (Windows)
 
-A program can load only DLLs that match its own bitness, and the installer registers only a 64-bit
-camera. A 32-bit app does not list it. A 32-bit build of the camera passes CI, but the installer does not
-ship it yet. To check an app, open Task Manager, *Details* tab: 32-bit processes show
-“(32 bit)” in the name, or *32-bit* in the *Platform* column (add the column with right-click, *Select
-columns*). Use the 64-bit version of the app if there is one. Current Zoom, Teams, Discord, OBS and
-browsers are 64-bit on 64-bit Windows.
+A program can load only DLLs that match its own bitness, so the installer registers both:
+64-bit apps load `akuku-camera.dll`, 32-bit apps load `akuku-camera32.dll` from the 32-bit registry view.
+CI checks the 32-bit camera on every pull request. To see which one an app needs, open Task Manager,
+*Details* tab: 32-bit processes show “(32 bit)” in the name, or *32-bit* in the *Platform* column (add
+the column with right-click, *Select columns*). If the camera is missing for that bitness, reinstall with
+AkukuSetup.exe and quit and reopen the app (see above).
 
 ### The Windows Camera app does not show Akuku
 
 Windows has two camera interfaces. Older desktop apps, browsers and most call apps read DirectShow
-cameras. The Windows Camera app and other Store apps read only Media Foundation cameras. Windows 11 added
-an interface for Media Foundation virtual cameras that Windows 10 does not have. Akuku registers only a
-DirectShow camera today, so the Camera app does not list it on Windows 10 or 11. Use a browser or a call
-app to check the picture instead.
+cameras, which Akuku registers on Windows 10 and 11. The Windows Camera app and other Store apps read
+only Media Foundation cameras, and Windows 11 added an interface for Media Foundation virtual cameras
+that Windows 10 does not have. On Windows 11 the installer registers the Akuku Media Foundation camera,
+so the Camera app lists it (CI checks the listing and the frames on the Windows 11 stack). On Windows 10
+the Camera app cannot show Akuku — use a browser or a call app to check the picture instead.
+
+### Another Windows user account (Windows 11 Camera app)
+
+The DirectShow camera is registered machine-wide in `HKLM`, so every account lists it in browsers and
+call apps. The Media Foundation camera that the Camera app reads is per-user: run AkukuSetup.exe in the
+other account once to register it there.
 
 ### Akuku is listed but shows “open Akuku” (Windows)
 
