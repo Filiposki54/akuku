@@ -34,7 +34,7 @@ mod windows_main {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    use akuku_camera::Mapping;
+    use akuku_camera::{Channel, Mapping};
     use akuku_camera::picture::{Bars, Pixels, Placeholder};
     use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, S_OK};
     use windows::Win32::Media::DirectShow::{
@@ -512,7 +512,7 @@ mod windows_main {
         }
 
         fn feed(seconds: u64) -> Result<bool> {
-            let mut mapping = Mapping::create()?;
+            let mut mapping = Mapping::writer(Channel::DirectShow)?;
             let (w, h) = Bars::SOURCE;
             let bars = Bars::draw(w, h);
             let end = Instant::now() + Duration::from_secs(seconds);

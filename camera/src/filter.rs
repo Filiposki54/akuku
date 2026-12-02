@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, E_UNEXPECTED,
+    E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, E_UNEXPECTED,
     RECT, S_FALSE, S_OK, SIZE,
 };
 use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
@@ -25,16 +25,17 @@ use windows::Win32::Media::MediaFoundation::{
     MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32, MEDIASUBTYPE_YUY2, MEDIATYPE_Video, PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree,
-    CoUninitialize, IClassFactory, IClassFactory_Impl, IPersist_Impl,
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemAlloc, CoTaskMemFree, IPersist_Impl,
 };
-use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, Result, Weak, implement};
+use windows::core::{Error, GUID, HRESULT, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, Result, Weak, implement};
 
-use crate::frame::{Liveness, MAX_HEIGHT, MAX_WIDTH, Read};
-use crate::picture::{Pixels, Placeholder};
-use crate::shm::{Mapping, ReaderMapping};
+use crate::com::{Agile, ComApartment};
+use crate::frame::{MAX_HEIGHT, MAX_WIDTH};
+use crate::picture::Pixels;
+use crate::shm::{Channel, Reader};
 
 const CLSID: GUID = GUID::from_u128(crate::CLSID);
+
 const PIN_NAME: &str = "Capture";
 const UNITS: i64 = 10_000_000;
 /// 16:9 sizes first, then the 4:3 sizes that older apps and Chrome's default (640×480)
@@ -251,11 +252,6 @@ impl Link {
     }
 }
 
-/// A DirectShow interface used from any thread. Graph objects are free-threaded.
-#[derive(Clone)]
-struct Agile<T>(T);
-unsafe impl<T> Send for Agile<T> {}
-unsafe impl<T> Sync for Agile<T> {}
 
 /// What the filter tells its streaming thread. Pausing only closes `running`: a paused
 /// renderer holds the thread inside `Receive` until the graph runs or stops, so waiting
@@ -267,24 +263,6 @@ struct Gate {
     start: AtomicI64,
     /// Set when the thread stops delivering, before it winds down.
     ended: AtomicBool,
-}
-
-/// RAII guard for COM initialization on the streaming thread. Only calls `CoUninitialize`
-/// if `CoInitializeEx` succeeded (`S_OK` or `S_FALSE`), and drops after COM handles.
-struct ComApartment(bool);
-
-impl ComApartment {
-    fn enter() -> Self {
-        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
-    }
-}
-
-impl Drop for ComApartment {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() };
-        }
-    }
 }
 
 struct Stream {
@@ -341,7 +319,7 @@ impl Stream {
     }
 
     fn run(input: &IMemInputPin, allocator: &IMemAllocator, clock: Option<&IReferenceClock>, format: Format, gate: &Gate) {
-        let mut source = Source::new(format);
+        let mut source = Reader::new(Channel::DirectShow, format.width as usize, format.height as usize);
         let interval = Duration::from_nanos(format.interval as u64 * 100);
         let mut due = Instant::now();
         let mut count = 0i64;
@@ -362,7 +340,9 @@ impl Stream {
             if data.is_null() || Self::sample_too_small(unsafe { sample.GetSize() }, size) {
                 return;
             }
-            source.fill(unsafe { std::slice::from_raw_parts_mut(data, size) }, format);
+            format.pixels.convert(source.next(), format.width as usize, format.height as usize, unsafe {
+                std::slice::from_raw_parts_mut(data, size)
+            });
             let begin = match clock.map(|c| unsafe { c.GetTime() }) {
                 Some(Ok(now)) => now - start,
                 _ => count * format.interval,
@@ -398,62 +378,6 @@ impl Stream {
     fn abort(self) {
         self.gate.stop.store(true, Ordering::Release);
         self.thread.join().ok();
-    }
-}
-
-/// Where a stream's pictures come from: Akuku's frames while it runs, the placeholder
-/// while it does not. A torn read repeats the last frame instead of flashing the placeholder.
-struct Source {
-    mapping: Option<ReaderMapping>,
-    retry: Instant,
-    live: Liveness,
-    showing_live: bool,
-    frame: Vec<u8>,
-    next: Vec<u8>,
-    placeholder: Vec<u8>,
-}
-
-impl Source {
-    fn new(format: Format) -> Self {
-        let now = Instant::now();
-        let (width, height) = (format.width as usize, format.height as usize);
-        let mut placeholder = vec![0u8; width * height * 2];
-        Placeholder::draw(&mut placeholder, width, height);
-        Source {
-            mapping: None,
-            retry: now,
-            live: Liveness::new(now),
-            showing_live: false,
-            frame: vec![0u8; width * height * 2],
-            next: vec![0u8; width * height * 2],
-            placeholder,
-        }
-    }
-
-    fn fill(&mut self, out: &mut [u8], format: Format) {
-        let now = Instant::now();
-        if self.mapping.is_none() && now >= self.retry {
-            self.mapping = Mapping::open().ok();
-            self.retry = now + Duration::from_secs(1);
-        }
-        let (width, height) = (format.width as usize, format.height as usize);
-        if let Some(mapping) = &self.mapping {
-            let read = (0..3).find_map(|_| match mapping.slot().read(&mut self.next, width, height) {
-                Read::Frame { seq } => Some(Some(seq)),
-                Read::Torn => None,
-                Read::Empty => Some(None),
-            });
-            match read {
-                Some(Some(seq)) => {
-                    std::mem::swap(&mut self.frame, &mut self.next);
-                    self.showing_live = self.live.is_live(seq, now);
-                }
-                Some(None) => self.showing_live = false,
-                None => {}
-            }
-        }
-        let picture = if self.showing_live { &self.frame } else { &self.placeholder };
-        format.pixels.convert(picture, width, height, out);
     }
 }
 
@@ -513,13 +437,13 @@ impl Core {
 /// resurrection), while `Filter` caches only a weak reference to its live `Pin` so there is
 /// no cycle and `IPin` keeps a single COM identity while referenced.
 #[implement(IBaseFilter, IAMFilterMiscFlags)]
-struct Filter {
+pub struct Filter {
     core: Arc<Core>,
     pin: Mutex<Agile<Weak<IPin>>>,
 }
 
 impl Filter {
-    fn create() -> IBaseFilter {
+    pub fn create() -> IBaseFilter {
         let core = Arc::new(Core {
             state: Mutex::new(State {
                 mode: State_Stopped,
@@ -1045,45 +969,6 @@ impl IEnumMediaTypes_Impl for MediaTypes_Impl {
         Ok(MediaTypes { formats: self.formats.clone(), next: Mutex::new(next) }.into())
     }
 }
-
-#[implement(IClassFactory)]
-struct Factory;
-
-impl IClassFactory_Impl for Factory_Impl {
-    fn CreateInstance(&self, outer: Ref<IUnknown>, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
-        if out.is_null() || iid.is_null() {
-            return Err(E_POINTER.into());
-        }
-        unsafe { *out = std::ptr::null_mut() };
-        if !outer.is_null() {
-            return Err(CLASS_E_NOAGGREGATION.into());
-        }
-        unsafe { Filter::create().query(iid, out).ok() }
-    }
-
-    fn LockServer(&self, _lock: BOOL) -> Result<()> {
-        Ok(())
-    }
-}
-
-#[unsafe(no_mangle)]
-extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
-    if clsid.is_null() || iid.is_null() || out.is_null() {
-        return E_POINTER;
-    }
-    unsafe { *out = std::ptr::null_mut() };
-    if unsafe { *clsid } != CLSID {
-        return CLASS_E_CLASSNOTAVAILABLE;
-    }
-    let factory: IClassFactory = Factory.into();
-    unsafe { factory.query(iid, out) }
-}
-
-#[unsafe(no_mangle)]
-extern "system" fn DllCanUnloadNow() -> HRESULT {
-    S_FALSE
-}
-
 #[cfg(test)]
 mod tests {
     use windows::core::w;

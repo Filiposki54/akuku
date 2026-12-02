@@ -148,7 +148,36 @@ fn handle_signals(shared: Arc<shared::Shared>) {
 #[cfg(not(target_os = "linux"))]
 fn handle_signals(_: Arc<shared::Shared>) {}
 
+/// Installer steps for the Windows 11 camera. They are not in --help.
+#[cfg(windows)]
+fn camera_command() -> Option<i32> {
+    use akuku_camera::VirtualCamera;
+    use akuku_camera::users::Users;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let program = std::env::current_exe().ok()?;
+    let result = match args.as_slice() {
+        ["--install-camera"] => VirtualCamera::install(&program),
+        ["--remove-camera"] => VirtualCamera::remove(&program),
+        ["--camera-machine", "install", sid] if Users::is_sid(sid) => VirtualCamera::register_machine(&program, sid),
+        ["--camera-machine", "remove", sid] if Users::is_sid(sid) => VirtualCamera::unregister_machine(sid),
+        _ => return None,
+    };
+    attach_console();
+    match result {
+        Ok(()) => Some(0),
+        Err(e) => {
+            eprintln!("Akuku camera: {e}");
+            Some(1)
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    if let Some(code) = camera_command() {
+        std::process::exit(code)
+    }
     let cfg = parse_args();
     let setup = setup::prepare(cfg.ip).unwrap_or_else(|e| {
         eprintln!("Could not start: {e}");

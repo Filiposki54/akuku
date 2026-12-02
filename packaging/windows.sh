@@ -33,6 +33,7 @@ export CC_x86_64_pc_windows_gnullvm="$T-clang" AR_x86_64_pc_windows_gnullvm=llvm
 export BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_gnullvm="--target=$T --sysroot=$CACHE/mingw/$T -isystem $CACHE/mingw/$T/include -D__IMMINTRIN_H -D__X86INTRIN_H"
 cargo build --profile "${PROFILE:-dist}" --locked --target "$TARGET"
 cargo build --profile "${PROFILE:-dist}" --locked --target "$TARGET32" -p akuku-camera --lib
+cargo build --profile "${PROFILE:-dist}" --locked --target "$TARGET" -p akuku-camera --example camera-check
 
 EXE=$(sed -n 's/^name = "\(.*\)"/\1/p' Cargo.toml | head -1)
 BIN=${CARGO_TARGET_DIR:-target}/$TARGET/${PROFILE:-dist}
@@ -57,3 +58,4 @@ VERSION=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)
 CAMERA_CLSID=$(sed -n 's/^pub const CLSID_TEXT: &str = "\(.*\)";/\1/p' camera/src/lib.rs)
 "${MAKENSIS:-makensis}" -V3 -DSRC="$D" -DVERSION="$VERSION" -DCAMERA_CLSID="$CAMERA_CLSID" -DOUT="$OUT/AkukuSetup.exe" packaging/akuku.nsi
 (cd "$OUT" && sha256sum AkukuSetup.exe | tee AkukuSetup.exe.sha256)
+cp "$BIN/examples/camera-check.exe" "$OUT/"

@@ -404,6 +404,15 @@ mod tests {
     }
 
     #[test]
+    fn nv12_keeps_luma_and_averages_chroma_of_two_rows() {
+        let yuy2 = [10, 100, 11, 200, 12, 102, 13, 202, 20, 110, 21, 210, 22, 112, 23, 212];
+        let mut nv12 = [0u8; 12];
+        Pixels::Nv12.convert(&yuy2, 4, 2, &mut nv12);
+        assert_eq!(&nv12[..8], &[10, 11, 12, 13, 20, 21, 22, 23]);
+        assert_eq!(&nv12[8..], &[105, 205, 107, 207]);
+    }
+
+    #[test]
     fn rgb24_rows_with_padding_stay_aligned() {
         let (w, h) = (6, 2);
         let bars = Bars::draw(w, h);
