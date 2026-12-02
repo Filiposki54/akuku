@@ -71,6 +71,7 @@ Section
   ; 32-bit apps, such as the 32-bit Discord, read the 32-bit view and load a 32-bit DLL.
   SetRegView 32
   !insertmacro RegisterCamera "akuku-camera32.dll"
+  ExecWait '"$INSTDIR\akuku.exe" --install-camera'
 SectionEnd
 
 Function .onInstSuccess
@@ -93,6 +94,7 @@ Section Uninstall
   SetOutPath "$TEMP"
   Delete "$SMPROGRAMS\Akuku.lnk"
   Delete "$DESKTOP\Akuku.lnk"
+  ExecWait '"$INSTDIR\akuku.exe" --remove-camera'
   SetRegView 64
   DeleteRegKey HKCU "${CAMERA_INSTANCE}"
   DeleteRegKey HKCU "${CAMERA}"

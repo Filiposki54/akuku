@@ -229,8 +229,21 @@ class Run:
         shutil.rmtree(PROOF, ignore_errors=True)
         PROOF.mkdir()
         print(f"windows: {platform.platform()}")
+        Run.allow_camera()
         self.install = Install(dist, self.work)
         self.server = Server()
+
+    @staticmethod
+    def allow_camera():
+        """Windows 11 runners deny desktop apps the camera by default. The Media Foundation
+        camera goes through that consent and the DirectShow one does not, so a browser that
+        opens the Media Foundation camera first would fail. Allow it, on CI runners only."""
+        if not os.environ.get("GITHUB_ACTIONS") or sys.getwindowsversion().build < 22000:
+            return
+        key = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+        for root, path in ((winreg.HKEY_CURRENT_USER, key), (winreg.HKEY_CURRENT_USER, key + r"\NonPackaged"), (winreg.HKEY_LOCAL_MACHINE, key)):
+            with winreg.CreateKeyEx(root, path, 0, winreg.KEY_WRITE) as k:
+                winreg.SetValueEx(k, "Value", 0, winreg.REG_SZ, "Allow")
 
     def grab(self, check, expect, seconds, *specs):
         ok, out = check.run("grab", expect, str(seconds), *specs, "--save", str(PROOF))

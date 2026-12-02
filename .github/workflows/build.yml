@@ -53,7 +53,7 @@ jobs:
         with:
           name: windows
           path: dist
-      - run: packaging/test-windows-dshow.ps1 dist
+      - run: packaging/test-windows-cameras.ps1 dist
         shell: pwsh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
