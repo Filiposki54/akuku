@@ -39,7 +39,7 @@ a fix-only release bumps PATCH.
 - USB: the 60 fps and quality buttons appear only when the connected phone supports them. (#7)
 - Fixed switching back to the main camera and a tab holding the camera. (#1)
 
-## v0.1.0 (2026-11-25)
+## v0.1.0 (2026-11-29)
 
 - Initial release: your phone as a webcam over your own Wi-Fi — scan a QR code, no app, account or
   cable on the phone. Video goes directly from phone to computer, encrypted.
