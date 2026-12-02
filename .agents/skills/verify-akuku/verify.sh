@@ -34,7 +34,7 @@ launch() {
   XDG_STATE_HOME=$RUN/state setsid "$BIN" "${args[@]}" > "$RUN/akuku.log" 2>&1 &
   echo $! > "$RUN/akuku.pid"
   for _ in $(seq 40); do
-    grep -q '#t=' "$RUN/akuku.log" && [[ -n $(listeners | grep "pid=$(cat "$RUN/akuku.pid")") ]] && { echo "launched: $RUN"; return; }
+    grep -qE '#t=|^Wi-Fi: no local network' "$RUN/akuku.log" && [[ -n $(listeners | grep "pid=$(cat "$RUN/akuku.pid")") ]] && { echo "launched: $RUN"; return; }
     kill -0 "$(cat "$RUN/akuku.pid")" 2>/dev/null || fail "akuku exited: $(tail -3 "$RUN/akuku.log")"
     sleep 0.25
   done
@@ -46,7 +46,7 @@ doctor() {
   alive akuku || fail "akuku from this run is not running"
   local pid; pid=$(cat "$RUN/akuku.pid")
   listeners | grep -q "udp.*pid=$pid" || fail "UDP $PORT is not owned by this run's akuku"
-  listeners | grep -q "tcp.*pid=$pid" || fail "TCP $PORT is not owned by this run's akuku"
+  grep -q '^Wi-Fi: no local network' "$RUN/akuku.log" || listeners | grep -q "tcp.*pid=$pid" || fail "TCP $PORT is not owned by this run's akuku"
   [[ -n ${AKUKU_VERIFY_BIN:-} || -z $(find "$ROOT/src" -newer "$BIN" -print -quit) ]] || fail "src/ is newer than the binary; cleanup and launch again"
   echo "doctor: ok (pid $pid, run $RUN)"
 }

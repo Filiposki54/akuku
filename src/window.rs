@@ -148,7 +148,7 @@ impl App {
     }
 
     fn sync_iphone(&mut self) {
-        let url = self.shared.iphone_url();
+        let url = self.shared.iphone_url().filter(|_| self.shared.usb() == UsbState::Absent);
         if url.as_deref() != self.iphone.as_ref().map(|(u, _)| u.as_str()) {
             self.iphone = url.and_then(|u| Qr::new(&u).map(|qr| (u, qr)));
         }
@@ -476,7 +476,7 @@ mod tests {
             save(name, &buf, w, h);
         }
         shared.set_usb(UsbState::Absent, None);
-        shared.set_iphone_url(Some("https://filiposki54.github.io/akuku/cam/#t=0123456789abcdef&d=172.20.10.2:8443".into()));
+        shared.set_iphone_url(Some("https://filiposki54.github.io/akuku/cam/#t=code&d=hotspot".into()));
         app.sync_iphone();
         let (w, h) = (960, 540);
         let mut buf = vec![BACKGROUND; w * h];

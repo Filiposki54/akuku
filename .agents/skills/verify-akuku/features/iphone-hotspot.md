@@ -14,7 +14,7 @@ An iPhone has no `adb`. With Personal Hotspot on and a USB cable, the iPhone kee
 .agents/skills/verify-akuku/iphone.sh
 ```
 
-It runs `verify.sh` in a private network namespace (`unshare -rn`), so it needs no root and does not touch the computer's network. It adds a dummy Wi-Fi link, launches Akuku, then adds a dummy link with 172.20.10.2 as the iPhone hotspot. It passes when Akuku prints the hotspot link, the phone page streams over that link (`AKUKU_VERIFY_LINK=iphone verify.sh phone`), and Akuku reports the hotspot gone after the link is removed. `window.png` shows the iPhone code.
+It runs `verify.sh` in a private network namespace (`unshare -rn`), so it needs no root and does not touch the computer's network. It adds a dummy Wi-Fi link, launches Akuku, then adds a dummy link with 172.20.10.2 as the iPhone hotspot. It passes when Akuku prints the hotspot link, the phone page streams over that link (`AKUKU_VERIFY_LINK=iphone verify.sh phone`), and Akuku reports the hotspot gone after the link is removed. `window.png` shows the iPhone code. With `AKUKU_VERIFY_OFFLINE=1` it adds no Wi-Fi link, so Akuku starts with no network and finds the hotspot later.
 
 ## Not covered
 

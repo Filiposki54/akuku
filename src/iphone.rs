@@ -27,9 +27,12 @@ impl Hotspot {
     }
 
     pub fn watch(shared: Arc<Shared>, rtc: Arc<rtc::Server>) {
+        let mut last = None;
         loop {
-            let url = Self::address().map(|ip| rtc.page_url(ip));
-            if url != shared.iphone_url() {
+            let ip = Self::address();
+            if ip != last {
+                last = ip;
+                let url = ip.map(|ip| rtc.page_url(ip));
                 match &url {
                     Some(url) => println!("iPhone: Personal Hotspot found, scan the code in the window or open on the iPhone:\n       {url}"),
                     None => println!("iPhone: Personal Hotspot gone"),
