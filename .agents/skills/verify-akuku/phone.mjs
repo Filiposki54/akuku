@@ -1,9 +1,10 @@
 import { writeFileSync } from 'node:fs';
 import { phoneTab } from './cdp.mjs';
 
-const [port, run] = process.argv.slice(2);
+const [port, run, pidArg] = process.argv.slice(2);
+const pid = pidArg ? Number(pidArg) : undefined;
 const log = (line) => writeFileSync(`${run}/phone.txt`, line + '\n', { flag: 'a' });
-const tab = await phoneTab(port).catch((e) => { log(e.message); process.exit(1); });
+const tab = await phoneTab(port, { pid }).catch((e) => { log(e.message); process.exit(1); });
 
 let page = '';
 let fps = 0;

@@ -53,13 +53,15 @@ doctor() {
 
 phone() {
   doctor >/dev/null || exit 1
-  local frag; frag=$(grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1)
-  setsid "$CHROMIUM" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run \
+  local frag chrome_pid
+  frag=$(grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1)
+  setsid "$CHROMIUM" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run --no-default-browser-check \
     --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
     --disable-features=LocalNetworkAccessChecks --window-size=412,860 "file://$RUN/cam/index.html$frag" \
     > "$RUN/chrome.log" 2>&1 &
-  echo $! > "$RUN/chrome.pid"
-  node "$(dirname "$0")/phone.mjs" $CDP "$RUN" || fail "phone page: $(tail -1 "$RUN/phone.txt" 2>/dev/null)"
+  chrome_pid=$!
+  echo "$chrome_pid" > "$RUN/chrome.pid"
+  node "$(dirname "$0")/phone.mjs" $CDP "$RUN" "$chrome_pid" || fail "phone page: $(tail -1 "$RUN/phone.txt" 2>/dev/null)"
   echo "PASS: phone live, computer receives frames" | tee -a "$RUN/result.txt"
 }
 
