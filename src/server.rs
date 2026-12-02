@@ -345,8 +345,12 @@ fn start_direct(shared: &Shared, request: &str) {
     }
 }
 
-fn choose_size(shared: &Shared, size: (u32, u32)) {
+fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
     let direct = shared.direct().filter(|_| shared.fast_wanted());
+    if size == UHD && link == Link::Cable && direct.is_none() {
+        shared.set_size(UHD);
+        return;
+    }
     if size == UHD {
         let lenses = shared.lenses();
         let lens = direct
@@ -392,6 +396,8 @@ fn fast_message(state: &Fast) -> String {
 pub struct Session {
     shared: Arc<Shared>,
     id: u64,
+    link: Link,
+    cable_sent: bool,
     fast: Option<String>,
     usb: Option<bool>,
     fps: Option<u32>,
@@ -406,7 +412,10 @@ impl Session {
         if !matches!(shared.fast(), Fast::On | Fast::Starting) {
             shared.push(Packet::Reset);
         }
-        Session { shared, id, fast: None, usb: None, fps: None, size: None, lenses: None, direct: None }
+        if link != Link::Cable && shared.size() == UHD && !shared.fast_wanted() {
+            shared.set_size(shared.base_size());
+        }
+        Session { shared, id, link, cable_sent: false, fast: None, usb: None, fps: None, size: None, lenses: None, direct: None }
     }
 
     pub fn active(&self) -> bool {
@@ -449,19 +458,24 @@ impl Session {
         } else if let Some(on) = text.strip_prefix("mic:") {
             shared.set_mic(on == "1");
         } else if let Some(size) = text.strip_prefix("res:").and_then(parse_size) {
-            choose_size(shared, size);
+            choose_size(shared, size, self.link);
         }
     }
 
     pub fn updates(&mut self) -> Vec<String> {
         let shared = &self.shared;
-        let mut fast = fast_message(&shared.fast());
+        let cable = self.link == Link::Cable;
+        let mut fast = if cable { "fast:off".into() } else { fast_message(&shared.fast()) };
         if self.fast.is_none() && fast.starts_with("fast:err:") {
             fast = "fast:off".into();
         }
-        let usb = shared.usb_serial().is_some();
+        let usb = !cable && shared.usb_serial().is_some();
         let fps = shared.fps();
         let mut out = Vec::new();
+        if !self.cable_sent {
+            out.push(format!("cable:{}", cable as u8));
+            self.cable_sent = true;
+        }
         let size = shared.size();
         if self.size != Some(size) {
             out.push(format!("size:{}x{}", size.0, size.1));
@@ -479,18 +493,22 @@ impl Session {
             out.push(format!("fps:{fps}"));
             self.fps = Some(fps);
         }
-        let lenses = lenses_message(shared);
+        let lenses = if cable { "lenses:".into() } else { lenses_message(shared) };
         if self.lenses.as_ref() != Some(&lenses) {
             out.push(lenses.clone());
             self.lenses = Some(lenses);
         }
-        let direct = format!(
-            "direct:{}",
-            shared
-                .direct()
-                .map(|d| format!("{},{}", d.camera_id, (d.high_speed || d.fps >= 60) as u8))
-                .unwrap_or_default()
-        );
+        let direct = if cable {
+            "direct:".into()
+        } else {
+            format!(
+                "direct:{}",
+                shared
+                    .direct()
+                    .map(|d| format!("{},{}", d.camera_id, (d.high_speed || d.fps >= 60) as u8))
+                    .unwrap_or_default()
+            )
+        };
         if self.direct.as_ref() != Some(&direct) {
             out.push(direct.clone());
             self.direct = Some(direct);
@@ -507,6 +525,9 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if self.link == Link::Cable && self.active() && self.shared.size() == UHD && !self.shared.fast_wanted() {
+            self.shared.set_size(self.shared.base_size());
+        }
         self.shared.disconnect(self.id);
     }
 }
@@ -664,6 +685,33 @@ mod tests {
             sensor: 90,
         });
         assert!(sess.updates().contains(&"direct:0,1".to_string()));
+    }
+
+    #[test]
+    fn iphone_cable_offers_4k_and_wifi_does_not() {
+        let shared = Arc::new(Shared::new("test".into(), None));
+        shared.set_size(SIZES[0]);
+        shared.set_usb(crate::shared::UsbState::Ready, Some("android-123".into()));
+        {
+            let mut cable = Session::new(shared.clone(), Link::Cable);
+            let first = cable.updates();
+            assert!(first.contains(&"cable:1".to_string()));
+            assert!(first.contains(&"usb:0".to_string()));
+            assert!(!cable.updates().contains(&"cable:1".to_string()));
+            cable.text("res:3840x2160");
+            assert_eq!(shared.size(), UHD);
+            assert!(cable.updates().contains(&"size:3840x2160".to_string()));
+        }
+        // Dropping the active cable session restores the saved non-UHD size.
+        assert_eq!(shared.size(), SIZES[0]);
+
+        shared.set_usb(crate::shared::UsbState::Absent, None);
+        let mut wifi = Session::new(shared.clone(), Link::Wifi);
+        let first = wifi.updates();
+        assert!(first.contains(&"cable:0".to_string()));
+        assert!(!first.contains(&"cable:1".to_string()));
+        wifi.text("res:3840x2160");
+        assert_eq!(shared.size(), SIZES[0]);
     }
 
     #[test]

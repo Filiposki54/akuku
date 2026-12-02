@@ -137,8 +137,12 @@ impl Server {
         rtc.direct_api().local_dtls_fingerprint().bytes.clone()
     }
 
-    pub fn fragment(&self, port: u16) -> String {
-        format!("t={}&d={}:{port}&f={}", self.token, self.ip, base64url(&self.fingerprint()))
+    fn fragment(&self, ip: Ipv4Addr, port: u16) -> String {
+        format!("t={}&d={ip}:{port}&f={}", self.token, base64url(&self.fingerprint()))
+    }
+
+    pub fn page_url(&self, ip: Ipv4Addr) -> String {
+        format!("{}#{}", crate::PAGE, self.fragment(ip, crate::WIFI_PORT))
     }
 
     fn creds(&self) -> IceCreds {
@@ -334,7 +338,8 @@ impl Client {
     fn message(&mut self, binary: bool, data: &[u8], shared: &Arc<Shared>, token: &str) {
         let Some(session) = &self.session else {
             if !binary && data.strip_prefix(b"auth:").is_some_and(|t| Token::verify(token.as_bytes(), t)) {
-                self.session = Some(Session::new(shared.clone(), Link::Wifi));
+                let link = if crate::iphone::Hotspot::is_hotspot(self.peer_ip) { Link::Cable } else { Link::Wifi };
+                self.session = Some(Session::new(shared.clone(), link));
             } else {
                 self.rtc.disconnect();
             }
@@ -664,7 +669,7 @@ mod tests {
         let pair = rcgen::generate_simple_self_signed(vec!["akuku".into()]).unwrap();
         let cert = Cert { certificate: pair.cert.der().to_vec(), private_key: pair.signing_key.serialize_der() };
         let server = Server::new(cert, ip, "0123456789abcdef0123456789abcdef".into());
-        println!("ADDRESS http://localhost:18080/#{}", server.fragment(18443));
+        println!("ADDRESS http://localhost:18080/#{}", server.fragment(ip, 18443));
         let shared = Arc::new(Shared::new("test".into(), None));
         if std::env::var_os("AKUKU_1080").is_some() {
             shared.set_size((1920, 1080));

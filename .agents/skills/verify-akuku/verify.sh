@@ -34,7 +34,7 @@ launch() {
   XDG_STATE_HOME=$RUN/state setsid "$BIN" "${args[@]}" > "$RUN/akuku.log" 2>&1 &
   echo $! > "$RUN/akuku.pid"
   for _ in $(seq 40); do
-    grep -q '#t=' "$RUN/akuku.log" && [[ -n $(listeners | grep "pid=$(cat "$RUN/akuku.pid")") ]] && { echo "launched: $RUN"; return; }
+    grep -qE '#t=|^Wi-Fi: no local network' "$RUN/akuku.log" && [[ -n $(listeners | grep "pid=$(cat "$RUN/akuku.pid")") ]] && { echo "launched: $RUN"; return; }
     kill -0 "$(cat "$RUN/akuku.pid")" 2>/dev/null || fail "akuku exited: $(tail -3 "$RUN/akuku.log")"
     sleep 0.25
   done
@@ -46,7 +46,7 @@ doctor() {
   alive akuku || fail "akuku from this run is not running"
   local pid; pid=$(cat "$RUN/akuku.pid")
   listeners | grep -q "udp.*pid=$pid" || fail "UDP $PORT is not owned by this run's akuku"
-  listeners | grep -q "tcp.*pid=$pid" || fail "TCP $PORT is not owned by this run's akuku"
+  grep -q '^Wi-Fi: no local network' "$RUN/akuku.log" || listeners | grep -q "tcp.*pid=$pid" || fail "TCP $PORT is not owned by this run's akuku"
   [[ -n ${AKUKU_VERIFY_BIN:-} || -z $(find "$ROOT/src" -newer "$BIN" -print -quit) ]] || fail "src/ is newer than the binary; cleanup and launch again"
   echo "doctor: ok (pid $pid, run $RUN)"
 }
@@ -54,9 +54,15 @@ doctor() {
 phone() {
   doctor >/dev/null || exit 1
   local frag chrome_pid
-  frag=$(grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1)
-  setsid "$CHROMIUM" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run --no-default-browser-check \
-    --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
+  case ${AKUKU_VERIFY_LINK:-wifi} in
+    iphone) frag=$(grep -A1 '^iPhone: Personal Hotspot found' "$RUN/akuku.log" | grep -o '#t=[^ ]*' | tail -1) ;;
+    *) frag=$(grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1) ;;
+  esac
+  [[ -n $frag ]] || fail "no ${AKUKU_VERIFY_LINK:-wifi} link in akuku.log"
+  local sandbox=(); [[ $(id -u) == 0 ]] && sandbox=(--no-sandbox)
+  setsid "$CHROMIUM" "${sandbox[@]}" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run --no-default-browser-check \
+    --use-fake-device-for-media-stream${AKUKU_VERIFY_FAKE_CAMERA:+=$AKUKU_VERIFY_FAKE_CAMERA} \
+    ${AKUKU_VERIFY_CAMERA_FILE:+--use-file-for-fake-video-capture=$AKUKU_VERIFY_CAMERA_FILE} --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
     --disable-features=LocalNetworkAccessChecks --window-size=412,860 "file://$RUN/cam/index.html$frag" \
     > "$RUN/chrome.log" 2>&1 &
   chrome_pid=$!
