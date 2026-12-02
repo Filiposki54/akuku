@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 V=$(dirname "$(readlink -f "$0")")/verify.sh
-[[ ${1:-} == inner ]] || exec unshare -rn "$(readlink -f "$0")" inner
+[[ ${1:-} == inner ]] || { exec unshare -rn "$(readlink -f "$0")" inner; exit 1; }
 ROOT=$(git -C "$(dirname "$V")" rev-parse --show-toplevel)
 ip link set lo up
 if [[ -z ${AKUKU_VERIFY_OFFLINE:-} ]]; then

@@ -148,7 +148,7 @@ impl App {
     }
 
     fn sync_iphone(&mut self) {
-        let url = self.shared.iphone_url().filter(|_| self.shared.usb() == UsbState::Absent);
+        let url = self.shared.iphone_url().filter(|_| self.shared.usb() != UsbState::Ready);
         if url.as_deref() != self.iphone.as_ref().map(|(u, _)| u.as_str()) {
             self.iphone = url.and_then(|u| Qr::new(&u).map(|qr| (u, qr)));
         }
@@ -165,13 +165,13 @@ impl App {
             (Fast::Starting | Fast::On, _, _) => "Akuku — starting the USB camera…".to_string(),
             (_, Link::Usb, true) => "Akuku — USB".to_string(),
             (_, Link::Wifi, true) => "Akuku — Wi-Fi".to_string(),
+            _ if self.iphone.is_some() => "Akuku — iPhone hotspot: scan the code with the iPhone".into(),
             _ => match s.usb() {
                 UsbState::NoDebugging => {
                     "Akuku — phone plugged in: enable USB debugging in Developer options".into()
                 }
                 UsbState::Unauthorized => "Akuku — confirm USB debugging on the phone".into(),
                 UsbState::Ready => "Akuku — phone on USB, turn the camera on".into(),
-                UsbState::Absent if self.iphone.is_some() => "Akuku — iPhone hotspot: scan the code with the iPhone".into(),
                 UsbState::Absent if self.qr.is_some() => {
                     "Akuku — scan the code or plug in USB".into()
                 }
@@ -203,6 +203,9 @@ impl App {
             (_, Link::Usb | Link::Wifi, _) => {
                 ("Phone connected", Some(("Waiting for video. Turn the camera on in the phone page.".into(), MINT)))
             }
+            _ if self.iphone.is_some() => {
+                ("iPhone on Personal Hotspot", Some(("Scan this code with the iPhone camera.".into(), MINT)))
+            }
             (_, _, UsbState::NoDebugging) => {
                 ("Phone plugged in", Some(("Enable USB debugging in Developer options.".into(), WARN)))
             }
@@ -212,9 +215,6 @@ impl App {
             ),
             (_, _, UsbState::Ready) => {
                 ("Phone plugged in", Some(("Turn the camera on in the page that opened on the phone.".into(), MINT)))
-            }
-            (_, _, UsbState::Absent) if self.iphone.is_some() => {
-                ("iPhone on Personal Hotspot", Some(("Scan this code with the iPhone camera.".into(), MINT)))
             }
             (Fast::Failed(e), _, _) => ("Connect your phone", Some((format!("USB camera unavailable: {e}"), WARN))),
             _ => ("Connect your phone", None),
