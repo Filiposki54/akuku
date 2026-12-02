@@ -338,7 +338,8 @@ impl Client {
     fn message(&mut self, binary: bool, data: &[u8], shared: &Arc<Shared>, token: &str) {
         let Some(session) = &self.session else {
             if !binary && data.strip_prefix(b"auth:").is_some_and(|t| Token::verify(token.as_bytes(), t)) {
-                self.session = Some(Session::new(shared.clone(), Link::Wifi));
+                let link = if crate::iphone::Hotspot::is_hotspot(self.peer_ip) { Link::Cable } else { Link::Wifi };
+                self.session = Some(Session::new(shared.clone(), link));
             } else {
                 self.rtc.disconnect();
             }

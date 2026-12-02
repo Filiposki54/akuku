@@ -13,6 +13,10 @@ pub struct Hotspot;
 impl Hotspot {
     const PHONE: Ipv4Addr = Ipv4Addr::new(172, 20, 10, 1);
 
+    pub fn is_hotspot(ip: IpAddr) -> bool {
+        matches!(ip, IpAddr::V4(v4) if matches!(v4.octets(), [172, 20, 10, 0..=15]))
+    }
+
     fn is_client(ip: Ipv4Addr) -> bool {
         matches!(ip.octets(), [172, 20, 10, 2..=14])
     }
@@ -56,5 +60,7 @@ mod tests {
         assert!(!Hotspot::is_client(Ipv4Addr::new(172, 20, 10, 15)));
         assert!(!Hotspot::is_client(Ipv4Addr::new(172, 20, 11, 2)));
         assert!(!Hotspot::is_client(Ipv4Addr::new(192, 168, 1, 20)));
+        assert!(Hotspot::is_hotspot(IpAddr::V4(Hotspot::PHONE)));
+        assert!(!Hotspot::is_hotspot(IpAddr::V4(Ipv4Addr::new(172, 20, 10, 16))));
     }
 }

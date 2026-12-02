@@ -31,7 +31,7 @@ and allow the camera.
 | Phone as a microphone | ✅ | — | — |
 | Wi-Fi, no cable | ✅ | ✅ (tested with a simulated phone) | untested |
 | USB cable, 60 fps and 4K (Android) | ✅ | needs adb + scrcpy, untested | untested |
-| USB cable, iPhone (Personal Hotspot) | simulated, untested with a real iPhone | untested | untested |
+| USB cable, iPhone (Personal Hotspot), up to 4K and 60 fps | simulated, untested with a real iPhone | untested | untested |
 
 Developed and tested with Chrome on Android. Other phones and browsers may work but are untested.
 
@@ -75,7 +75,8 @@ support them, through `scrcpy`. If `scrcpy-server` is in an unusual place, set `
 
 An iPhone has no USB debugging. Turn on *Settings → Personal Hotspot → Allow Others to Join*, plug
 the iPhone in and tap *Trust*. Akuku finds the iPhone's network and shows a code for it. Scan it
-with the iPhone camera, and the video goes over the cable. The computer may also use the iPhone's
+with the iPhone camera, and the video goes over the cable. Over the cable the page offers 60 fps and
+4K, as far as the iPhone camera gives them to Safari. The computer may also use the iPhone's
 mobile data for its internet while the hotspot is on. Linux needs the `ipheth` driver (built into
 most kernels) and usually `usbmuxd`. Windows needs Apple's iPhone driver, which comes with the Apple
 Devices app or iTunes.

@@ -151,6 +151,7 @@ const token = new URLSearchParams(location.hash.slice(1)).get('t');
 const video = $('video');
 let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generation = 0;
 let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
+let cable = false, cableSixty = false;
 let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0, encoderErrors = 0;
 let jpegOnly = !('VideoEncoder' in window) || !('VideoFrame' in window);
 const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: false, uhd: false, label: 'Main'},
@@ -185,15 +186,16 @@ function currentLens() {
 
 function updateControls() {
   const fastMode = fast === 'on' || fast === 'starting';
-  const sixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
+  const fastSixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
+  const sixty = fastSixty || (cable && cableSixty && !fastMode);
   $('#m30').setAttribute('aria-pressed', !sixty);
   $('#m60').setAttribute('aria-pressed', sixty);
-  $('#m60').disabled = !sixty && !(usbReady && mainLens()?.sixty);
-  $('#m60').title = !usbReady ? 'Needs a USB cable and USB debugging'
+  $('#m60').disabled = !sixty && !cable && !(usbReady && mainLens()?.sixty);
+  $('#m60').title = cable ? '' : !usbReady ? 'Needs a USB cable and USB debugging'
     : mainLens()?.sixty ? '' : lenses === BROWSER_LENSES ? 'The phone cameras are still loading' : 'This phone does not offer 60 fps';
   for (const b of [$('#r720'), $('#r1080')]) {
-    b.disabled = sixty;
-    b.title = sixty ? '60 fps mode always captures 1080p' : '';
+    b.disabled = fastSixty;
+    b.title = fastSixty ? '60 fps mode always captures 1080p' : '';
   }
   const list = $('#lens'), current = currentLens();
   const options = lenses.map(l => l.id + ':' + l.label).join('|');
@@ -214,14 +216,14 @@ function updateControls() {
   }
   $('#lensName').textContent = current?.label || '';
   const uhd = lenses.some(l => l.uhd);
-  $('#r2160').disabled = !(usbReady && uhd);
-  $('#r2160').title = !usbReady ? 'Needs a USB cable and USB debugging' : uhd ? '' : 'This phone does not offer 4K';
+  $('#r2160').disabled = !cable && !(usbReady && uhd);
+  $('#r2160').title = cable ? '' : !usbReady ? 'Needs a USB cable and USB debugging' : uhd ? '' : 'This phone does not offer 4K';
   $('#fastInfo').hidden = !fastMode;
   $('#fastTitle').textContent = sixty ? '60 fps mode'
     : 'USB camera: ' + (current?.label || '') + (H === 2160 ? ' · 4K' : '');
   $('#fastDark').hidden = !sixty;
-  const via = location.hostname === 'localhost' ? 'USB cable' : 'Wi-Fi';
-  $('#sub').textContent = `${via} · ${sixty ? '1080p' : H === 2160 ? '4K' : H + 'p'} · ${sixty ? 60 : 30} fps`;
+  const via = location.hostname === 'localhost' || cable ? 'USB cable' : 'Wi-Fi';
+  $('#sub').textContent = `${via} · ${fastSixty ? '1080p' : H === 2160 ? '4K' : H + 'p'} · ${sixty ? 60 : 30} fps`;
 }
 
 function onLenses(text) {
@@ -256,7 +258,8 @@ function sendText(text) { if (ws?.readyState === 1) ws.send(text); }
 function sendInfo() {
   if (!stream || !video.videoWidth) return;
   const name = facing === 'user' ? 'front camera' : 'back camera';
-  sendText(`info:${name} ${video.videoWidth}×${video.videoHeight}${jpegOnly ? ' · JPEG' : ' · H.264'}`);
+  const fps = Math.round(stream.getVideoTracks()[0]?.getSettings().frameRate || 0);
+  sendText(`info:${name} ${video.videoWidth}×${video.videoHeight}${fps ? ` · ${fps} fps` : ''}${jpegOnly ? ' · JPEG' : ' · H.264'}`);
 }
 
 async function keepAwake() {
@@ -287,9 +290,9 @@ async function startCamera() {
   jpegOnly = !('VideoEncoder' in window) || !('VideoFrame' in window);
   encoderErrors = 0;
   const gen = generation;
-  const size = {width: {ideal: W}, height: {ideal: H}};
+  const size = {width: {ideal: W}, height: {ideal: H}}, fps = captureFps();
   const attempts = [{exact: facing}, {ideal: facing}].flatMap(facingMode =>
-    [{ideal: 30, min: 30}, {ideal: 30}].map(frameRate => ({...size, facingMode, frameRate})));
+    [{ideal: fps, min: fps}, {ideal: fps}].map(frameRate => ({...size, facingMode, frameRate})));
   let s;
   try {
     for (const v of attempts) {
@@ -335,9 +338,12 @@ async function startCamera() {
   else videoFrames(gen);
 }
 
-function encoderConfig(codec, w, h) {
-  return {codec, width: w, height: h, framerate: 30, bitrate: Math.round(w * h * 30 * 0.18),
-    latencyMode: 'realtime', hardwareAcceleration: 'prefer-hardware', avc: {format: 'annexb'}};
+function captureFps() { return cable && cableSixty ? 60 : 30; }
+
+function encoderConfig(codec, w, h, hardwareAcceleration) {
+  const fps = captureFps();
+  return {codec, width: w, height: h, framerate: fps, bitrate: Math.min(Math.round(w * h * fps * 0.18), 40e6),
+    latencyMode: 'realtime', hardwareAcceleration, avc: {format: 'annexb'}};
 }
 
 function onChunk(chunk) {
@@ -365,14 +371,16 @@ function onEncoderError(e, target = encoder) {
 }
 
 async function ensureEncoder(w, h) {
-  const size = w + 'x' + h;
+  const size = w + 'x' + h + '@' + captureFps();
   if (encoder?.state === 'configured' && encoderSize === size) return true;
   if (configuring) return false;
   configuring = true;
   try {
     let config = null;
-    for (const codec of ['avc1.640028', 'avc1.4D0028', 'avc1.42E028']) {
-      const c = encoderConfig(codec, w, h);
+    const level = w * h * captureFps() > 1920 * 1080 * 30 ? '34' : '28';
+    const codecs = ['avc1.6400', 'avc1.4D00', 'avc1.42E0'].map(p => p + level);
+    const candidates = ['prefer-hardware', 'no-preference'].flatMap(a => codecs.map(c => encoderConfig(c, w, h, a)));
+    for (const c of candidates) {
       if ((await VideoEncoder.isConfigSupported(c).catch(() => ({}))).supported) { config = c; break; }
     }
     if (!config) { jpegOnly = true; sendInfo(); return false; }
@@ -552,7 +560,7 @@ function onSize(text) {
   const changed = w !== W || h !== H;
   W = w; H = h;
   updateSize();
-  if (changed && stream && fast !== 'on' && fast !== 'starting' && H !== 2160) startCamera();
+  if (changed && stream && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
 }
 
 function onFast(state, error) {
@@ -720,6 +728,7 @@ function connect() {
     if (data === 'k') { inflight = Math.max(0, inflight - 1); return; }
     if (data === 'key') { needKey = true; return; }
     if (data.startsWith('usb:')) { usbReady = data === 'usb:1'; updateControls(); return; }
+    if (data === 'cable:1') { cable = true; updateControls(); return; }
     if (data.startsWith('fps:')) { computerFps = +data.slice(4); return; }
     if (data.startsWith('size:')) return onSize(data.slice(5));
     if (data.startsWith('lenses:')) return onLenses(data.slice(7));
@@ -778,12 +787,14 @@ $('#trust').onclick = () => {
 };
 $('#m60').onclick = () => {
   if ($('#m60').getAttribute('aria-pressed') === 'true') return;
+  if (cable && fast !== 'on' && fast !== 'starting') { cableSixty = true; updateControls(); startCamera(); return; }
   stopCamera();
   direct = {id: mainLens()?.id, highSpeed: true};
   onFast('starting');
   sendText('mode:60');
 };
 $('#m30').onclick = () => {
+  if (cableSixty && fast !== 'on' && fast !== 'starting') { cableSixty = false; updateControls(); startCamera(); return; }
   if (fast !== 'on' && fast !== 'starting') return;
   status('Switching back to 30 fps…');
   leavingFast = true;
@@ -815,6 +826,7 @@ $('#r720').onclick = () => sendText('res:1280x720');
 $('#r1080').onclick = () => sendText('res:1920x1080');
 $('#r2160').onclick = () => {
   if (H === 2160) return;
+  if (cable) return sendText('res:3840x2160');
   stopCamera();
   const lens = lenses.find(l => l.id === direct?.id && l.uhd) || lenses.find(l => l.kind === 'm' && l.uhd);
   direct = {id: lens?.id, highSpeed: false};

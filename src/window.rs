@@ -165,6 +165,7 @@ impl App {
             (Fast::Starting | Fast::On, _, _) => "Akuku — starting the USB camera…".to_string(),
             (_, Link::Usb, true) => "Akuku — USB".to_string(),
             (_, Link::Wifi, true) => "Akuku — Wi-Fi".to_string(),
+            (_, Link::Cable, true) => "Akuku — iPhone cable".to_string(),
             _ if self.iphone.is_some() => "Akuku — iPhone hotspot: scan the code with the iPhone".into(),
             _ => match s.usb() {
                 UsbState::NoDebugging => {
@@ -197,10 +198,10 @@ impl App {
         let fast = s.fast();
         let (title, note) = match (&fast, s.link(), s.usb()) {
             (Fast::Starting | Fast::On, _, _) => ("Starting the USB camera…", None),
-            (Fast::Failed(e), Link::Usb | Link::Wifi, _) => {
+            (Fast::Failed(e), Link::Usb | Link::Wifi | Link::Cable, _) => {
                 ("Phone connected", Some((format!("USB camera unavailable: {e}"), WARN)))
             }
-            (_, Link::Usb | Link::Wifi, _) => {
+            (_, Link::Usb | Link::Wifi | Link::Cable, _) => {
                 ("Phone connected", Some(("Waiting for video. Turn the camera on in the phone page.".into(), MINT)))
             }
             _ if self.iphone.is_some() => {
@@ -266,6 +267,7 @@ impl App {
         let link = match (s.fast(), s.link()) {
             (Fast::On, _) => "USB camera",
             (_, Link::Wifi) => "Wi-Fi",
+            (_, Link::Cable) => "iPhone cable",
             _ => "USB",
         };
         let mut key = link.to_string();

@@ -23,7 +23,27 @@ waitlog '^iPhone: Personal Hotspot found' || fail "hotspot not found within 5 s"
 grep -A1 '^iPhone: Personal Hotspot found' "$RUN/akuku.log" | grep -q 'd=172\.20\.10\.2:8443' && pass "iPhone link uses the hotspot address" || fail "iPhone link address"
 sleep 2
 "$V" window
-AKUKU_VERIFY_LINK=iphone "$V" phone || { "$V" cleanup; exit 1; }
+AKUKU_VERIFY_LINK=iphone AKUKU_VERIFY_FAKE_CAMERA=fps=60 "$V" phone || { "$V" cleanup; exit 1; }
+probe='(() => { const v = document.querySelector("video"), t = v.srcObject?.getVideoTracks()[0];
+  return [v.videoWidth, v.videoHeight, Math.round(t?.getSettings().frameRate || 0),
+   +(document.querySelector("#stats").textContent.match(/computer: (\d+)/) || [0, 0])[1],
+   document.querySelector("#sub").textContent + " · " + (document.querySelector("#stats").textContent.match(/[\d.]+ Mb\/s/) || [""])[0]].join(" "); })()'
+mode() {
+  local label=$1 button=$2 width=$3 fps=$4 w h cam got sub
+  [[ -n $button ]] && "$V" eval "document.querySelector('$button').click()" >/dev/null
+  for _ in $(seq 20); do
+    sleep 1
+    read -r w h cam got sub <<< "$("$V" eval "$probe" | jq -r .)"
+    (( w >= width && got >= fps )) && { pass "$label: camera ${w}x${h} at $cam fps, computer $got fps, page \"$sub\""; return; }
+  done
+  fail "$label: camera ${w}x${h} at $cam fps, computer $got fps, page \"$sub\""
+}
+mode "cable 1080p30" "#r1080" 1920 20
+"$V" eval 'document.querySelector("#sub").textContent' | grep -q 'USB cable' && pass "phone page shows the USB cable link" || fail "phone page link label"
+mode "cable 1080p60" "#m60" 1920 50
+"$V" shot cable-1080p60.png >/dev/null
+mode "cable 4K60" "#r2160" 3840 40
+"$V" shot cable-4k.png >/dev/null
 ip link del iphone0
 waitlog '^iPhone: Personal Hotspot gone' && pass "hotspot gone after unplug" || fail "hotspot still shown after unplug"
 "$V" cleanup

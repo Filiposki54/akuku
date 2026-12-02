@@ -10,6 +10,7 @@ pub enum Link {
     None,
     Usb,
     Wifi,
+    Cable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
