@@ -131,6 +131,7 @@ impl ActiveLink {
 pub struct Shared {
     pub token: String,
     pub wifi_url: Option<String>,
+    iphone_url: Mutex<Option<String>>,
     queue: Mutex<Queue>,
     wake: Condvar,
     active: Mutex<ActiveLink>,
@@ -158,6 +159,7 @@ impl Shared {
         Shared {
             token,
             wifi_url,
+            iphone_url: Mutex::new(None),
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
             active: Mutex::new(ActiveLink::default()),
@@ -255,6 +257,14 @@ impl Shared {
     pub fn set_usb(&self, state: UsbState, serial: Option<String>) {
         *self.usb.lock().unwrap() = state;
         *self.usb_serial.lock().unwrap() = serial;
+    }
+
+    pub fn set_iphone_url(&self, url: Option<String>) {
+        *self.iphone_url.lock().unwrap() = url;
+    }
+
+    pub fn iphone_url(&self) -> Option<String> {
+        self.iphone_url.lock().unwrap().clone()
     }
 
     pub fn usb(&self) -> UsbState {

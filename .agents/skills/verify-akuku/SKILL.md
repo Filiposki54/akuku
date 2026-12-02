@@ -70,5 +70,6 @@ It stops the Chromium and Akuku process groups this run started (from their `.pi
 ## Not covered
 
 - USB (adb and scrcpy) needs a real phone. Use `--no-usb` here and ask the maintainer to test USB with their phone.
+- iPhone over USB needs a real iPhone. `iphone.sh` simulates its Personal Hotspot link in a network namespace. See `features/iphone-hotspot.md`.
 - The published GitHub Pages copy of the phone page changes only after a merge. After a merge that changes `src/phone.html`, check that the commit's `pages` run succeeded.
 - Windows runs only in the maintainer's VM: `packaging/test-windows.sh`. See AGENTS.md.

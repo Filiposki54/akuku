@@ -34,10 +34,18 @@ struct Qr {
     dark: Vec<bool>,
 }
 
+impl Qr {
+    fn new(url: &str) -> Option<Qr> {
+        let code = qrcode::QrCode::new(url).ok()?;
+        Some(Qr { size: code.width(), dark: code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect() })
+    }
+}
+
 struct App {
     shared: Arc<Shared>,
     window: Option<(Rc<Window>, Surface)>,
     qr: Option<Qr>,
+    iphone: Option<(String, Qr)>,
     title: String,
     activity: Instant,
     overlay_key: String,
@@ -135,11 +143,15 @@ fn layout_rows(rows: &[Row], width: f32, scale: f32) -> (Placed, f32, f32) {
 
 impl App {
     fn new(shared: Arc<Shared>) -> Self {
-        let qr = shared.wifi_url.as_deref().and_then(|url| qrcode::QrCode::new(url).ok()).map(|code| Qr {
-            size: code.width(),
-            dark: code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect(),
-        });
-        App { shared, window: None, qr, title: String::new(), activity: Instant::now(), overlay_key: String::new() }
+        let qr = shared.wifi_url.as_deref().and_then(Qr::new);
+        App { shared, window: None, qr, iphone: None, title: String::new(), activity: Instant::now(), overlay_key: String::new() }
+    }
+
+    fn sync_iphone(&mut self) {
+        let url = self.shared.iphone_url();
+        if url.as_deref() != self.iphone.as_ref().map(|(u, _)| u.as_str()) {
+            self.iphone = url.and_then(|u| Qr::new(&u).map(|qr| (u, qr)));
+        }
     }
 
     fn status(&self) -> String {
@@ -159,6 +171,7 @@ impl App {
                 }
                 UsbState::Unauthorized => "Akuku — confirm USB debugging on the phone".into(),
                 UsbState::Ready => "Akuku — phone on USB, turn the camera on".into(),
+                UsbState::Absent if self.iphone.is_some() => "Akuku — iPhone hotspot: scan the code with the iPhone".into(),
                 UsbState::Absent if self.qr.is_some() => {
                     "Akuku — scan the code or plug in USB".into()
                 }
@@ -200,6 +213,9 @@ impl App {
             (_, _, UsbState::Ready) => {
                 ("Phone plugged in", Some(("Turn the camera on in the page that opened on the phone.".into(), MINT)))
             }
+            (_, _, UsbState::Absent) if self.iphone.is_some() => {
+                ("iPhone on Personal Hotspot", Some(("Scan this code with the iPhone camera.".into(), MINT)))
+            }
             (Fast::Failed(e), _, _) => ("Connect your phone", Some((format!("USB camera unavailable: {e}"), WARN))),
             _ => ("Connect your phone", None),
         };
@@ -207,14 +223,15 @@ impl App {
         if let Some((text, color)) = note {
             rows.push(Row::new(text, 17.0 * scale, color, 6.0 * scale));
         }
-        if !matches!(fast, Fast::Starting | Fast::On) {
+        if !matches!(fast, Fast::Starting | Fast::On) && self.iphone.is_none() {
             let step = |label, text: &str, first| Row {
                 label: Some(label),
                 ..Row::new(text, 16.0 * scale, MUTED, if first { 22.0 * scale } else { 6.0 * scale })
             };
             let usb = s.usb() == UsbState::Absent && s.link() == Link::None;
             if usb {
-                rows.push(step("USB", "plug in a cable, the camera page opens on the phone by itself", true));
+                rows.push(step("USB", "plug in an Android phone, the camera page opens by itself", true));
+                rows.push(step("iPhone", "turn on Personal Hotspot, then plug in a cable", false));
             }
             if self.qr.is_some() {
                 rows.push(step("Wi-Fi", "scan the code with your phone camera (same network)", !usb));
@@ -299,13 +316,15 @@ impl App {
             None => {
                 self.overlay_key.clear();
                 buffer.fill(BACKGROUND);
-                draw_idle(&mut Canvas { buf: &mut buffer, w: dw, h: dh }, scale, self.qr.as_ref(), &idle);
+                let qr = self.iphone.as_ref().map(|(_, qr)| qr).or(self.qr.as_ref());
+                draw_idle(&mut Canvas { buf: &mut buffer, w: dw, h: dh }, scale, qr, &idle);
             }
         }
         let _ = buffer.present();
     }
 
     fn refresh(&mut self) {
+        self.sync_iphone();
         let title = self.status();
         if let Some((window, _)) = &self.window {
             if title != self.title {
@@ -444,7 +463,7 @@ mod tests {
         let shared = Arc::new(Shared::new("code".into(), Some("https://192.168.1.20:8443/#t=0123456789abcdef".into())));
         #[cfg(target_os = "linux")]
         shared.set_camera_device(Some("/dev/video10".into()));
-        let app = App::new(shared.clone());
+        let mut app = App::new(shared.clone());
         for (name, usb, w, h) in [
             ("idle-wide", UsbState::Absent, 960, 540),
             ("idle-tall", UsbState::Absent, 917, 1032),
@@ -453,9 +472,16 @@ mod tests {
         ] {
             shared.set_usb(usb, None);
             let mut buf = vec![BACKGROUND; w * h];
-            draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.qr.as_ref(), &app.idle_rows(1.0));
+            draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.iphone.as_ref().map(|(_, qr)| qr).or(app.qr.as_ref()), &app.idle_rows(1.0));
             save(name, &buf, w, h);
         }
+        shared.set_usb(UsbState::Absent, None);
+        shared.set_iphone_url(Some("https://filiposki54.github.io/akuku/cam/#t=0123456789abcdef&d=172.20.10.2:8443".into()));
+        app.sync_iphone();
+        let (w, h) = (960, 540);
+        let mut buf = vec![BACKGROUND; w * h];
+        draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.iphone.as_ref().map(|(_, qr)| qr).or(app.qr.as_ref()), &app.idle_rows(1.0));
+        save("iphone-hotspot", &buf, w, h);
         shared.connect(Link::Usb);
         shared.set_fps(30);
         shared.set_camera(Some("back camera 1920×1080 · H.264".into()));

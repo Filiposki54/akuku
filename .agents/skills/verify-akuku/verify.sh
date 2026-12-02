@@ -54,8 +54,13 @@ doctor() {
 phone() {
   doctor >/dev/null || exit 1
   local frag chrome_pid
-  frag=$(grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1)
-  setsid "$CHROMIUM" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run --no-default-browser-check \
+  case ${AKUKU_VERIFY_LINK:-wifi} in
+    iphone) frag=$(grep -A1 '^iPhone: Personal Hotspot found' "$RUN/akuku.log" | grep -o '#t=[^ ]*' | tail -1) ;;
+    *) frag=$(grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1) ;;
+  esac
+  [[ -n $frag ]] || fail "no ${AKUKU_VERIFY_LINK:-wifi} link in akuku.log"
+  local sandbox=(); [[ $(id -u) == 0 ]] && sandbox=(--no-sandbox)
+  setsid "$CHROMIUM" "${sandbox[@]}" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run --no-default-browser-check \
     --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
     --disable-features=LocalNetworkAccessChecks --window-size=412,860 "file://$RUN/cam/index.html$frag" \
     > "$RUN/chrome.log" 2>&1 &

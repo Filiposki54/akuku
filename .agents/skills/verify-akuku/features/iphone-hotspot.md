@@ -1,0 +1,21 @@
+# iPhone over USB
+
+An iPhone has no `adb`. With Personal Hotspot on and a USB cable, the iPhone keeps 172.20.10.1 and gives the computer an address in 172.20.10.0/28. Akuku looks for that address every second. When it finds one, the window shows a code with that address and Akuku prints `iPhone: Personal Hotspot found` with the link. The phone page then streams over the cable.
+
+## How to get to it (user POV)
+
+- On the iPhone, turn on Settings, Personal Hotspot, Allow Others to Join.
+- Plug the iPhone in and tap Trust.
+- Scan the code in the Akuku window with the iPhone camera.
+
+## Driving it with iphone.sh
+
+```
+.agents/skills/verify-akuku/iphone.sh
+```
+
+It runs `verify.sh` in a private network namespace (`unshare -rn`), so it needs no root and does not touch the computer's network. It adds a dummy Wi-Fi link, launches Akuku, then adds a dummy link with 172.20.10.2 as the iPhone hotspot. It passes when Akuku prints the hotspot link, the phone page streams over that link (`AKUKU_VERIFY_LINK=iphone verify.sh phone`), and Akuku reports the hotspot gone after the link is removed. `window.png` shows the iPhone code.
+
+## Not covered
+
+- A real iPhone, the `ipheth` driver and the iPhone's Trust prompt. Ask the maintainer to test with their iPhone.
