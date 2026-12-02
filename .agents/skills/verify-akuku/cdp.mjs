@@ -1,18 +1,49 @@
 import { writeFileSync } from 'node:fs';
 
-export async function phoneTab(port) {
-  for (let i = 0; i < 40; i++) {
-    const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => []);
-    const tab = list.find((t) => t.type === 'page' && t.url.includes('/cam/index.html'));
-    if (tab) return connect(tab.webSocketDebuggerUrl);
+function isAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === 'EPERM';
+  }
+}
+
+export async function phoneTab(port, { timeoutMs = 30_000, pid } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let cdpReachable = false;
+  let lastPages = [];
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(2_000) });
+      if (res.ok) {
+        cdpReachable = true;
+        const list = await res.json();
+        lastPages = list.filter((t) => t.type === 'page').map((t) => (t.url ? t.url.split('#')[0] : '(empty)'));
+        const tab = list.find((t) => t.type === 'page' && t.url.includes('/cam/index.html'));
+        if (tab) return connect(tab.webSocketDebuggerUrl);
+      }
+    } catch {
+      // Chromium may still be binding the remote debugging port.
+    }
+    if (!isAlive(pid)) {
+      throw new Error('chromium exited before opening phone page');
+    }
     await new Promise((r) => setTimeout(r, 250));
   }
-  throw new Error('no phone page tab in chromium');
+  const detail = cdpReachable
+    ? `tabs: ${lastPages.length ? lastPages.join(', ') : 'none'}`
+    : 'cdp port unreachable';
+  throw new Error(`no phone page tab in chromium within ${Math.round(timeoutMs / 1000)}s (${detail})`);
 }
 
 async function connect(url) {
   const ws = new WebSocket(url);
-  await new Promise((r) => ws.addEventListener('open', r));
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', (e) => reject(new Error(e.message || 'cdp websocket error')), { once: true });
+  });
   let id = 0;
   const pending = new Map();
   ws.addEventListener('message', (e) => {
