@@ -200,11 +200,14 @@ impl App {
 
     fn close(&mut self) {
         if let Some((window, _)) = self.window.take() {
-            self.placement = Placement {
-                size: Some(window.inner_size()),
-                position: window.outer_position().ok(),
-                fullscreen: window.fullscreen().is_some(),
-            };
+            let size = window.inner_size();
+            if !window.is_minimized().unwrap_or(false) && size.width > 0 && size.height > 0 {
+                self.placement = Placement {
+                    size: Some(size),
+                    position: window.outer_position().ok(),
+                    fullscreen: window.fullscreen().is_some(),
+                };
+            }
         }
         self.visible = false;
     }
