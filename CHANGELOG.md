@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to Akuku, newest first. Versions are `0.MINOR.PATCH`: a new feature bumps MINOR,
+a fix-only release bumps PATCH.
+
+## v0.5.1 (2026-12-02)
+
+- Windows: the installer now registers the DirectShow camera machine-wide in `HKLM` with `FilterData`
+  (64-bit and 32-bit filters), so elevated apps and apps that require `FilterData` see Akuku. If the
+  elevated step is declined, it still falls back to the previous per-user `HKCU` registration. (#31)
+
+## v0.5.0 (2026-12-02)
+
+- Windows 11: a Media Foundation virtual camera named Akuku, so the Windows Camera app and other Store
+  apps list it next to the DirectShow camera. (#19, #28)
+
+## v0.4.0 (2026-12-02)
+
+- Windows: a 32-bit Akuku camera (`akuku-camera32.dll`), so 32-bit apps such as the 32-bit Discord list
+  it. (#20)
+- Windows: the camera now works in more Windows apps. (#23)
+- Linux: the camera is reliable in Chrome, Firefox and call apps. (#22)
+- Soundness fixes in the Windows camera: COM use-after-free, seqlock UB and deadlocks removed. (#25)
+- Hardening pass over pairing, WebRTC, the HTTP/WebSocket server, TLS, runtime decoding, the Linux
+  sinks, the installers and the privacy guards. (#26, #27)
+- New documentation: the camera compatibility matrix and troubleshooting guide. (#21)
+
+## v0.3.0 (2026-11-30)
+
+- Windows: a built-in Akuku virtual camera — no OBS needed in calls. (#17)
+- `--help` and `--version` flags. (#16)
+
+## v0.2.0 (2026-11-30)
+
+- One-step install on Windows (`AkukuSetup.exe`) and Linux (`install.sh` from the site); paste the Linux
+  command again to update. (#6, #12)
+- Phone page: retries H.264 after a camera restart, reports a broken pairing link, and the phone status
+  no longer gets stuck or overwritten. (#8, #9)
+- USB: the 60 fps and quality buttons appear only when the connected phone supports them. (#7)
+- Fixed switching back to the main camera and a tab holding the camera. (#1)
+
+## v0.1.0 (2026-11-29)
+
+- Initial release: your phone as a webcam over your own Wi-Fi — scan a QR code, no app, account or
+  cable on the phone. Video goes directly from phone to computer, encrypted.
+- Preview window on Linux and Windows; on Linux a built-in `v4l2loopback` camera named Akuku and the
+  phone as a microphone (PipeWire).
+- USB cable mode on Android via `adb` + `scrcpy`: 60 fps, 4K and extra lenses where the phone supports
+  them.

@@ -5,14 +5,17 @@
 No app on the phone, no account, no cable. The video goes straight from the phone to your
 computer over your own Wi-Fi.
 
-> Early test version. Works on Linux; on Windows 11 tested only in a virtual machine; macOS is untested.
+> Early test version. Works on Linux and Windows; macOS is untested. Windows is covered by CI on the
+> Windows 10 and Windows 11 camera stacks, plus manual tests in a Windows 11 VM.
 
 ## Install
 
 **Windows:** download **[AkukuSetup.exe](../../releases/latest/download/AkukuSetup.exe)** and open it.
 Akuku is not signed yet, so Windows may show a blue “Windows protected your PC” box: click
 *More info*, then *Run anyway*. When the firewall asks, click *Allow*. The installer adds Akuku to the
-Start menu and the desktop, and offers to install OBS Studio, which Windows needs to use Akuku in calls.
+Start menu and the desktop and registers the built-in **Akuku** camera: 64-bit and 32-bit DirectShow
+filters machine-wide, and on Windows 11 also a Media Foundation camera for the Camera app and Store
+apps. No OBS or any other helper is needed.
 
 **Linux:** paste this in a terminal. It asks for your password once, to add the webcam driver.
 Paste it again later to update.
@@ -27,7 +30,7 @@ and allow the camera.
 | | Linux | Windows | macOS |
 | --- | --- | --- | --- |
 | Preview window | ✅ | ✅ | untested |
-| Webcam in Discord, Meet, OBS | ✅ built in | with OBS Virtual Camera (the installer offers it) | with OBS |
+| Webcam in Discord, Meet, OBS | ✅ built in | ✅ built in (registered by the installer: DirectShow for 64-bit and 32-bit apps, Media Foundation on Windows 11) | untested (no built-in camera yet) |
 | Phone as a microphone | ✅ | — | — |
 | Wi-Fi, no cable | ✅ | ✅ (tested with a simulated phone) | untested |
 | USB cable, 60 fps and 4K (Android) | ✅ | needs adb + scrcpy, untested | untested |
@@ -36,7 +39,7 @@ and allow the camera.
 Developed and tested with Chrome on Android. Other phones and browsers may work but are untested.
 
 Which video apps see the Akuku camera, and what to do when one does not:
-[camera compatibility](docs/camera-compatibility.md).
+[camera compatibility](docs/camera-compatibility.md). Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Private by design
 
@@ -63,6 +66,9 @@ that name. The phone microphone needs PipeWire with `pactl`; the USB cable needs
 ```
 akuku [--size 1920x1080] [--no-window] [--no-usb] [--ip ADDRESS] [--device /dev/videoN]
 ```
+
+`--no-window` and `--device` exist on Linux only; on Windows the options are `--size`, `--ip` and
+`--no-usb`. `-h`/`--help` and `-V`/`--version` work on every platform.
 
 `F` or `F11` toggles full screen. The pairing code and certificates are stored in
 `~/.local/state/akuku` (Windows: `%LOCALAPPDATA%\akuku`, macOS: `~/Library/Application Support/akuku`).
