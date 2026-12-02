@@ -154,6 +154,7 @@ pub struct Shared {
     direct: Mutex<Option<Direct>>,
     generation: AtomicU64,
     screen_angle: AtomicU32,
+    update: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -183,6 +184,7 @@ impl Shared {
             direct: Mutex::new(None),
             generation: AtomicU64::new(0),
             screen_angle: AtomicU32::new(0),
+            update: Mutex::new(None),
         }
     }
 
@@ -300,6 +302,15 @@ impl Shared {
 
     pub fn frame(&self) -> Option<Arc<Frame>> {
         self.frame.lock().unwrap().clone()
+    }
+
+    /// Records the newer release version found by the update check.
+    pub fn set_update(&self, version: Option<String>) {
+        *self.update.lock().unwrap() = version;
+    }
+
+    pub fn update(&self) -> Option<String> {
+        self.update.lock().unwrap().clone()
     }
 
     pub fn set_camera(&self, info: Option<String>) {

@@ -16,6 +16,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::draw::{self, Canvas};
 use crate::shared::{Fast, Link, Shared, UsbState};
 use crate::tray::{self, Step, Tray};
+use crate::update::UpdateCheck;
 
 const BACKGROUND: u32 = 0x17_18_20;
 const TEXT: u32 = 0xe6_e4_ee;
@@ -374,6 +375,7 @@ impl App {
         let Some((window, _)) = &self.window else { return };
         let scale = window.scale_factor() as f32;
         let idle = if frame.is_none() { self.idle_rows(scale) } else { Vec::new() };
+        let banner = self.shared.update().map(|v| UpdateCheck::banner(&v));
         let overlay = (cfg!(target_os = "linux") && frame.is_some()).then(|| self.overlay_text());
         let since = self.activity.elapsed();
         let Some((window, surface)) = self.window.as_mut() else { return };
@@ -403,7 +405,8 @@ impl App {
                 self.overlay_key.clear();
                 buffer.fill(BACKGROUND);
                 let qr = self.iphone.as_ref().map(|(_, qr)| qr).or(self.qr.as_ref());
-                draw_idle(&mut Canvas { buf: &mut buffer, w: dw, h: dh }, scale, qr, &idle);
+                let mut canvas = Canvas { buf: &mut buffer, w: dw, h: dh };
+                draw_idle(&mut canvas, scale, qr, &idle, banner.as_deref());
             }
         }
         let _ = buffer.present();
@@ -427,11 +430,7 @@ fn draw_overlay(c: &mut Canvas, scale: f32, text: &str, alpha: f32) {
     let size = 15.0 * scale;
     let (pad, dot) = (14.0 * scale, 5.0 * scale);
     let max_text = c.w as f32 - 2.0 * 16.0 * scale - 2.0 * pad - 4.0 * dot;
-    let mut text = text.to_string();
-    while draw::measure(&fonts.regular, size, &text) > max_text && text.chars().count() > 1 {
-        text.pop();
-        text = format!("{}…", text.trim_end_matches('…').trim_end());
-    }
+    let text = draw::ellipsize(&fonts.regular, size, text, max_text);
     let width = 2.0 * pad + 2.0 * dot + 10.0 * scale + draw::measure(&fonts.regular, size, &text);
     let height = 36.0 * scale;
     let (x, y) = (16.0 * scale, c.h as f32 - 16.0 * scale - height);
@@ -441,8 +440,30 @@ fn draw_overlay(c: &mut Canvas, scale: f32, text: &str, alpha: f32) {
     c.text(&fonts.regular, size, x + pad + 2.0 * dot + 10.0 * scale, baseline, (TEXT, alpha), &text);
 }
 
-fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, rows: &[Row]) {
-    let (dw, dh) = (c.w as f32, c.h as f32);
+/// A quiet notice centred at the bottom of the window. Returns the height it takes,
+/// with its margins, so the content above can leave room for it.
+fn draw_banner(c: &mut Canvas, scale: f32, text: &str) -> f32 {
+    let fonts = draw::fonts();
+    let size = 14.0 * scale;
+    let (pad, edge, dot) = (14.0 * scale, 16.0 * scale, 4.0 * scale);
+    let height = 32.0 * scale;
+    let max_text = c.w as f32 - 2.0 * edge - 2.0 * pad - 2.0 * dot - 10.0 * scale;
+    if max_text < 40.0 * scale || (c.h as f32) < 6.0 * height {
+        return 0.0;
+    }
+    let text = draw::ellipsize(&fonts.regular, size, text, max_text);
+    let width = 2.0 * pad + 2.0 * dot + 10.0 * scale + draw::measure(&fonts.regular, size, &text);
+    let (x, y) = ((c.w as f32 - width) / 2.0, c.h as f32 - edge - height);
+    c.round_rect(x, y, width, height, height / 2.0, (MINT, 0.12));
+    c.circle(x + pad + dot, y + height / 2.0, dot, (MINT, 1.0));
+    let baseline = y + height / 2.0 + size * 0.36;
+    c.text(&fonts.regular, size, x + pad + 2.0 * dot + 10.0 * scale, baseline, (MINT, 1.0), &text);
+    height + 2.0 * edge
+}
+
+fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, rows: &[Row], banner: Option<&str>) {
+    let reserved = banner.map_or(0.0, |text| draw_banner(c, scale, text));
+    let (dw, dh) = (c.w as f32, c.h as f32 - reserved);
     let margin = 32.0 * scale;
     let gap = 48.0 * scale;
     let wide = qr.is_some() && dw >= dh * 1.1;
@@ -551,7 +572,15 @@ mod tests {
         ] {
             shared.set_usb(usb, None);
             let mut buf = vec![BACKGROUND; w * h];
-            draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.iphone.as_ref().map(|(_, qr)| qr).or(app.qr.as_ref()), &app.idle_rows(1.0));
+            draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.iphone.as_ref().map(|(_, qr)| qr).or(app.qr.as_ref()), &app.idle_rows(1.0), None);
+            save(name, &buf, w, h);
+        }
+        shared.set_usb(UsbState::Absent, None);
+        let banner = UpdateCheck::banner("0.6.0");
+        for (name, w, h) in [("update-wide", 960, 540), ("update-tall", 917, 1032), ("update-small", 480, 360)] {
+            let mut buf = vec![BACKGROUND; w * h];
+            let mut canvas = Canvas { buf: &mut buf, w, h };
+            draw_idle(&mut canvas, 1.0, app.qr.as_ref(), &app.idle_rows(1.0), Some(&banner));
             save(name, &buf, w, h);
         }
         shared.set_usb(UsbState::Absent, None);
@@ -559,7 +588,7 @@ mod tests {
         app.sync_iphone();
         let (w, h) = (960, 540);
         let mut buf = vec![BACKGROUND; w * h];
-        draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.iphone.as_ref().map(|(_, qr)| qr).or(app.qr.as_ref()), &app.idle_rows(1.0));
+        draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.iphone.as_ref().map(|(_, qr)| qr).or(app.qr.as_ref()), &app.idle_rows(1.0), None);
         save("iphone-hotspot", &buf, w, h);
         shared.connect(Link::Usb);
         shared.set_fps(30);

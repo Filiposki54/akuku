@@ -21,6 +21,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 softbuffer = "0.4.8"
 str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+webpki-roots = "1.0.12"
 winit = "0.30.13"
 zune-core = "0.5.3"
 zune-jpeg = "0.5.15"

@@ -1,0 +1,68 @@
+name: Bug report
+description: Something in Akuku does not work the way it should.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: I opened Akuku, paired my phone, then opened Discord and...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Akuku version
+      description: Output of `akuku --version` or the release tag.
+      placeholder: v0.5.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Computer OS
+      options:
+        - Linux
+        - Windows 11
+        - Windows 10
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: phone-browser
+    attributes:
+      label: Phone & browser
+      description: Phone model and the browser you opened the Akuku page in.
+      placeholder: iPhone 15 Pro / Safari, Pixel 8 / Chrome
+    validations:
+      required: false
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection type
+      options:
+        - Wi-Fi
+        - USB cable
+        - Both / N/A
+    validations:
+      required: false
+  - type: input
+    id: app
+    attributes:
+      label: App where the camera is used
+      description: The app you expected to see the Akuku camera in.
+      placeholder: Discord, Chrome / Google Meet, OBS, Zoom, Windows Camera
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: Paste app logs or describe a screenshot. Do not paste pairing links, tokens, LAN IPs, or certificate fingerprints.
+      placeholder: Paste logs here, or describe what a screenshot would show.
+      render: shell
+    validations:
+      required: false

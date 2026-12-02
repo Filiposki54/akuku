@@ -18,6 +18,8 @@ jobs:
       - run: pacman -Syu --noconfirm --needed base-devel git rust clang ffmpeg
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: cargo test --release --locked
+      # Arch's rust package ships cargo-clippy and clippy-driver in /usr/bin.
+      - run: cargo clippy --release --locked --all-targets -- -D warnings
 
   macos:
     runs-on: macos-latest
