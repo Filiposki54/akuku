@@ -15,7 +15,7 @@ body:
     id: version
     attributes:
       label: Akuku version
-      description: The version from the app's About dialog or the release tag.
+      description: Output of `akuku --version` or the release tag.
       placeholder: v0.5.1
     validations:
       required: true
@@ -61,7 +61,8 @@ body:
     id: logs
     attributes:
       label: Logs or screenshots (optional)
-      description: Paste app logs or describe a screenshot. Do not paste pairing links or tokens — they contain secrets.
+      description: Paste app logs or describe a screenshot. Do not paste pairing links, tokens, LAN IPs, or certificate fingerprints.
       placeholder: Paste logs here, or describe what a screenshot would show.
+      render: shell
     validations:
       required: false
