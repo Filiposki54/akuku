@@ -63,7 +63,10 @@ that name. The phone microphone needs PipeWire with `pactl`; the USB cable needs
 akuku [--size 1920x1080] [--no-window] [--no-usb] [--ip ADDRESS] [--device /dev/videoN]
 ```
 
-`F` or `F11` toggles full screen. The pairing code and certificates are stored in
+`F` or `F11` toggles full screen. On Linux and Windows Akuku also adds a tray icon: click it, or
+choose *Show / Hide Window*, to hide the preview during a call while the camera keeps running, and
+choose *Quit* to stop. On Linux the tray needs a panel with StatusNotifierItem support (KDE, waybar,
+GNOME with the AppIndicator extension); without one Akuku runs as before. The pairing code and certificates are stored in
 `~/.local/state/akuku` (Windows: `%LOCALAPPDATA%\akuku`, macOS: `~/Library/Application Support/akuku`).
 
 ## USB

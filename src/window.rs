@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use ab_glyph::FontRef;
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
@@ -15,6 +15,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::draw::{self, Canvas};
 use crate::shared::{Fast, Link, Shared, UsbState};
+use crate::tray::{self, Step, Tray};
 
 const BACKGROUND: u32 = 0x17_18_20;
 const TEXT: u32 = 0xe6_e4_ee;
@@ -34,21 +35,42 @@ struct Qr {
     dark: Vec<bool>,
 }
 
+/// Events sent to the window's loop from other threads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserEvent {
+    /// New state or a new frame to show.
+    Refresh,
+    Tray(tray::Command),
+}
+
+/// Where the window was when the tray hid it, to reopen it the same way. Hiding closes the window,
+/// because Wayland has no way to hide one and keep it.
+#[derive(Default)]
+struct Placement {
+    size: Option<PhysicalSize<u32>>,
+    position: Option<PhysicalPosition<i32>>,
+    fullscreen: bool,
+}
+
 struct App {
     shared: Arc<Shared>,
     window: Option<(Rc<Window>, Surface)>,
+    visible: bool,
+    placement: Placement,
     qr: Option<Qr>,
     title: String,
     activity: Instant,
     overlay_key: String,
 }
 
-pub fn event_loop() -> EventLoop<()> {
+pub fn event_loop() -> EventLoop<UserEvent> {
     EventLoop::with_user_event().build().expect("could not create the window")
 }
 
-pub fn run(event_loop: EventLoop<()>, shared: Arc<Shared>) {
+pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
+    let tray = Tray::start(event_loop.create_proxy());
     event_loop.run_app(&mut App::new(shared)).expect("window error");
+    drop(tray);
 }
 
 fn blit(src: &[u32], sw: usize, sh: usize, dst: &mut [u32], dw: usize, dh: usize) {
@@ -139,7 +161,65 @@ impl App {
             size: code.width(),
             dark: code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect(),
         });
-        App { shared, window: None, qr, title: String::new(), activity: Instant::now(), overlay_key: String::new() }
+        App {
+            shared,
+            window: None,
+            visible: true,
+            placement: Placement::default(),
+            qr,
+            title: String::new(),
+            activity: Instant::now(),
+            overlay_key: String::new(),
+        }
+    }
+
+    fn open(&mut self, event_loop: &ActiveEventLoop) {
+        let p = &self.placement;
+        let mut attrs = Window::default_attributes().with_title("Akuku");
+        attrs = match p.size {
+            Some(size) => attrs.with_inner_size(size),
+            None => attrs.with_inner_size(LogicalSize::new(960.0, 540.0)),
+        };
+        if let Some(position) = p.position {
+            attrs = attrs.with_position(position);
+        }
+        if p.fullscreen {
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        #[cfg(target_os = "linux")]
+        let attrs = attrs.with_name("akuku", "akuku");
+        let window = Rc::new(event_loop.create_window(attrs).expect("could not open the window"));
+        let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
+        let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer");
+        self.window = Some((window, surface));
+        self.visible = true;
+        // The title is set again for the new window.
+        self.title.clear();
+        self.refresh();
+    }
+
+    fn close(&mut self) {
+        if let Some((window, _)) = self.window.take() {
+            self.placement = Placement {
+                size: Some(window.inner_size()),
+                position: window.outer_position().ok(),
+                fullscreen: window.fullscreen().is_some(),
+            };
+        }
+        self.visible = false;
+    }
+
+    fn tray(&mut self, event_loop: &ActiveEventLoop, command: tray::Command) {
+        match command.step(self.visible) {
+            Step::Open => self.open(event_loop),
+            Step::Close => self.close(),
+            Step::Focus => {
+                if let Some((window, _)) = &self.window {
+                    window.focus_window();
+                }
+            }
+            Step::Exit => event_loop.exit(),
+        }
     }
 
     fn status(&self) -> String {
@@ -365,25 +445,18 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, rows: &[Row]) {
     }
 }
 
-impl ApplicationHandler<()> for App {
+impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
+        if self.visible && self.window.is_none() {
+            self.open(event_loop);
         }
-        let attrs = Window::default_attributes()
-            .with_title("Akuku")
-            .with_inner_size(LogicalSize::new(960.0, 540.0));
-        #[cfg(target_os = "linux")]
-        let attrs = attrs.with_name("akuku", "akuku");
-        let window = Rc::new(event_loop.create_window(attrs).expect("could not open the window"));
-        let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
-        let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer");
-        self.window = Some((window, surface));
-        self.refresh();
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
-        self.refresh();
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Refresh => self.refresh(),
+            UserEvent::Tray(command) => self.tray(event_loop, command),
+        }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

@@ -16,6 +16,7 @@ mod setup;
 mod shared;
 mod sink;
 mod tools;
+mod tray;
 mod window;
 
 use std::sync::Arc;
@@ -229,7 +230,7 @@ fn main() {
         let event_loop = window::event_loop();
         let proxy = event_loop.create_proxy();
         let notify: output::Notify = Box::new(move || {
-            let _ = proxy.send_event(());
+            let _ = proxy.send_event(window::UserEvent::Refresh);
         });
         {
             let shared = shared.clone();
