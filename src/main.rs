@@ -63,6 +63,7 @@ const USAGE: &str = "Usage: akuku [options]\n\n\
      --ip ADDRESS         local network address (default: detected)\n\
      --no-window          virtual camera only, no preview window\n\
      --no-usb             do not connect phones over adb\n\
+     --no-update-check    do not check for newer releases on startup (or AKUKU_NO_UPDATE_CHECK=1)\n\
      -h, --help           print this help\n\
      -V, --version        print the version";
 #[cfg(not(target_os = "linux"))]
@@ -70,6 +71,7 @@ const USAGE: &str = "Usage: akuku [options]\n\n\
      --size WIDTHxHEIGHT  picture resolution (default: 1280x720)\n\
      --ip ADDRESS         local network address (default: detected)\n\
      --no-usb             do not connect phones over adb\n\
+     --no-update-check    do not check for newer releases on startup (or AKUKU_NO_UPDATE_CHECK=1)\n\
      -h, --help           print this help\n\
      -V, --version        print the version";
 
