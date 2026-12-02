@@ -10,6 +10,7 @@ pub enum Link {
     None,
     Usb,
     Wifi,
+    Cable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -131,6 +132,7 @@ impl ActiveLink {
 pub struct Shared {
     pub token: String,
     pub wifi_url: Option<String>,
+    iphone_url: Mutex<Option<String>>,
     queue: Mutex<Queue>,
     wake: Condvar,
     active: Mutex<ActiveLink>,
@@ -146,6 +148,7 @@ pub struct Shared {
     fps: AtomicU32,
     mic: AtomicBool,
     size: Mutex<(u32, u32)>,
+    base_size: Mutex<(u32, u32)>,
     size_busy: AtomicBool,
     lenses: Mutex<Vec<Lens>>,
     direct: Mutex<Option<Direct>>,
@@ -159,6 +162,7 @@ impl Shared {
         Shared {
             token,
             wifi_url,
+            iphone_url: Mutex::new(None),
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
             active: Mutex::new(ActiveLink::default()),
@@ -174,6 +178,7 @@ impl Shared {
             fps: AtomicU32::new(0),
             mic: AtomicBool::new(false),
             size: Mutex::new((1280, 720)),
+            base_size: Mutex::new((1280, 720)),
             size_busy: AtomicBool::new(false),
             lenses: Mutex::new(Vec::new()),
             direct: Mutex::new(None),
@@ -257,6 +262,14 @@ impl Shared {
     pub fn set_usb(&self, state: UsbState, serial: Option<String>) {
         *self.usb.lock().unwrap() = state;
         *self.usb_serial.lock().unwrap() = serial;
+    }
+
+    pub fn set_iphone_url(&self, url: Option<String>) {
+        *self.iphone_url.lock().unwrap() = url;
+    }
+
+    pub fn iphone_url(&self) -> Option<String> {
+        self.iphone_url.lock().unwrap().clone()
     }
 
     pub fn usb(&self) -> UsbState {
@@ -369,6 +382,13 @@ impl Shared {
 
     pub fn set_size(&self, size: (u32, u32)) {
         *self.size.lock().unwrap() = size;
+        if size != crate::setup::UHD {
+            *self.base_size.lock().unwrap() = size;
+        }
+    }
+
+    pub fn base_size(&self) -> (u32, u32) {
+        *self.base_size.lock().unwrap()
     }
 
     #[cfg(target_os = "linux")]

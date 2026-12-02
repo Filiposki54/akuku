@@ -15,6 +15,7 @@ These files list each feature a user can reach and how to prove it with `verify.
 - [virtual-camera.md](virtual-camera.md): other apps receive the picture.
 - [phone-settings.md](phone-settings.md): resolution and lens on the phone.
 - [usb.md](usb.md): USB cable, 60 fps and 4K. A real phone is necessary.
+- [iphone-hotspot.md](iphone-hotspot.md): iPhone over USB through Personal Hotspot, simulated in a network namespace.
 
 ## Proof rules
 
