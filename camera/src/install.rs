@@ -12,14 +12,16 @@ use windows::Win32::Media::MediaFoundation::{
     MFVirtualCameraLifetime, MFVirtualCameraLifetime_System, MFVirtualCameraType, MFVirtualCameraType_SoftwareCameraSource,
 };
 use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
     RegDeleteTreeW, RegGetValueW, RegSetValueExW,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject};
-use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::Shell::{
+    FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Result, s, w};
 
@@ -71,7 +73,7 @@ impl VirtualCamera {
     /// and adds `sid` to the users who may feed it.
     pub fn register_machine(program: &Path, sid: &str) -> Result<()> {
         let source = program.with_file_name(DLL);
-        let dir = Self::machine_dir();
+        let dir = Self::machine_dir()?;
         std::fs::create_dir_all(&dir).map_err(io)?;
         Files::sweep(&dir);
         let target = dir.join(DLL);
@@ -93,7 +95,7 @@ impl VirtualCamera {
             return Registry::set(&Self::class_key(), Some(USERS), &users.text());
         }
         Registry::delete(&Self::class_key())?;
-        let dir = Self::machine_dir();
+        let dir = Self::machine_dir()?;
         Files::sweep(&dir);
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
@@ -128,7 +130,8 @@ impl VirtualCamera {
     }
 
     fn api() -> Option<CreateVirtualCamera> {
-        let module = unsafe { LoadLibraryW(w!("mfsensorgroup.dll")) }.ok()?;
+        // System32 only: the install folder, next to akuku.exe, is writable by the user.
+        let module = unsafe { LoadLibraryExW(w!("mfsensorgroup.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
         let proc = unsafe { GetProcAddress(module, s!("MFCreateVirtualCamera")) }?;
         Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateVirtualCamera>(proc) })
     }
@@ -155,9 +158,13 @@ impl VirtualCamera {
         }
     }
 
-    fn machine_dir() -> PathBuf {
-        let root = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles")).unwrap_or_else(|| "C:\\Program Files".into());
-        PathBuf::from(root).join("Akuku")
+    /// Program Files from the shell, not from the environment: the elevated step copies the
+    /// DLL the Frame Server loads here, and a user can set environment variables.
+    fn machine_dir() -> Result<PathBuf> {
+        let path = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None)? };
+        let root = unsafe { path.to_string() };
+        unsafe { CoTaskMemFree(Some(path.0 as *const _)) };
+        Ok(PathBuf::from(root.map_err(|_| Error::from(E_FAIL))?).join("Akuku"))
     }
 
     fn class_key() -> String {
@@ -169,7 +176,8 @@ impl VirtualCamera {
     }
 
     fn machine_copy_matches(dll: &Path) -> bool {
-        Self::machine_dll().is_some_and(|copy| std::fs::read(copy).ok() == std::fs::read(dll).ok())
+        let read = |path: &Path| std::fs::read(path).ok();
+        Self::machine_dll().and_then(|copy| Some(read(&copy)? == read(dll)?)).unwrap_or(false)
     }
 
     fn elevated(program: &Path, action: &str, sid: &str) -> Result<()> {

@@ -25,7 +25,7 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::core::{
-    BOOL, Error, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement,
+    BOOL, Error, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, Weak, implement,
 };
 
 use crate::com::{Agile, ComApartment};
@@ -185,12 +185,13 @@ struct State {
     pump: Option<Pump>,
 }
 
-/// What the source and its one stream share. `source` is not a counted reference: the
-/// source owns the stream, so a counted reference back would keep both alive forever.
+/// What the source and its one stream share. `source` is a weak reference: the source owns
+/// the stream, so a counted reference back would keep both alive forever, and a raw pointer
+/// could be revived after its last release while the source is being destroyed.
 struct Core {
     state: Mutex<State>,
     transition: Mutex<()>,
-    source: Mutex<*mut c_void>,
+    source: Mutex<Option<Agile<Weak<IMFMediaSource>>>>,
     descriptor: IMFPresentationDescriptor,
     stream_descriptor: IMFStreamDescriptor,
     source_events: IMFMediaEventQueue,
@@ -263,7 +264,7 @@ impl Source {
             let core = Arc::new(Core {
                 state: Mutex::new(State { shut: false, started: false, stream_state: MF_STREAM_STATE_STOPPED, pump: None }),
                 transition: Mutex::new(()),
-                source: Mutex::new(std::ptr::null_mut()),
+                source: Mutex::new(None),
                 descriptor,
                 stream_descriptor,
                 source_events: MFCreateEventQueue()?,
@@ -272,7 +273,7 @@ impl Source {
             });
             let stream: IMFMediaStream = IMFMediaStream2::from(Stream { core: core.clone() }).cast()?;
             let source: IMFMediaSource = IMFMediaSourceEx::from(Source { core: core.clone(), stream: Agile(stream) }).cast()?;
-            *core.source.lock().unwrap_or_else(|e| e.into_inner()) = source.as_raw();
+            *core.source.lock().unwrap_or_else(|e| e.into_inner()) = Some(Agile(source.downgrade()?));
             Ok(source)
         }
     }
@@ -280,8 +281,15 @@ impl Source {
 
 impl Drop for Source {
     fn drop(&mut self) {
-        *self.core.source.lock().unwrap_or_else(|e| e.into_inner()) = std::ptr::null_mut();
+        *self.core.source.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // Released without Shutdown: shut down anyway, so the stream cannot start a new pump
+        // and queued events do not keep the stream and this core alive.
+        self.core.state().shut = true;
         self.core.stop_pump();
+        unsafe {
+            self.core.stream_events.Shutdown().ok();
+            self.core.source_events.Shutdown().ok();
+        }
     }
 }
 
@@ -321,11 +329,9 @@ impl IMFMediaSource_Impl for Source_Impl {
     fn Start(&self, descriptor: Ref<IMFPresentationDescriptor>, _format: *const GUID, start: *const PROPVARIANT) -> Result<()> {
         descriptor.ok()?;
         let _transition = self.core.transition();
-        let first = {
-            let mut s = self.core.live()?;
-            !std::mem::replace(&mut s.started, true)
-        };
+        let first = !self.core.live()?.started;
         self.core.start_pump()?;
+        self.core.live()?.started = true;
         let none = GUID::zeroed();
         unsafe {
             let event = if first { MENewStream } else { MEUpdatedStream };
@@ -359,7 +365,7 @@ impl IMFMediaSource_Impl for Source_Impl {
             s.shut = true;
             s.stream_state = MF_STREAM_STATE_STOPPED;
         }
-        *self.core.source.lock().unwrap_or_else(|e| e.into_inner()) = std::ptr::null_mut();
+        *self.core.source.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.core.stop_pump();
         unsafe {
             self.core.stream_events.Shutdown().ok();
@@ -438,8 +444,8 @@ impl IMFMediaEventGenerator_Impl for Stream_Impl {
 impl IMFMediaStream_Impl for Stream_Impl {
     fn GetMediaSource(&self) -> Result<IMFMediaSource> {
         drop(self.core.live()?);
-        let raw = *self.core.source.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe { IMFMediaSource::from_raw_borrowed(&raw) }.cloned().ok_or(MF_E_SHUTDOWN.into())
+        let source = self.core.source.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|weak| weak.0.upgrade());
+        source.ok_or(MF_E_SHUTDOWN.into())
     }
 
     fn GetStreamDescriptor(&self) -> Result<IMFStreamDescriptor> {

@@ -80,9 +80,12 @@ mod check {
             let mut data = std::ptr::null_mut();
             let mut length = 0;
             buffer.Lock(&mut data, None, Some(&mut length))?;
-            let bytes = std::slice::from_raw_parts(data, length as usize);
-            let luma: Vec<u8> = if nv12 { bytes[..width * height].to_vec() } else { bytes.iter().step_by(2).copied().collect() };
+            let bytes = if data.is_null() { &[][..] } else { std::slice::from_raw_parts(data, length as usize) };
+            let luma: Vec<u8> = if nv12 { bytes[..(width * height).min(bytes.len())].to_vec() } else { bytes.iter().step_by(2).copied().collect() };
             buffer.Unlock()?;
+            if luma.is_empty() {
+                return Err(Error::new(MF_E_END_OF_STREAM, "empty frame"));
+            }
             source.Shutdown().ok();
             let mean = luma.iter().map(|&y| y as f64).sum::<f64>() / luma.len() as f64;
             println!("grab \"{name}\": {width}x{height} {} {frames} frames in 4 s, mean luma {mean:.1}", if nv12 { "NV12" } else { "YUY2" });
