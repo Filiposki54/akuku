@@ -105,6 +105,21 @@ pub fn measure(font: &FontRef<'static>, size: f32, text: &str) -> f32 {
     width
 }
 
+/// Shortens `text` with an ellipsis until it fits in `max` pixels.
+pub fn ellipsize(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> String {
+    if measure(font, size, text) <= max {
+        return text.to_string();
+    }
+    let mut trimmed = text.trim_end_matches('…').trim_end().to_string();
+    while trimmed.pop().is_some() {
+        let candidate = format!("{}…", trimmed.trim_end());
+        if measure(font, size, &candidate) <= max {
+            return candidate;
+        }
+    }
+    "…".to_string()
+}
+
 pub fn wrap(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -132,6 +147,9 @@ mod tests {
         let lines = wrap(f, 16.0, "Scan the code with your phone camera on the same Wi-Fi network", 150.0);
         assert!(lines.len() > 1);
         assert!(lines.iter().all(|l| measure(f, 16.0, l) <= 150.0 || !l.contains(' ')));
+        let short = ellipsize(f, 16.0, "Update available: v0.6.0 · run the install command again", 150.0);
+        assert!(short.ends_with('…') && measure(f, 16.0, &short) <= 150.0);
+        assert_eq!(ellipsize(f, 16.0, "fits", 150.0), "fits");
         for c in "“”…—×·é".chars() {
             assert_ne!(f.glyph_id(c).0, 0, "missing glyph {c}");
         }

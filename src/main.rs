@@ -17,6 +17,7 @@ mod setup;
 mod shared;
 mod sink;
 mod tools;
+mod update;
 mod window;
 
 use std::sync::Arc;
@@ -32,6 +33,7 @@ pub struct Config {
     pub ip: Option<std::net::Ipv4Addr>,
     pub window: bool,
     pub usb: bool,
+    pub update_check: bool,
 }
 
 impl Config {
@@ -62,6 +64,7 @@ const USAGE: &str = "Usage: akuku [options]\n\n\
      --ip ADDRESS         local network address (default: detected)\n\
      --no-window          virtual camera only, no preview window\n\
      --no-usb             do not connect phones over adb\n\
+     --no-update-check    do not check for newer releases on startup (or AKUKU_NO_UPDATE_CHECK=1)\n\
      -h, --help           print this help\n\
      -V, --version        print the version";
 #[cfg(not(target_os = "linux"))]
@@ -69,6 +72,7 @@ const USAGE: &str = "Usage: akuku [options]\n\n\
      --size WIDTHxHEIGHT  picture resolution (default: 1280x720)\n\
      --ip ADDRESS         local network address (default: detected)\n\
      --no-usb             do not connect phones over adb\n\
+     --no-update-check    do not check for newer releases on startup (or AKUKU_NO_UPDATE_CHECK=1)\n\
      -h, --help           print this help\n\
      -V, --version        print the version";
 
@@ -94,7 +98,14 @@ fn usage() -> ! {
 }
 
 fn parse_args() -> Config {
-    let mut cfg = Config { size: None, device: None, ip: None, window: true, usb: true };
+    let mut cfg = Config {
+        size: None,
+        device: None,
+        ip: None,
+        window: true,
+        usb: true,
+        update_check: !update::UpdateCheck::disabled_by_env(),
+    };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -108,6 +119,7 @@ fn parse_args() -> Config {
             #[cfg(target_os = "linux")]
             "--no-window" => cfg.window = false,
             "--no-usb" => cfg.usb = false,
+            "--no-update-check" => cfg.update_check = false,
             "-h" | "--help" => {
                 attach_console();
                 println!("{USAGE}");
@@ -200,6 +212,9 @@ fn main() {
 
     if let Some(url) = setup.local_url.as_ref().filter(|u| Some(*u) != setup.wifi_url.as_ref()) {
         println!("       without internet (the browser will warn about the certificate):\n       {url}");
+    }
+    if cfg.update_check {
+        update::UpdateCheck::spawn(shared.clone());
     }
     if let Some(rtc) = setup.rtc.map(Arc::new) {
         let watch = (shared.clone(), rtc.clone());
