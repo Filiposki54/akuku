@@ -66,12 +66,25 @@ Section
   WriteRegDWORD HKCU "${UNINST}" NoRepair 1
   DeleteRegValue HKCU "Software\Akuku" ObsOffered
   DeleteRegKey /ifempty HKCU "Software\Akuku"
+  ; Remove any legacy HKCU camera keys so IFilterMapper2 writes to HKLM, not HKCU.
   SetRegView 64
-  !insertmacro RegisterCamera "akuku-camera.dll"
-  ; 32-bit apps, such as the 32-bit Discord, read the 32-bit view and load a 32-bit DLL.
+  DeleteRegKey HKCU "${CAMERA_INSTANCE}"
+  DeleteRegKey HKCU "${CAMERA}"
   SetRegView 32
-  !insertmacro RegisterCamera "akuku-camera32.dll"
-  ExecWait '"$INSTDIR\akuku.exe" --install-camera'
+  DeleteRegKey HKCU "${CAMERA_INSTANCE}"
+  DeleteRegKey HKCU "${CAMERA}"
+  ClearErrors
+  ExecWait '"$INSTDIR\akuku.exe" --install-camera' $0
+  ; Fall back to per-user HKCU DirectShow only if HKLM registration did not happen (e.g. UAC declined).
+  SetRegView 64
+  ReadRegStr $1 HKLM "${CAMERA_INSTANCE}" FriendlyName
+  ${If} $1 == ""
+    SetRegView 64
+    !insertmacro RegisterCamera "akuku-camera.dll"
+    ; 32-bit apps, such as the 32-bit Discord, read the 32-bit view and load a 32-bit DLL.
+    SetRegView 32
+    !insertmacro RegisterCamera "akuku-camera32.dll"
+  ${EndIf}
 SectionEnd
 
 Function .onInstSuccess

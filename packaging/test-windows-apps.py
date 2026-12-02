@@ -80,33 +80,43 @@ class Install:
     VIEWS = {"64-bit": (winreg.KEY_WOW64_64KEY, "akuku-camera.dll"), "32-bit": (winreg.KEY_WOW64_32KEY, "akuku-camera32.dll")}
 
     def cameras(self, bits):
-        """The Akuku cameras registered in one registry view, as {clsid: dll path}."""
+        """The Akuku cameras registered in one registry view, as {clsid: (dll path, has_filter_data)}."""
         view, _ = self.VIEWS[bits]
         found = {}
-        try:
-            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\CLSID\{CAMERA_CATEGORY}\Instance", 0, winreg.KEY_READ | view)
-        except FileNotFoundError:
-            return found
-        with k:
-            for i in range(winreg.QueryInfoKey(k)[0]):
-                clsid = winreg.EnumKey(k, i)
-                with winreg.OpenKey(k, clsid) as inst:
-                    if winreg.QueryValueEx(inst, "FriendlyName")[0] != "Akuku":
-                        continue
-                try:
-                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\CLSID\{clsid}\InprocServer32", 0, winreg.KEY_READ | view) as server:
-                        found[clsid] = winreg.QueryValueEx(server, "")[0]
-                except FileNotFoundError:
-                    found[clsid] = None
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                k = winreg.OpenKey(root, rf"Software\Classes\CLSID\{CAMERA_CATEGORY}\Instance", 0, winreg.KEY_READ | view)
+            except FileNotFoundError:
+                continue
+            with k:
+                for i in range(winreg.QueryInfoKey(k)[0]):
+                    clsid = winreg.EnumKey(k, i)
+                    with winreg.OpenKey(k, clsid) as inst:
+                        try:
+                            if winreg.QueryValueEx(inst, "FriendlyName")[0] != "Akuku":
+                                continue
+                        except FileNotFoundError:
+                            continue
+                        try:
+                            fd = winreg.QueryValueEx(inst, "FilterData")[0]
+                            has_fd = isinstance(fd, bytes) and len(fd) > 0
+                        except FileNotFoundError:
+                            has_fd = False
+                    try:
+                        with winreg.OpenKey(root, rf"Software\Classes\CLSID\{clsid}\InprocServer32", 0, winreg.KEY_READ | view) as server:
+                            found[clsid] = (winreg.QueryValueEx(server, "")[0], has_fd)
+                    except FileNotFoundError:
+                        found[clsid] = (None, has_fd)
         return found
 
     def check_registered(self, results):
+        machine_dir = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Akuku"
         for bits, (_, dll) in self.VIEWS.items():
             found = self.cameras(bits)
-            want = self.dir / dll
-            ok = len(found) == 1 and all(p is not None and Path(p) == want and want.exists() for p in found.values())
-            shown = ", ".join(f"{c} -> {Path(p).name if p else 'no DLL'}" for c, p in found.items()) or "none"
-            results.check(ok, f"{bits} camera registered by the installer: {shown}", f"installer did not register the {bits} camera with {dll}")
+            want = machine_dir / dll
+            ok = len(found) == 1 and all(p is not None and Path(p) == want and want.exists() and has_fd for p, has_fd in found.values())
+            shown = ", ".join(f"{c} -> {Path(p).name if p else 'no DLL'} (FilterData={has_fd})" for c, (p, has_fd) in found.items()) or "none"
+            results.check(ok, f"{bits} camera registered by the installer: {shown}", f"installer did not register the {bits} camera with {dll} and FilterData")
 
     def uninstall(self):
         # The uninstaller copies itself to a temporary folder and returns before that copy is done.

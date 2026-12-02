@@ -23,18 +23,25 @@ if (-not (Test-Path $menu)) { $fail.Add('no Start menu shortcut') }
 if (-not $ver) { $fail.Add('not registered in Apps and features') }
 Log "files: $((Get-ChildItem (Split-Path $exe) -Name) -join ' ')"
 $clsid = '{8915DE76-B430-43EA-BFEB-A51F371DFB48}'
-# 64-bit apps read Classes\CLSID, 32-bit apps such as the 32-bit Discord read Classes\WOW6432Node\CLSID.
+# 64-bit apps read Classes\CLSID, 32-bit apps read Classes\WOW6432Node\CLSID (both in HKLM with FilterData).
 $camKeys = foreach ($v in 'CLSID', 'WOW6432Node\CLSID') {
-  "HKCU:\Software\Classes\$v\$clsid", "HKCU:\Software\Classes\$v\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid"
+  "HKLM:\Software\Classes\$v\$clsid", "HKLM:\Software\Classes\$v\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid"
 }
 foreach ($i in 0, 2) {
   $camDll = (Get-ItemProperty "$($camKeys[$i])\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
-  $camName = (Get-ItemProperty $camKeys[$i + 1] -ErrorAction SilentlyContinue).FriendlyName
-  Log "camera: view=$(('64-bit', '', '32-bit')[$i]) name=$camName dll=$(if ($camDll) { Split-Path $camDll -Leaf }) dll_exists=$([bool]($camDll -and (Test-Path $camDll)))"
-  if ($camName -ne 'Akuku' -or -not ($camDll -and (Test-Path $camDll))) { $fail.Add("camera not registered for $(('64-bit', '', '32-bit')[$i]) apps") }
+  $inst = Get-ItemProperty $camKeys[$i + 1] -ErrorAction SilentlyContinue
+  $camName = $inst.FriendlyName
+  $hasFilterData = [bool]($inst.FilterData -and $inst.FilterData.Length -gt 0)
+  Log "camera: view=$(('64-bit', '', '32-bit')[$i]) name=$camName dll=$(if ($camDll) { Split-Path $camDll -Leaf }) dll_exists=$([bool]($camDll -and (Test-Path $camDll))) filter_data=$hasFilterData"
+  if ($camName -ne 'Akuku' -or -not ($camDll -and (Test-Path $camDll)) -or -not $hasFilterData) {
+    $fail.Add("camera not registered with FilterData for $(('64-bit', '', '32-bit')[$i]) apps")
+  }
+}
+foreach ($v in 'CLSID', 'WOW6432Node\CLSID') {
+  $camKeys += "HKCU:\Software\Classes\$v\$clsid", "HKCU:\Software\Classes\$v\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid"
 }
 $win11 = [Environment]::OSVersion.Version.Build -ge 22000
-if ($win11) { $camKeys += 'HKLM:\Software\Classes\CLSID\{8363B8FA-F925-41F4-81C5-A4E562760E1E}' }
+$camKeys += 'HKLM:\Software\Classes\CLSID\{8363B8FA-F925-41F4-81C5-A4E562760E1E}'
 $mfDll = (Get-ItemProperty 'HKLM:\Software\Classes\CLSID\{8363B8FA-F925-41F4-81C5-A4E562760E1E}\InprocServer32' -ErrorAction SilentlyContinue).'(default)'
 Log "camera: mf_source_dll_exists=$([bool]($mfDll -and (Test-Path $mfDll)))"
 if ($win11 -and -not ($mfDll -and (Test-Path $mfDll))) { $fail.Add('Media Foundation source not registered') }

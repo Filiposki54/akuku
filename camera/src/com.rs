@@ -89,3 +89,19 @@ extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, out: 
 extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
 }
+
+#[unsafe(no_mangle)]
+extern "system" fn DllRegisterServer() -> HRESULT {
+    match crate::install::DirectShow::register() {
+        Ok(()) => windows::Win32::Foundation::S_OK,
+        Err(e) => e.code(),
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn DllUnregisterServer() -> HRESULT {
+    match crate::install::DirectShow::unregister() {
+        Ok(()) => windows::Win32::Foundation::S_OK,
+        Err(e) => e.code(),
+    }
+}
