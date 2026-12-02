@@ -21,6 +21,11 @@ use crate::picture::Placeholder;
 /// the user's session. A Media Foundation source runs in the Frame Server service in
 /// session 0, which cannot see the session's `Local\` names, and a standard user may not
 /// create `Global\` mappings, so there the camera side creates the mapping.
+///
+/// The Media Foundation slot is one per machine, and its writer lease is per session. It is
+/// meant for one Windows user running Akuku at a time: every user who installed the camera
+/// may open the slot, and two sessions running Akuku at once would both write to it (the
+/// atomic seqlock keeps that memory-safe, but a frame may mix the two pictures).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
     DirectShow,
