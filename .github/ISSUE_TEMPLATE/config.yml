@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Camera compatibility list
+    url: https://github.com/Filiposki54/akuku/blob/main/docs/camera-compatibility.md
+    about: Check whether your app is listed as working before opening a bug report.
