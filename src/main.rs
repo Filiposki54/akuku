@@ -9,6 +9,7 @@ mod audio;
 mod cameras;
 mod draw;
 mod fast;
+mod iphone;
 mod output;
 mod rtc;
 mod server;
@@ -188,7 +189,8 @@ fn main() {
     handle_signals(shared.clone());
     audio::init();
 
-    println!("USB:   plug in a phone with USB debugging enabled, the page opens by itself");
+    println!("USB:   plug in an Android phone with USB debugging enabled, the page opens by itself");
+    println!("       or turn on Personal Hotspot on an iPhone, plug it in and scan the code");
     match &setup.wifi_url {
         Some(url) => {
             println!("Wi-Fi: scan the code in the window or open on the phone:\n       {url}");
@@ -199,7 +201,9 @@ fn main() {
     if let Some(url) = setup.local_url.as_ref().filter(|u| Some(*u) != setup.wifi_url.as_ref()) {
         println!("       without internet (the browser will warn about the certificate):\n       {url}");
     }
-    if let Some(rtc) = setup.rtc {
+    if let Some(rtc) = setup.rtc.map(Arc::new) {
+        let watch = (shared.clone(), rtc.clone());
+        thread::Builder::new().name("iphone".into()).spawn(move || iphone::Hotspot::watch(watch.0, watch.1)).unwrap();
         let shared = shared.clone();
         let run = move || {
             if let Err(e) = rtc.run(shared, WIFI_PORT) {

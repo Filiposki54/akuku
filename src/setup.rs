@@ -420,14 +420,14 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
         },
         None => (None, None),
     };
-    let rtc = ip.and_then(|ip| match rtc_cert(&dir) {
-        Ok(cert) => Some(crate::rtc::Server::new(cert, ip, token.clone())),
+    let rtc = match rtc_cert(&dir) {
+        Ok(cert) => Some(crate::rtc::Server::new(cert, ip.unwrap_or(Ipv4Addr::LOCALHOST), token.clone())),
         Err(e) => {
             eprintln!("Direct Wi-Fi disabled, certificate problem: {e}");
             None
         }
-    });
-    let wifi_url = rtc.as_ref().map(|r| format!("{}#{}", crate::PAGE, r.fragment(crate::WIFI_PORT))).or_else(|| local_url.clone());
+    };
+    let wifi_url = ip.zip(rtc.as_ref()).map(|(ip, r)| r.page_url(ip)).or_else(|| local_url.clone());
     Ok(Setup { token, wifi_url, local_url, rtc, tls })
 }
 

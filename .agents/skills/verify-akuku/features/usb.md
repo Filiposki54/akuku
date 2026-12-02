@@ -1,5 +1,7 @@
 # USB
 
+This is the Android path. For iPhone, see [iphone-hotspot.md](iphone-hotspot.md).
+
 With USB debugging on, Akuku forwards the port with `adb` and opens the camera page on the phone. Through `scrcpy` the cable adds 60 fps, 4K and extra lenses.
 
 ## Sub-features
