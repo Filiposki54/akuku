@@ -24,14 +24,21 @@ t=$(sed -n 's/.*[#&]t=\([^&]*\).*/\1/p' <<<"$frag") f=$(sed -n 's/.*[&]f=\([^&]*
 cp "$ROOT/src/phone.html" "$WORK/index.html"
 node "$HERE/serve.mjs" "$WORK/index.html" 127.0.0.1 8780 > /dev/null 2>&1 &
 pids+=($!)
-adb reverse tcp:8780 tcp:8780
+# adb root can restart adbd, which drops reverse tunnels, so it comes first.
 adb root > /dev/null 2>&1; sleep 2; adb wait-for-device
-adb shell 'echo "_ --disable-fre --no-default-browser-check --no-first-run --disable-features=LocalNetworkAccessChecks" > /data/local/tmp/chrome-command-line'
+adb reverse tcp:8780 tcp:8780 || { echo "FAIL: [android/setup] adb reverse" | tee -a "$OUT/result.txt"; exit 1; }
+# The emulator flag -change-locale is ignored on API 34; the per-app locale is what Chrome reads.
+adb shell cmd locale set-app-locales com.android.chrome --locales pl-PL
+# --use-fake-ui-for-media-stream accepts Chrome's camera prompt (outside the page) and still uses
+# the emulated camera; pm grant below covers only the Android permission.
+adb shell 'echo "_ --disable-fre --no-default-browser-check --no-first-run --use-fake-ui-for-media-stream --disable-features=LocalNetworkAccessChecks" > /data/local/tmp/chrome-command-line'
 adb shell am set-debug-app --persistent com.android.chrome
 adb shell pm grant com.android.chrome android.permission.CAMERA
 adb shell pm grant com.android.chrome android.permission.RECORD_AUDIO
 adb shell am force-stop com.android.chrome
-url="http://localhost:8780/cam/index.html#t=$t&d=10.0.2.2:8443&f=$f"
+# The emulator always reaches its host machine at this fixed address (Android emulator networking).
+EMULATOR_HOST=10.0.2.2
+url="http://localhost:8780/cam/index.html#t=$t&d=$EMULATOR_HOST:8443&f=$f"
 adb shell am start -a android.intent.action.VIEW -n com.android.chrome/com.google.android.apps.chrome.Main -d "'$url'" > /dev/null
 adb forward tcp:9222 localabstract:chrome_devtools_remote
 echo "INFO: [android/setup] emulator ready to page opened in $(( $(date +%s) - t0 )) s" | tee -a "$OUT/result.txt"
