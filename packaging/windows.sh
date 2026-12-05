@@ -46,7 +46,7 @@ cp "$BIN32/akuku_camera.dll" "$D/akuku-camera32.dll"
 for f in avcodec-63 avutil-61 swresample-7; do cp "${SC[0]}$f.dll" "$D/"; done
 cp "${FF[0]}bin/swscale-10.dll" "${SC[0]}scrcpy-server" "$D/"
 cp LICENSE THIRD-PARTY.md packaging/READ-ME-FIRST.txt "$D/"
-cp packaging/texts/* assets/OFL.txt "$D/licenses/"
+cp packaging/texts/* assets/fonts/OFL-*.txt "$D/licenses/"
 python3 packaging/licenses.py "$TARGET" > "$D/licenses/RUST-LIBRARIES.txt"
 # The 32-bit libunwind from llvm-mingw carries llvm-mingw's own build path, which on GitHub
 # runners sits under the same home folder. Any other path under $HOME is ours and fails the build.
