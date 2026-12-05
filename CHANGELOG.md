@@ -13,6 +13,12 @@ a fix-only release bumps PATCH.
   Akuku brand — white background, "AK / 01" station badge, アクク AKUKU wordmark, big icon, black
   "Turn camera on" button with a yellow dot and the yellow platform-tile strip at the bottom.
   No WebRTC, pairing or camera-control logic changed.
+- Phone page: the live screen (camera on) is restyled in the Akuku brand — full-screen camera with a
+  black アクク pill and a red "LIVE" pill over the picture top-left and the stats in a black monospace
+  pill, and a white control panel below the picture with the yellow platform-tile strip on its top
+  edge, the "Akuku! We can see you." headline, the "Live on your computer" status and quality line,
+  and concrete round control buttons with ink icons. The settings sheet is white/ink/yellow with the
+  tile strip on top. No WebRTC, pairing or camera-control logic changed.
 
 ## v0.5.1 (2026-12-02)
 

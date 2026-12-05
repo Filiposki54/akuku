@@ -14,9 +14,7 @@
   --bg:var(--white);--surface:var(--white);--button:var(--concrete);--line:#d9d9d5;--text:var(--ink);
   --muted:var(--graphite);--dim:var(--graphite);--accent:var(--ink);--on-accent:var(--white);
   --warn:var(--ink);--alert:var(--graphite);--on-alert:var(--white);--state:var(--yellow);font:15px/1.4 var(--font-ui)}
-body[data-state=ok]{color-scheme:dark;--bg:#202124;--surface:#2d2e31;--button:#3c4043;--line:#5f6368;
-  --text:#e8eaed;--muted:#bdc1c6;--dim:#9aa0a6;--accent:#8ab4f8;--on-accent:#062e6f;--warn:#fdd663;
-  --alert:#f28b82;--on-alert:#601410;--state:var(--live)}
+body[data-state=ok]{--state:var(--live)}
 body[data-state=warn]{--state:var(--yellow)}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overflow:hidden;-webkit-tap-highlight-color:transparent}
@@ -45,8 +43,6 @@ body[data-state=warn] #status{background:var(--error-bg);color:var(--ink);paddin
 #sub:empty{display:none}
 
 #tile{grid-area:tile;position:relative;min-height:0;border-radius:20px;overflow:hidden;background:#000}
-body[data-state=ok] #tile::after{content:"";position:absolute;inset:0;z-index:3;border-radius:inherit;
-  box-shadow:inset 0 0 0 3px var(--live);pointer-events:none}
 video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .chip{position:absolute;z-index:1;display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;
   background:rgba(32,33,36,.72);font-size:13px;font-weight:500;max-width:calc(100% - 24px)}
@@ -101,24 +97,64 @@ body:not([data-state=ok]):has(#notice button:not([hidden])) #bar .ctl{display:no
   .ctl{min-width:72px;gap:5px;font-size:12px}.ctl .ico{width:54px;height:54px}
 }
 
+/* Live screen (data-state=ok): pills over the picture, white control panel below it */
+body[data-state=ok] #app{grid-template:"tile" 1fr "top" auto "bar" auto/1fr;gap:0;padding:0}
+body[data-state=ok] #tile{border-radius:0}
+body[data-state=ok] #top{grid-area:top;position:relative;display:block;margin:0;border-radius:0;
+  background:var(--white);color:var(--ink);min-width:0;padding:24px 18px 4px}
+body[data-state=ok] #top::before{content:"";position:absolute;top:0;left:0;right:0;height:12px;
+  background-color:var(--yellow);background-image:radial-gradient(circle,var(--tile-dot) 3px,transparent 3.5px);background-size:16px 12px}
+.liveHead{display:none}
+body[data-state=ok] .liveHead{display:block;margin:0 0 3px;font-size:24px;font-weight:800;letter-spacing:-.015em;line-height:1.15;color:var(--ink)}
+body[data-state=ok] .statusRow{display:block}
+body[data-state=ok] #dot{display:none}
+body[data-state=ok] #status{font-size:15px;font-weight:600;line-height:1.4;color:var(--ink)}
+body[data-state=ok] #sub{margin-top:3px;font-family:ui-monospace,"DM Mono",monospace;font-size:12.5px;font-weight:500;letter-spacing:.02em;color:var(--graphite)}
+#pills{display:none;position:absolute;z-index:3;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));gap:8px}
+body[data-state=ok] #pills{display:flex}
+.pill{display:flex;align-items:center;gap:7px;border-radius:999px;padding:8px 13px;font-size:12px;font-weight:800;letter-spacing:.14em;line-height:1}
+#brandPill{background:var(--ink);color:var(--white);padding-left:10px}
+#brandPill svg{width:17px;height:17px;stroke:none}
+#brandPill svg path{fill:var(--yellow);stroke:none}
+#brandPill .jp{font-family:var(--font-mark);font-size:15px;font-weight:400;letter-spacing:.04em}
+#livePill{background:var(--live);color:var(--white)}
+#livePill .livedot{width:8px;height:8px;border-radius:50%;background:var(--white)}
+body[data-state=ok] .chip{background:var(--ink);color:var(--white)}
+body[data-state=ok] #stats{padding:8px 13px;font-family:ui-monospace,"DM Mono",monospace;font-size:12px;font-weight:400;letter-spacing:.02em}
+body[data-state=ok] #bar{background:var(--white);padding:12px 8px max(16px,env(safe-area-inset-bottom))}
+body[data-state=ok] .ctl{color:var(--graphite);font-size:13px;font-weight:500}
+body[data-state=ok] .ctl .ico{width:56px;height:56px;background:var(--concrete);color:var(--ink)}
+body[data-state=ok] #mic[aria-pressed=false] .ico{background:var(--concrete);color:var(--graphite)}
+@media (orientation:landscape){
+  body[data-state=ok] #app{grid-template:"tile top" auto "tile bar" 1fr/1fr minmax(230px,300px)}
+  body[data-state=ok] #top{grid-area:top;max-width:none;padding:22px 18px 4px}
+  body[data-state=ok] #bar{grid-area:bar;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:4px;
+    background:var(--white);padding:10px 12px max(12px,env(safe-area-inset-bottom))}
+  body[data-state=ok] .ctl{flex-direction:row;min-width:0;gap:12px;padding:5px 6px;font-size:13px}
+  body[data-state=ok] .ctl .ico{width:42px;height:42px;flex:none}
+  body[data-state=ok] .liveHead{font-size:20px}
+}
+
 #sheet{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;background:rgba(0,0,0,.5)}
 #panel{width:100%;max-width:560px;max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:18px;
-  padding:10px 20px max(22px,env(safe-area-inset-bottom));border-radius:28px 28px 0 0;background:var(--surface)}
-#panel::before{content:"";align-self:center;width:36px;height:4px;border-radius:2px;background:var(--line)}
-#panel h2{margin:0;font-size:22px;font-weight:400}
+  padding:22px 20px max(22px,env(safe-area-inset-bottom));border-radius:28px 28px 0 0;background-color:var(--surface);
+  background-image:radial-gradient(circle,var(--tile-dot) 3px,transparent 3.5px),linear-gradient(var(--yellow),var(--yellow));
+  background-size:16px 12px,100% 12px;background-repeat:repeat-x;background-position:top left}
+#panel::before{content:"";align-self:center;flex:none;width:36px;height:4px;border-radius:2px;background:var(--concrete)}
+#panel h2{margin:0;font-size:22px;font-weight:800;letter-spacing:-.01em;color:var(--ink)}
 .group{display:flex;flex-direction:column;gap:10px}
 .group > span{font-size:14px;font-weight:500;color:var(--muted)}
 .seg{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
 .seg button{flex:1;display:flex;justify-content:center;align-items:baseline;gap:5px;padding:12px 4px;font-weight:500}
 .seg button + button{border-left:1px solid var(--line)}
-.seg [aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+.seg [aria-pressed=true]{background:var(--yellow);color:var(--ink)}
 .seg [aria-pressed=true]::before{content:"✓"}
-.seg [aria-pressed=true] small{color:var(--on-accent)}
+.seg [aria-pressed=true] small{color:var(--ink)}
 button:disabled{opacity:.38;cursor:default}
 #lens{display:flex;flex-direction:column}
 #lens button{display:flex;align-items:center;gap:14px;padding:11px 0;font-size:16px;text-align:left}
-#lens button::before{content:"";flex:none;width:16px;height:16px;border-radius:50%;border:2px solid var(--dim)}
-#lens [aria-checked=true]::before{border-color:var(--accent);background:radial-gradient(var(--accent) 45%,transparent 50%)}
+#lens button::before{content:"";flex:none;width:16px;height:16px;border-radius:50%;border:2px solid var(--graphite)}
+#lens [aria-checked=true]::before{border-color:var(--ink);background:radial-gradient(var(--yellow) 45%,transparent 50%)}
 .note{margin:0;color:var(--dim);font-size:13px}
 #done{align-self:flex-end;padding:10px 22px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:500}
 #sheet[data-only=lens] .settings{display:none}
@@ -132,6 +168,7 @@ button:disabled{opacity:.38;cursor:default}
       <span class="badge">AK / 01</span>
       <span class="wordmark"><span class="jp">アクク</span><span class="en">AKUKU</span></span>
     </div>
+    <strong class="liveHead">Akuku! We can see you.</strong>
     <div class="statusRow">
       <span id="dot"></span>
       <div><div id="status" role="status">Connecting to the computer…</div><div id="sub" hidden></div></div>
@@ -139,6 +176,7 @@ button:disabled{opacity:.38;cursor:default}
   </header>
   <main id="tile">
     <video autoplay muted playsinline></video>
+    <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 7.5A9 9 0 1 0 19.1 7.5Q12 11 4.9 7.5Z"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span>LIVE</span></div>
     <span id="stats" class="chip"></span>
     <span id="lensChip" class="chip"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg><span id="lensName">Main</span></span>
     <div id="fastInfo" class="card" hidden>
