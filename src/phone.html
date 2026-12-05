@@ -680,9 +680,25 @@ function onFast(state, error) {
 }
 
 const MAX_PART = 200000;
-// The computer acknowledges every frame. Frames waiting this long for an answer mean it is gone; the
-// WebRTC connection itself can take 5-10 s more to notice, and the page would still say it is live.
+// The computer acknowledges every frame as it arrives. Frames waiting this long for an answer, while
+// nothing more leaves the phone, mean it is gone; the WebRTC connection itself can take 5-10 s more to
+// notice, and the page would still say it is live.
 const SILENT_COMPUTER_MS = 2500;
+
+class Watchdog {
+  // Called every second. A shrinking send buffer counts as progress, so a big frame crawling over weak
+  // Wi-Fi does not look like a dead computer.
+  static check(sock) {
+    if (sock?.readyState !== 1) return;
+    const buffered = sock.bufferedAmount;
+    if (buffered < (sock.buffered ?? Infinity)) sock.heard = performance.now();
+    sock.buffered = buffered;
+    if (inflight < 4 || performance.now() - sock.heard <= SILENT_COMPUTER_MS) return;
+    sock.close();
+    // A WebSocket reports the close only after the closing handshake, which a hung computer never sends.
+    if (ws === sock) sock.onclose?.({code: 1006});
+  }
+}
 class DirectSocket {
   static broken = false;
   static sessionTrusted = new Set();
@@ -885,7 +901,7 @@ function connect() {
 }
 
 setInterval(() => {
-  if (ws?.readyState === 1 && inflight >= 4 && performance.now() - ws.heard > SILENT_COMPUTER_MS) ws.close();
+  Watchdog.check(ws);
   const live = ws?.readyState === 1;
   if (fast === 'on') $('#stats').textContent = live ? `computer: ${computerFps} fps` : '';
   else $('#stats').textContent = live && stream
