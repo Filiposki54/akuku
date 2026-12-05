@@ -3,6 +3,12 @@
 All notable changes to Akuku, newest first. Versions are `0.MINOR.PATCH`: a new feature bumps MINOR,
 a fix-only release bumps PATCH.
 
+## Unreleased
+
+- Added the Akuku brand icon assets: hand-written SVG masters (app icon variants, inverted
+  icon, tray glyphs) plus generated PNGs and a multi-size `akuku.ico`, with
+  `scripts/brand-icons.sh` to regenerate them reproducibly.
+
 ## v0.5.1 (2026-12-02)
 
 - Windows: the installer now registers the DirectShow camera machine-wide in `HKLM` with `FilterData`
