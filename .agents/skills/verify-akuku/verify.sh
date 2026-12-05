@@ -25,6 +25,15 @@ alive() {
   esac
 }
 listeners() { ss -Hlntup "( sport = :$PORT )" 2>/dev/null; }
+cdp_busy() { [[ -n $(ss -Hltn "( sport = :$CDP )" 2>/dev/null) ]]; }
+# Kills a process group and waits until it is gone, so the next run can take its ports.
+reap() {
+  local pid; pid=$(cat "$RUN/$1.pid" 2>/dev/null) || return 0
+  kill -- -"$pid" 2>/dev/null
+  for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  kill -9 -- -"$pid" 2>/dev/null
+  rm -f "$RUN/$1.pid"
+}
 
 # Starts Akuku with this run's state, so a restart keeps the pairing token and the certificate.
 start() {
@@ -90,23 +99,35 @@ fragment() {
 
 phone() {
   doctor >/dev/null || exit 1
-  local frag url chrome_pid
+  local frag url
   frag=$(fragment)
   [[ -n $frag ]] || fail "no ${AKUKU_VERIFY_LINK:-wifi} link in akuku.log"
   echo "$frag" > "$RUN/fragment"
   # AKUKU_VERIFY_ORIGIN=file keeps the old shortcut, which skips the trust screen.
   if [[ ${AKUKU_VERIFY_ORIGIN:-http} == file ]]; then url="file://$RUN/cam/index.html$frag"
   else url="http://$WEB_HOST:${WEB_PORTS[0]}/cam/index.html$frag"; fi
+  for _ in $(seq 50); do cdp_busy || break; sleep 0.1; done
+  cdp_busy && fail "port $CDP is already in use by another browser"
+  open_chrome "$url"
+  if ! node "$HERE/phone.mjs" $CDP "$RUN" "$(cat "$RUN/chrome.pid")"; then
+    # A cold headless Chrome sometimes never opens its DevTools port; start it once more and say so.
+    grep -q 'cdp port unreachable' "$RUN/phone.txt" 2>/dev/null || fail "phone page: $(tail -1 "$RUN/phone.txt" 2>/dev/null)"
+    echo "INFO: chrome opened no DevTools port within 30 s; restarted it once" | tee -a "$RUN/result.txt"
+    reap chrome; rm -rf "$RUN/chrome"
+    open_chrome "$url"
+    node "$HERE/phone.mjs" $CDP "$RUN" "$(cat "$RUN/chrome.pid")" || fail "phone page: $(tail -1 "$RUN/phone.txt" 2>/dev/null)"
+  fi
+  echo "PASS: phone live, computer receives frames" | tee -a "$RUN/result.txt"
+}
+
+open_chrome() {
   local sandbox=(); [[ $(id -u) == 0 ]] && sandbox=(--no-sandbox)
   setsid "$CHROMIUM" "${sandbox[@]}" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run --no-default-browser-check \
     --use-fake-device-for-media-stream${AKUKU_VERIFY_FAKE_CAMERA:+=$AKUKU_VERIFY_FAKE_CAMERA} \
     ${AKUKU_VERIFY_CAMERA_FILE:+--use-file-for-fake-video-capture=$AKUKU_VERIFY_CAMERA_FILE} --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
-    --disable-features=LocalNetworkAccessChecks --lang=pl-PL --accept-lang=pl-PL,pl --window-size=412,860 "$url" \
-    > "$RUN/chrome.log" 2>&1 &
-  chrome_pid=$!
-  echo "$chrome_pid" > "$RUN/chrome.pid"
-  node "$HERE/phone.mjs" $CDP "$RUN" "$chrome_pid" || fail "phone page: $(tail -1 "$RUN/phone.txt" 2>/dev/null)"
-  echo "PASS: phone live, computer receives frames" | tee -a "$RUN/result.txt"
+    --disable-features=LocalNetworkAccessChecks --lang=pl-PL --accept-lang=pl-PL,pl --window-size=412,860 "$1" \
+    >> "$RUN/chrome.log" 2>&1 &
+  echo $! > "$RUN/chrome.pid"
 }
 
 scenarios() {
@@ -128,10 +149,9 @@ window() {
 cleanup() {
   [[ $RUN == "$RUNS"/2* && -d $RUN ]] || return 0
   for p in chrome akuku web; do
-    alive "$p" && kill -- -"$(cat "$RUN/$p.pid")"
-    rm -f "$RUN/$p.pid"
+    if alive "$p"; then reap "$p"; else rm -f "$RUN/$p.pid"; fi
   done
-  sleep 1
+  for _ in $(seq 50); do cdp_busy || [[ -n $(listeners) ]] || break; sleep 0.1; done
   rm -rf "$RUN/state" "$RUN/chrome" "$RUNS/current"
   echo "evidence kept: $RUN"
 }
