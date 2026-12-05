@@ -8,6 +8,10 @@ pub struct Fonts {
     pub extra_bold: FontRef<'static>,
     /// Dela Gothic One, for the アクク wordmark.
     pub display: FontRef<'static>,
+    /// Noto Sans JP Bold, for the small Japanese labels on the strip and the sidebar.
+    pub japanese: FontRef<'static>,
+    /// DM Mono, for technical data such as the picture size and the frame rate.
+    pub mono: FontRef<'static>,
 }
 
 pub fn fonts() -> &'static Fonts {
@@ -17,6 +21,8 @@ pub fn fonts() -> &'static Fonts {
         bold: FontRef::try_from_slice(include_bytes!("../assets/fonts/Inter-Bold.ttf")).expect("font"),
         extra_bold: FontRef::try_from_slice(include_bytes!("../assets/fonts/Inter-ExtraBold.ttf")).expect("font"),
         display: FontRef::try_from_slice(include_bytes!("../assets/fonts/DelaGothicOne-Regular.ttf")).expect("font"),
+        japanese: FontRef::try_from_slice(include_bytes!("../assets/fonts/NotoSansJP-Bold.ttf")).expect("font"),
+        mono: FontRef::try_from_slice(include_bytes!("../assets/fonts/DMMono-Regular.ttf")).expect("font"),
     })
 }
 
@@ -203,6 +209,12 @@ mod tests {
         }
         for c in "AKUKU…·“”".chars() {
             assert_ne!(f.extra_bold.glyph_id(c).0, 0, "missing glyph {c}");
+        }
+        for c in "ばあ!".chars() {
+            assert_ne!(f.japanese.glyph_id(c).0, 0, "missing glyph {c}");
+        }
+        for c in "0123456789×·fps ".chars() {
+            assert_ne!(f.mono.glyph_id(c).0, 0, "missing glyph {c}");
         }
         let (size, track) = (12.0, 3.0);
         assert!(measure_spaced(&f.extra_bold, size, "AKUKU", track) > measure(&f.extra_bold, size, "AKUKU"));

@@ -37,6 +37,12 @@ a fix-only release bumps PATCH.
   stack the steps under the code. Messages such as "Phone plugged in" or a failed USB camera keep
   their place at the top of the sidebar, and warnings are ink on a pale yellow chip. Inter
   ExtraBold and Dela Gothic One are built into the program.
+- The window's connected state wears the brand too: the picture is letterboxed into the preview
+  area next to the white sidebar, which says ばあ!, "Akuku! We can see you.", the phone's camera,
+  how it is connected (Wi-Fi and the iPhone cable add "encrypted"), the virtual camera and the
+  keyboard hint at the foot. A red LIVE pill and a DM Mono line with the real picture size and
+  frame rate sit over the picture. Full screen, or a window too narrow for the sidebar, still
+  fills the window with the picture and fades those pills away after a few seconds of quiet.
 
 ## v0.5.1 (2026-12-02)
 
