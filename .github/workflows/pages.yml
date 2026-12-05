@@ -1,9 +1,14 @@
 name: pages
 
+# GitHub Pages serves the phone page to every user the moment it deploys, and they run the latest
+# release, not main. So the page deploys only after phone-e2e passed on that main commit: this
+# commit's page with this commit's Akuku and with the latest released Akuku.
+
 on:
-  push:
+  workflow_run:
+    workflows: [phone-e2e]
+    types: [completed]
     branches: [main]
-    paths: ["site/**", "src/phone.html", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -16,17 +21,37 @@ concurrency:
 
 jobs:
   deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: |
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - id: latest
+        name: skip a commit that main has already moved past
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" = "$SHA" ]; then echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else echo "main is at $head now; its own phone-e2e run deploys it"; echo "deploy=false" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.latest.outputs.deploy == 'true'
+        run: |
           mkdir -p site/cam
           cp src/phone.html site/cam/index.html
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+      # One artifact name per attempt: a re-run used to fail with "Multiple artifacts named github-pages".
+      - if: steps.latest.outputs.deploy == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
           path: site
-      - id: deployment
+          name: github-pages-${{ github.run_attempt }}
+      - if: steps.latest.outputs.deploy == 'true'
+        id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
