@@ -23,9 +23,8 @@ jobs:
   phone-e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    permissions:
-      contents: read
-      pull-requests: write
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-url }}
     env:
       AKUKU_VERIFY_NO_WINDOW: "1"
       AKUKU_VERIFY_CHROMIUM: google-chrome
@@ -80,11 +79,30 @@ jobs:
           name: phone-e2e
           path: e2e-proof/
           if-no-files-found: ignore
-      - name: comment on the pull request
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
+
+  # Posting needs a token that can write to the PR, so it runs in its own job that executes no code
+  # from the PR: ci-comment.sh and public-check.sh come from the base commit, the results from the
+  # artifact.
+  comment:
+    needs: phone-e2e
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: phone-e2e
+          path: e2e-proof
+      - env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          ARTIFACT: ${{ steps.upload.outputs.artifact-url }}
+          ARTIFACT: ${{ needs.phone-e2e.outputs.artifact }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: .agents/skills/verify-akuku/ci-comment.sh
+        run: |
+          s=.agents/skills/verify-akuku/ci-comment.sh
+          if [ -x "$s" ]; then "$s"; else echo "the base commit has no $s yet; no comment"; fi
