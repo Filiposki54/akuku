@@ -5,6 +5,8 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- Phone page: the アクク mark, the AK / 01 badge and the パソコン label are marked `translate="no"`, so
+  browser auto-translate no longer rewrites the brand (it turned アクク into "Koko").
 - Added the Akuku brand icon assets: hand-written SVG masters (app icon variants, inverted
   icon, tray glyphs) plus generated PNGs and a multi-size `akuku.ico`, with
   `scripts/brand-icons.sh` to regenerate them reproducibly.
