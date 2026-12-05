@@ -53,11 +53,11 @@ Read-only. It checks that this run's Akuku is alive, that it owns TCP and UDP 84
 ## Prove a check can fail
 
 ```
-.agents/skills/verify-akuku/verify.sh mutate     # every mutation, about 4 minutes
+.agents/skills/verify-akuku/verify.sh mutate     # every mutation: about 5 minutes for the page, plus a Rust build
 AKUKU_VERIFY_MUTATION=dead-lens .agents/skills/verify-akuku/verify.sh mutate
 ```
 
-`MUTATIONS` in `verify.sh` is a short list. Each line breaks one behaviour of the page, either by serving the page from the commit that had the bug (`@<commit>`) or by one `find ==> replace` edit, runs only the checks that guard it, and expects them to go red. A mutated page must still pass `lint-phone`, so a syntax error cannot make every check fail at once. A mutation whose checks stay green means a check that cannot fail: fix the check or delete it. CI runs the list nightly and on demand. A new scenario adds its mutation here, and `docs/testing.md` records it.
+`MUTATIONS` in `verify.sh` is a short list. A phone page line breaks one behaviour, either by serving the page from the commit that had the bug (`@<commit>`) or by one `find ==> replace` edit. It runs only the checks that guard that behaviour and expects them to go red. A `cargo:<test>` line edits one Rust file, runs that test in a separate target dir (`AKUKU_VERIFY_MUTATE_TARGET`, by default in `/tmp`) and restores the file. It refuses a file with uncommitted changes. Each check must pass without the mutation first (a baseline run). A mutated page must still pass `lint-phone`, so a syntax error cannot make every check fail at once. A failure that comes from the harness itself (Akuku did not start) does not count as red. A mutation whose checks stay green means a check that cannot fail: fix the check or delete it. CI runs the list nightly and on demand. A new scenario adds its mutation here, and `docs/testing.md` records it.
 
 To drive other features, keep the run open (`launch`, then `phone`, and no `cleanup`), then use the phone tab:
 

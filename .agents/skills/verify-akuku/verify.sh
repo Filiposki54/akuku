@@ -154,12 +154,19 @@ cleanup() {
   for _ in $(seq 50); do cdp_busy || [[ -n $(listeners) ]] || break; sleep 0.1; done
   rm -rf "$RUN/state" "$RUN/chrome" "$RUNS/current"
   echo "evidence kept: $RUN"
+  if cdp_busy || [[ -n $(listeners) ]]; then
+    echo "cleanup: port $CDP or $PORT is still in use; the next run will refuse to start" >&2
+    return 1
+  fi
 }
 
-# Proves the checks can fail. Each line breaks one behaviour of the phone page, runs the checks that
-# guard it, and expects every listed check to go red: "@<commit>" serves the page from a commit that
-# had the bug, "find ==> replace" edits this commit's page once. A check marked "+" only runs first, as
-# setup. A mutation that leaves its checks green means a test that cannot fail: fix it or delete it.
+# Proves the checks can fail. Each line breaks one behaviour, runs the checks that guard it, and
+# expects every listed check to go red. On the phone page, "@<commit>" serves the page from a commit
+# that had the bug and "find ==> replace" edits this commit's page once; a check marked "+" runs first
+# as setup and must pass. "cargo:<test>" lines edit one Rust file ("<file>: find ==> replace"), run that
+# test in a separate target dir and restore the file. Each check must pass unmutated first (baseline),
+# so a red check is the mutation's doing. A mutation that leaves its checks green means a test that
+# cannot fail: fix it or delete it.
 MUTATIONS=$(cat <<'LIST'
 trust-skipped ;; trust-screen ;; return !DirectSocket.isTrusted(print); ==> return false;
 no-frames ;; live ;; inflight >= 4) return; ==> inflight >= 0) return;
@@ -178,23 +185,71 @@ dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; =
 before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status contract/mic-warning-keeps-live ;; @00726d7
 jpeg-forever ;; contract/h264-after-restart ;; @c26016a
 cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
+qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {
+f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => true, ==> Key::Named(NamedKey::F11) => false,
+no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
+usb-60fps-flag ;; cargo:direct_updates_native_60fps ;; src/server.rs: (d.high_speed || d.fps >= 60) as u8 ==> d.high_speed as u8
+takeover-session ;; cargo:replaced_session_becomes_inactive ;; src/server.rs: self.shared.is_active(self.id) ==> { let _ = self.id; true }
+origin-any-host ;; cargo:origin_check ;; src/server.rs: Self::is_ip_authority(origin_authority) && origin_authority ==> origin_authority
+replay-guard ;; cargo:replay_guard_rejects_duplicate_trans_id ;; src/rtc.rs: self.seen.iter().any(|&(existing, _)| existing == id) || self.seen.len() >= MAX_REPLAY_IDS ==> self.seen.len() >= MAX_REPLAY_IDS
+hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10, 2..=14] ==> [172, 20, 10, 2..=15]
+semver-pre ;; cargo:compares_by_semver_precedence ;; src/update.rs: .then_with(|| Self::compare_pre(&self.pre, &other.pre)) ==> .then_with(|| Ordering::Equal)
+tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
 LIST
 )
 
+# Replaces the one occurrence of $2 in file $1 with $3; fails when $2 is not there exactly once.
+replace_once() {
+  node -e 'const fs = require("fs"); const [f, a, b] = process.argv.slice(1); const s = fs.readFileSync(f, "utf8");
+    if (s.split(a).length !== 2) process.exit(1); fs.writeFileSync(f, s.replace(a, () => b));' "$1" "$2" "$3"
+}
+
+# One cargo test under one mutation of its Rust file; the file is restored even on Ctrl-C.
+rust_mutant() {
+  local id=$1 test=${2#cargo:} file=${3%%: *} edit=${3#*: } out=$4 s
+  local path=$ROOT/$file target=${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}
+  git -C "$ROOT" diff --quiet -- "$file" || { echo "FAIL: [mutant/$id] $file has uncommitted changes; not touching it"; return 1; }
+  if [[ ! -f $target/baseline-ok ]]; then
+    CARGO_TARGET_DIR=$target cargo test --release --locked -q --manifest-path "$ROOT/Cargo.toml" > "$out/cargo-baseline.log" 2>&1 \
+      || { echo "FAIL: [mutant/$id] cargo test fails without any mutation (baseline)"; return 1; }
+    touch "$target/baseline-ok"
+  fi
+  cp "$path" "$out/$id.orig"
+  trap 'cp "$out/$id.orig" "$path"' EXIT INT TERM
+  replace_once "$path" "${edit%% ==> *}" "${edit#* ==> }" \
+    || { cp "$out/$id.orig" "$path"; trap - EXIT INT TERM; echo "FAIL: [mutant/$id] $file no longer has: ${edit%% ==> *}"; return 1; }
+  CARGO_TARGET_DIR=$target cargo test --release --locked -q --manifest-path "$ROOT/Cargo.toml" "$test" > "$out/$id.log" 2>&1; s=$?
+  cp "$out/$id.orig" "$path"; trap - EXIT INT TERM
+  if grep -q 'could not compile' "$out/$id.log"; then echo "FAIL: [mutant/$id] the mutated code does not compile"; return 1; fi
+  if (( s != 0 )) && grep -q 'test result: FAILED' "$out/$id.log"; then echo "PASS: [mutant/$id] went red: $test"; return 0; fi
+  echo "FAIL: [mutant/$id] survived: $test stayed green"; return 1
+}
+
 mutate() {
   [[ -x $BIN ]] || cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
-  local out line id expect src page only c notrust survived=0 red green
+  local out line id expect src page only c notrust survived=0 red green setup
   out=$RUNS/mutate-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
+  rm -f "${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}/baseline-ok"
   while IFS= read -r line; do
     id=${line%% ;; *}; line=${line#* ;; }; expect=${line%% ;; *}; src=${line#* ;; }
-    [[ -n ${AKUKU_VERIFY_MUTATION:-} && $id != "$AKUKU_VERIFY_MUTATION" ]] && continue
+    [[ -n ${AKUKU_VERIFY_MUTATION:-} && ! $id =~ ^($AKUKU_VERIFY_MUTATION)$ ]] && continue
+    if [[ $expect == cargo:* ]]; then
+      rust_mutant "$id" "$expect" "$src" "$out" | tee -a "$out/result.txt"; (( PIPESTATUS[0] )) && survived=1
+      continue
+    fi
+    # Baseline: every check this mutation expects to break passes on the unmutated page.
+    [[ -f $out/baseline/result.txt ]] || "$HERE/ci.sh" "$BIN" "$out/baseline" > "$out/baseline.log" 2>&1
+    for c in $expect; do
+      grep -q "^PASS: \[${c#+}" "$out/baseline/result.txt" 2>/dev/null && continue
+      echo "FAIL: [mutant/$id] ${c#+} does not pass on the unmutated page, so its red proves nothing" | tee -a "$out/result.txt"
+      survived=1; continue 2
+    done
     page=$out/$id.html
     if [[ $src == @* ]]; then
       git -C "$ROOT" show "${src#@}:src/phone.html" > "$page" || fail "no page at ${src#@}"
     else
       cp "$PAGE" "$page"
-      node -e 'const fs = require("fs"); const [f, a, b] = process.argv.slice(1); const s = fs.readFileSync(f, "utf8");
-        if (s.split(a).length !== 2) process.exit(1); fs.writeFileSync(f, s.replace(a, () => b));' "$page" "${src%% ==> *}" "${src#* ==> }" \
+      replace_once "$page" "${src%% ==> *}" "${src#* ==> }" \
         || { echo "FAIL: [mutant/$id] the page no longer has: ${src%% ==> *}" | tee -a "$out/result.txt"; survived=1; continue; }
       # A mutation that breaks the script kills every check at once and proves nothing about its own.
       node "$HERE/lint-phone.mjs" "$page" > /dev/null \
@@ -205,12 +260,16 @@ mutate() {
     notrust=; grep -q requiresConfirmation "$page" || notrust=1
     AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
       "$HERE/ci.sh" "$BIN" "$out/$id" > "$out/$id.log" 2>&1
-    red=(); green=()
+    red=(); green=(); setup=()
     for c in $expect; do
-      [[ $c == +* ]] && continue
-      if grep -q "^FAIL: \[$c" "$out/$id/result.txt" 2>/dev/null; then red+=("$c"); else green+=("$c"); fi
+      # A setup check must still pass, so the checks after it ran on the state they expect.
+      if [[ $c == +* ]]; then grep -q "^PASS: \[${c#+}" "$out/$id/result.txt" 2>/dev/null || setup+=("${c#+}"); continue; fi
+      # A failure of the harness itself (starting or stopping Akuku) is not the mutation's doing.
+      if grep "^FAIL: \[$c" "$out/$id/result.txt" 2>/dev/null | grep -qv 'verify\.sh '; then red+=("$c"); else green+=("$c"); fi
     done
-    if (( ${#green[@]} )); then
+    if (( ${#setup[@]} )); then
+      survived=1; echo "FAIL: [mutant/$id] setup check ${setup[*]} did not pass; nothing proven" | tee -a "$out/result.txt"
+    elif (( ${#green[@]} )); then
       survived=1; echo "FAIL: [mutant/$id] survived: ${green[*]} stayed green" | tee -a "$out/result.txt"
     else
       echo "PASS: [mutant/$id] went red: ${red[*]}" | tee -a "$out/result.txt"
