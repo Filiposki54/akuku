@@ -8,7 +8,7 @@ The program itself is under the [MIT license](LICENSE). The Windows package also
 | FFmpeg: `swscale-10.dll` (unmodified, n9.0.2-39-g7adfbe40dc) | LGPL 3 or later | [build scripts](https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-10-31-12-59), [FFmpeg commit](https://github.com/FFmpeg/FFmpeg/commit/7adfbe40dc) |
 | `scrcpy-server` 5.0.1 (unmodified) | Apache 2.0 | [scrcpy](https://github.com/Genymobile/scrcpy/tree/v5.0.1) |
 | Inter Regular, Bold, ExtraBold (subsets, built into the program) | SIL OFL 1.1 | [Inter](https://github.com/google/fonts/tree/main/ofl/inter) |
-| Dela Gothic One (subsets) | SIL OFL 1.1 | [Dela Gothic One](https://github.com/google/fonts/tree/main/ofl/delagothicone) |
+| Dela Gothic One (subsets, built into the program) | SIL OFL 1.1 | [Dela Gothic One](https://github.com/google/fonts/tree/main/ofl/delagothicone) |
 | DM Mono Regular (subset) | SIL OFL 1.1 | [DM Mono](https://github.com/google/fonts/tree/main/ofl/dmmono) |
 | Noto Sans JP Bold (subset) | SIL OFL 1.1 | [Noto Sans JP](https://github.com/google/fonts/tree/main/ofl/notosansjp) |
 | Rust libraries (built into the program) | MIT, Apache 2.0, BSD, ISC, MPL-2.0, Unlicense, WTFPL and similar | listed in `licenses/RUST-LIBRARIES.txt` |

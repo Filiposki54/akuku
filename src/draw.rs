@@ -5,6 +5,9 @@ use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _, point};
 pub struct Fonts {
     pub regular: FontRef<'static>,
     pub bold: FontRef<'static>,
+    pub extra_bold: FontRef<'static>,
+    /// Dela Gothic One, for the アクク wordmark.
+    pub display: FontRef<'static>,
 }
 
 pub fn fonts() -> &'static Fonts {
@@ -12,6 +15,8 @@ pub fn fonts() -> &'static Fonts {
     FONTS.get_or_init(|| Fonts {
         regular: FontRef::try_from_slice(include_bytes!("../assets/fonts/Inter-Regular.ttf")).expect("font"),
         bold: FontRef::try_from_slice(include_bytes!("../assets/fonts/Inter-Bold.ttf")).expect("font"),
+        extra_bold: FontRef::try_from_slice(include_bytes!("../assets/fonts/Inter-ExtraBold.ttf")).expect("font"),
+        display: FontRef::try_from_slice(include_bytes!("../assets/fonts/DelaGothicOne-Regular.ttf")).expect("font"),
     })
 }
 
@@ -66,7 +71,37 @@ impl Canvas<'_> {
         self.round_rect(cx - r, cy - r, 2.0 * r, 2.0 * r, r, paint);
     }
 
-    pub fn text(&mut self, font: &FontRef<'static>, size: f32, x: f32, baseline: f32, (color, alpha): Paint, text: &str) -> f32 {
+    pub fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, (color, alpha): Paint) {
+        let (rx, ry) = (rx.max(0.5), ry.max(0.5));
+        let (x0, y0) = ((cx - rx).floor().max(0.0) as i32, (cy - ry).floor().max(0.0) as i32);
+        let (x1, y1) = ((cx + rx).ceil().min(self.w as f32) as i32, (cy + ry).ceil().min(self.h as f32) as i32);
+        let edge = rx.min(ry);
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let dx = (px as f32 + 0.5 - cx) / rx;
+                let dy = (py as f32 + 0.5 - cy) / ry;
+                let d = ((dx * dx + dy * dy).sqrt() - 1.0) * edge;
+                self.blend(px, py, color, (0.5 - d).clamp(0.0, 1.0) * alpha);
+            }
+        }
+    }
+
+    pub fn text(&mut self, font: &FontRef<'static>, size: f32, x: f32, baseline: f32, paint: Paint, text: &str) -> f32 {
+        self.text_spaced(font, size, x, baseline, paint, text, 0.0)
+    }
+
+    /// Draws text with `tracking` pixels between the letters. Returns the width it used.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_spaced(
+        &mut self,
+        font: &FontRef<'static>,
+        size: f32,
+        x: f32,
+        baseline: f32,
+        (color, alpha): Paint,
+        text: &str,
+        tracking: f32,
+    ) -> f32 {
         let scale = PxScale::from(size);
         let scaled = font.as_scaled(scale);
         let mut caret = x;
@@ -77,7 +112,7 @@ impl Canvas<'_> {
                 caret += scaled.kern(p, id);
             }
             let glyph = id.with_scale_and_position(scale, point(caret, baseline));
-            caret += scaled.h_advance(id);
+            caret += scaled.h_advance(id) + tracking;
             prev = Some(id);
             if let Some(outline) = font.outline_glyph(glyph) {
                 let b = outline.px_bounds();
@@ -86,11 +121,16 @@ impl Canvas<'_> {
                 });
             }
         }
-        caret - x
+        caret - x - if text.is_empty() { 0.0 } else { tracking }
     }
 }
 
 pub fn measure(font: &FontRef<'static>, size: f32, text: &str) -> f32 {
+    measure_spaced(font, size, text, 0.0)
+}
+
+/// The width `text` takes with `tracking` pixels between the letters.
+pub fn measure_spaced(font: &FontRef<'static>, size: f32, text: &str, tracking: f32) -> f32 {
     let scaled = font.as_scaled(PxScale::from(size));
     let mut width = 0.0;
     let mut prev = None;
@@ -99,10 +139,10 @@ pub fn measure(font: &FontRef<'static>, size: f32, text: &str) -> f32 {
         if let Some(p) = prev {
             width += scaled.kern(p, id);
         }
-        width += scaled.h_advance(id);
+        width += scaled.h_advance(id) + tracking;
         prev = Some(id);
     }
-    width
+    (width - if text.is_empty() { 0.0 } else { tracking }).max(0.0)
 }
 
 /// Shortens `text` with an ellipsis until it fits in `max` pixels.
@@ -153,6 +193,19 @@ mod tests {
         for c in "“”…—×·éąężł→✓".chars() {
             assert_ne!(f.glyph_id(c).0, 0, "missing glyph {c}");
         }
+    }
+
+    #[test]
+    fn brand_fonts_draw_the_wordmark() {
+        let f = fonts();
+        for c in "アクク".chars() {
+            assert_ne!(f.display.glyph_id(c).0, 0, "missing glyph {c}");
+        }
+        for c in "AKUKU…·“”".chars() {
+            assert_ne!(f.extra_bold.glyph_id(c).0, 0, "missing glyph {c}");
+        }
+        let (size, track) = (12.0, 3.0);
+        assert!(measure_spaced(&f.extra_bold, size, "AKUKU", track) > measure(&f.extra_bold, size, "AKUKU"));
     }
 
     #[test]

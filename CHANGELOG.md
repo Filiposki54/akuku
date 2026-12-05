@@ -30,6 +30,13 @@ a fix-only release bumps PATCH.
 - The brand icon now shows as the Akuku logo everywhere the operating system asks for one: the
   preview window on Linux and Windows, the Linux app menu entry (`install.sh` now installs the
   hicolor theme icons), and the Windows installer, shortcuts and uninstall entry.
+- The window wears the new brand: a black header with the Akuku mark, a yellow platform-tile
+  strip, and a dark preview area next to a white sidebar. The waiting screen shows the code card
+  with "Scan the code with your phone.", three numbered steps under "Next stop", the USB and
+  iPhone alternatives, and a status chip above the camera line. Windows too narrow for a sidebar
+  stack the steps under the code. Messages such as "Phone plugged in" or a failed USB camera keep
+  their place at the top of the sidebar, and warnings are ink on a pale yellow chip. Inter
+  ExtraBold and Dela Gothic One are built into the program.
 
 ## v0.5.1 (2026-12-02)
 
