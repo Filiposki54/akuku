@@ -10,6 +10,7 @@ const STATE = `(() => {
   return {
     status, stats, fps, sub: q('#sub')?.textContent ?? '', kind: document.body?.dataset.state ?? '',
     trust: shown('#trust'), takeover: shown('#takeover'), start: shown('#start'),
+    lens: q('#lensName')?.textContent ?? '', track: typeof stream !== 'undefined' ? stream?.getVideoTracks()[0]?.id ?? '' : '',
     live: status === 'Live on your computer' && fps > 0,
     text: (document.body?.innerText ?? '').replace(/\\s*\\n\\s*/g, ' | '),
   };

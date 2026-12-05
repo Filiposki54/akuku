@@ -12,10 +12,14 @@ const tab = await phoneTab(port, { pid }).catch((e) => { log(e.message); process
 const page = new Page(tab);
 
 // AKUKU_VERIFY_NO_TRUST=1 replays pages older than the trust screen (#27).
-if (!process.env.AKUKU_VERIFY_NO_TRUST && !(await tab.eval('location.protocol')).startsWith('file')) {
+const fileOrigin = (await tab.eval('location.protocol')).startsWith('file');
+if (process.env.AKUKU_VERIFY_NO_TRUST || fileOrigin) {
+  result(`SKIP: [trust-screen] ${fileOrigin ? 'the page was opened from file://' : 'AKUKU_VERIFY_NO_TRUST is set'}`);
+} else {
   const trust = await page.until((s) => s.trust, 15_000);
   if (!trust.trust) {
     log(`no trust screen within 15 s: ${trust.status}`);
+    result(`FAIL: [trust-screen] no trust screen within 15 s: "${trust.status}"`);
     process.exit(1);
   }
   await page.redact();
@@ -28,6 +32,7 @@ const state = await page.until((s) => s.live, 30_000);
 await tab.shot(`${run}/phone.png`);
 log(`page: ${state.text}`);
 log(state.live ? `live, computer: ${state.fps} fps` : `not live within 30 s (computer fps ${state.fps})`);
-if (state.live) result(`PASS: [live] the page shows "${state.status}" and the computer decodes ${state.fps} fps`);
+result(state.live ? `PASS: [live] the page shows "${state.status}" and the computer decodes ${state.fps} fps`
+  : `FAIL: [live] not live within 30 s: "${state.status}", computer ${state.fps} fps`);
 tab.detach();
 process.exit(state.live ? 0 : 1);

@@ -40,17 +40,19 @@ async function snap(page, name) {
     await sleep(350);
     const l = await page.layout();
     await page.tab.shot(`${run}/shots/${name}-${w}.png`);
-    result(l.scrollWidth <= l.W && l.bad.length === 0, `layout/${name}-${w}`,
+    // l.W === w: a viewport that did not resize would measure the wrong phone and pass anyway.
+    result(l.W === w && l.scrollWidth <= l.W && l.bad.length === 0, `layout/${name}-${w}`,
       `scrollWidth ${l.scrollWidth}, innerWidth ${l.W}${l.bad.length ? ', ' + l.bad.join(', ') : ''}`);
   }
 }
 
-async function trustAndGoLive(page, what) {
+// A second phone pairs like the first: trust screen, then live. Throws when it does not.
+async function trustAndGoLive(page) {
   const t = await page.until((s) => s.trust, 15_000);
-  if (!t.trust) return result(false, what, `no trust screen: "${t.status}"`);
+  if (!t.trust) throw new Error(`second phone: no trust screen: "${t.status}"`);
   await page.click('#trust');
   const s = await page.until((x) => x.live, 25_000);
-  return result(s.live, what, s.live ? `live, computer ${s.fps} fps` : `not live: "${s.status}" ${s.stats}`);
+  if (!s.live) throw new Error(`second phone not live: "${s.status}" ${s.stats}`);
 }
 
 const check = async (id, fn) => {
@@ -63,18 +65,6 @@ const check = async (id, fn) => {
   }
 };
 
-// --- the program itself
-await check('cli/help-version', async () => {
-  const help = spawnSync(bin, ['--help'], { encoding: 'utf8' });
-  const version = spawnSync(bin, ['--version'], { encoding: 'utf8' });
-  const want = process.env.AKUKU_VERIFY_BIN ? null
-    : readFileSync(`${root}/Cargo.toml`, 'utf8').match(/^version = "(.+)"/m)[1];
-  const got = version.stdout.trim();
-  const ok = help.status === 0 && /--no-usb/.test(help.stdout) && version.status === 0
-    && /^akuku \d+\.\d+\.\d+$/.test(got) && (!want || got === `akuku ${want}`);
-  return [ok, `--help exits ${help.status}, --version exits ${version.status} with "${got}"${want ? `, Cargo.toml has ${want}` : ''}`];
-});
-
 const main = new Page(await phoneTab(port));
 await main.redact();
 
@@ -86,15 +76,13 @@ await check('notranslate', async () => {
 });
 
 // --- the live screen and its sheets, at 360 and 412 px
-if (wanted('layout/')) {
-  await snap(main, 'live');
-  await main.click('#settingsBtn');
-  await snap(main, 'settings');
-  await main.click('#done');
-  await main.click('#lensBtn');
-  await snap(main, 'lens');
-  await main.click('#done');
-}
+await snap(main, 'live');
+await main.click('#settingsBtn');
+await snap(main, 'settings');
+await main.click('#done');
+await main.click('#lensBtn');
+await snap(main, 'lens');
+await main.click('#done');
 await check('dim', async () => {
   await main.click('#dimBtn');
   await snap(main, 'dim');
@@ -113,12 +101,17 @@ await check('quality', async () => {
   return [/1080p/.test(s.sub) && back.live, `1080p: "${s.sub}", back to 720p: "${back.sub}"`];
 });
 await check('lens-switch', async () => {
+  // The lens chip must name the new lens and the camera must restart with a new track; the word
+  // "Front" alone is always on the page, in the lens sheet.
+  const before = await main.state();
   await main.tab.eval(`document.querySelector('#lens [data-id=front]').click()`);
-  const s = await main.until((x) => x.live && /Front/.test(x.text), 15_000);
+  const s = await main.until((x) => x.live && x.lens === 'Front' && x.track && x.track !== before.track, 15_000);
   // #1: switching back to the main camera used to fail.
   await main.tab.eval(`document.querySelector('#lens [data-id=main]').click()`);
-  const back = await main.until((x) => x.live && / Main /.test(` ${x.text} `.replace(/\|/g, ' ')), 15_000);
-  return [s.live && back.live, `front: ${s.live ? 'live' : s.status}, back to main: ${back.live ? 'live' : back.status}`];
+  const back = await main.until((x) => x.live && x.lens === 'Main' && x.track && x.track !== s.track, 15_000);
+  const ok = s.live && s.lens === 'Front' && s.track !== before.track && back.live && back.lens === 'Main' && back.track !== s.track;
+  return [ok, `front: ${s.lens || '?'} ${s.live ? 'live' : s.status}, new camera track: ${s.track !== before.track}; `
+    + `back: ${back.lens || '?'} ${back.live ? 'live' : back.status}, new camera track: ${back.track !== s.track}`];
 });
 await check('mic', async () => {
   await main.click('#mic');
@@ -136,7 +129,7 @@ await check('takeover', async () => {
   try {
     await other.redact();
     await snap(other, 'trust');
-    if (!(await trustAndGoLive(other, 'trust-second-origin'))) throw new Error('second phone did not go live');
+    await trustAndGoLive(other);
     const s = await main.until((x) => x.takeover, 8_000);
     if (s.takeover) await snap(main, 'takeover');
     await main.click('#takeover');
@@ -248,11 +241,6 @@ await check('contract/h264-after-restart', async () => {
   const again = await page.tab.eval(`(async () => { jpegOnly = true; await startCamera(); return jpegOnly; })()`);
   return [again === false, `JPEG fallback after a camera restart: ${again}`];
 });
-await check('contract/still-live', async () => {
-  const s = await page.until((x) => x.live, 20_000);
-  return [s.live, s.live ? `live after the contract checks, computer ${s.fps} fps` : `"${s.status}"`];
-});
-
 page.tab.detach();
 main.tab.detach();
 process.exit(failed ? 1 : 0);

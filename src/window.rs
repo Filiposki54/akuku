@@ -1775,7 +1775,8 @@ mod tests {
         }
         let (app, no_link) = (App::new(shared.clone(), None), App::new(bare.clone(), None));
         let banner = UpdateCheck::banner("0.6.0");
-        let bright = |buf: &[u32]| buf.iter().filter(|&&p| (p >> 16 & 0xff).min(p >> 8 & 0xff).min(p & 0xff) >= 0xe8).count();
+        // A QR code is rows of white and ink modules: count white-to-ink edges. A blank card adds two per row.
+        let edges = |buf: &[u32]| buf.windows(2).filter(|p| p[0] == WHITE && p[1] == INK).count();
         for usb in [UsbState::Absent, UsbState::Ready, UsbState::NoDebugging, UsbState::Unauthorized] {
             shared.set_usb(usb, None);
             bare.set_usb(usb, None);
@@ -1789,9 +1790,9 @@ mod tests {
                         buf
                     };
                     let with = draw(&app);
-                    // The code is a white card of at least 64 x 64 px, about half of it light modules.
-                    let card = bright(&with).saturating_sub(bright(&draw(&no_link)));
-                    assert!(card > 64 * 64 / 2, "{usb:?} {w}x{h} banner {}: no QR code drawn", banner.is_some());
+                    // Measured: the smallest real code adds 372 edges, a card with no modules at most 261.
+                    let code = edges(&with).saturating_sub(edges(&draw(&no_link)));
+                    assert!(code > 320, "{usb:?} {w}x{h} banner {}: no QR code drawn ({code} module edges)", banner.is_some());
                     assert!(with.contains(&YELLOW), "{usb:?} {w}x{h}: no platform-tile strip");
                 }
             }

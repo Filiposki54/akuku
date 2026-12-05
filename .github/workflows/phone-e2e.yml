@@ -4,13 +4,16 @@ name: phone-e2e
 # screen and streams to Akuku. It runs twice: with Akuku built from this commit, and with the latest
 # released Akuku, because GitHub Pages publishes the page to every user the moment it merges.
 # Then it stops and restarts Akuku, opens every page state at 360 and 412 px, and checks that every
-# feature in features.json has a passing check.
+# feature in features.json has a passing check. Nightly it also runs the mutations (verify.sh mutate).
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Nightly, the mutations too: each one breaks a behaviour and expects its check to go red.
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -30,6 +33,9 @@ jobs:
       AKUKU_VERIFY_CHROMIUM: google-chrome
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # The mutations serve pages from the commits that had each bug.
+          fetch-depth: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '0' || '1' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
@@ -72,6 +78,12 @@ jobs:
       - name: every feature has a passing check
         if: success() || failure()
         run: node .agents/skills/verify-akuku/features.mjs e2e-proof/this-commit/result.txt e2e-proof/latest-release/result.txt | tee e2e-proof/features.txt
+      - name: every check goes red when its behaviour breaks (nightly and on demand)
+        if: (success() || failure()) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: |
+          s=0; AKUKU_VERIFY_BIN="$RUNNER_TEMP/this-commit/akuku/akuku" .agents/skills/verify-akuku/verify.sh mutate || s=$?
+          cp "$(ls -d target/verify-akuku/mutate-* | tail -1)/result.txt" e2e-proof/mutations.txt
+          exit $s
       - id: upload
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

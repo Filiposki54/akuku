@@ -38,17 +38,26 @@ Read-only. It checks that this run's Akuku is alive, that it owns TCP and UDP 84
 
 `launch` copies `src/phone.html` from the working tree, so the run tests your edits to the page and not the published one, and serves it the way GitHub Pages does: over http from `127.0.0.2`, ports 8780-8783, one origin per port. `phone` opens `http://127.0.0.2:8780/cam/index.html#t=…&d=…&f=…` with `--use-fake-device-for-media-stream` and a Polish browser locale. A new origin does not know the computer, so the page shows "Confirm new computer" (`trust.png`); `phone.mjs` clicks "Trust and connect" over the Chrome DevTools Protocol on port 9334 and waits up to 30 s. It passes when the page shows `Live on your computer` and `computer: N fps` with N above 0. The computer reports that number back over the data channel, so it proves that the computer decodes frames. `AKUKU_VERIFY_ORIGIN=file` brings back the old `file://` shortcut, which skips the trust screen.
 
-`scenarios` runs `scenarios.mjs` on the live pairing. Each check writes one `PASS: [id] …` or `FAIL: [id] …` line:
+`scenarios` runs `scenarios.mjs` on the live pairing. Each check writes one `PASS: [id] …`, `FAIL: [id] …` or `SKIP: [id] <reason>` line. A skipped check never counts as a pass:
 
-- `cli/help-version`, `notranslate` (no text open to Chrome Translate);
-- `layout/<state>-<width>`: every state at 360 and 412 px (live, settings, lens, dim, trust, takeover, broken link, no token, connection lost, unreachable), with a screenshot in `shots/`. Nothing may stick out sideways, and no chip over the picture may cover another;
-- `dim`, `quality`, `lens-switch`, `mic`, `takeover`, `broken-link`, `no-token`;
+- `notranslate` (no text open to Chrome Translate);
+- `layout/<state>-<width>`: every state at 360 and 412 px (live, settings, lens, dim, trust, takeover, broken link, no token, connection lost, unreachable), with a screenshot in `shots/`. The viewport must really be that wide, nothing may stick out sideways, and no chip over the picture may cover another;
+- `dim`, `quality` (the computer answers with the new size), `lens-switch` (the lens chip names the new lens and the camera restarts with a new track), `mic`, `takeover`, `broken-link`, `no-token`;
 - `stale-live`: Akuku is killed and the page must leave "Live on your computer" within 4.5 s; `reconnect`: Akuku restarts and the same page goes live; `recover`: a page opened while Akuku is down says so and connects once it starts;
 - `contract/…`: the page's answers to computer messages, replayed through its own handler. These are the regressions from #2, #3, #4 and #34; they fail on the page before each fix.
 
 `verify.sh stop` kills this run's Akuku with `SIGKILL`, `verify.sh start` starts it again with the same pairing. `AKUKU_VERIFY_ONLY=<regex>` runs only the matching check ids. `AKUKU_VERIFY_PAGE=<file>` tests another copy of the page, and `AKUKU_VERIFY_BIN=<binary>` another Akuku, such as a release: CI runs this commit's page with this commit's Akuku and with the latest release (`ci.sh`). `AKUKU_VERIFY_NO_TRUST=1` replays pages older than the trust screen.
 
 `features.json` lists every user-visible feature and the checks that prove it: these scenario ids, cargo tests and CI jobs. `node features.mjs result.txt` fails when a feature has no check, a named test or job does not exist or is `#[ignore]`d, a named scenario did not pass, or a scenario belongs to no feature. To add a feature, add its checks there; to remove one, delete its entry, so the removal shows in review. `lint-phone.mjs` checks the page statically: the script parses, every `#id` the script uses exists, no third-party requests, translation off, and a 64 KB size budget.
+
+## Prove a check can fail
+
+```
+.agents/skills/verify-akuku/verify.sh mutate     # every mutation, about 4 minutes
+AKUKU_VERIFY_MUTATION=dead-lens .agents/skills/verify-akuku/verify.sh mutate
+```
+
+`MUTATIONS` in `verify.sh` is a short list. Each line breaks one behaviour of the page, either by serving the page from the commit that had the bug (`@<commit>`) or by one `find ==> replace` edit, runs only the checks that guard it, and expects them to go red. A mutated page must still pass `lint-phone`, so a syntax error cannot make every check fail at once. A mutation whose checks stay green means a check that cannot fail: fix the check or delete it. CI runs the list nightly and on demand. A new scenario adds its mutation here, and `docs/testing.md` records it.
 
 To drive other features, keep the run open (`launch`, then `phone`, and no `cleanup`), then use the phone tab:
 

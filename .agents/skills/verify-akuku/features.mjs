@@ -1,6 +1,7 @@
 // Checks features.json against the code and against verify's result.txt files.
 //   node features.mjs                      every feature has a check, and every cargo test and CI job it names exists
-//   node features.mjs result.txt [...]     also: every e2e check passed in each result file, and none is unlisted
+//   node features.mjs result.txt [...]     also: every e2e check passed (not failed, not skipped) in each result file,
+//                                          and none is unlisted
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +40,8 @@ class Check {
     for (const r of results) {
       const esc = id.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
       if (new RegExp(`^FAIL: \\[${esc}\\]`, 'm').test(r.text)) return `${id} failed in ${r.file}`;
+      const skip = r.text.match(new RegExp(`^SKIP: \\[${esc}\\] (.*)$`, 'm'));
+      if (skip) return `${id} was skipped in ${r.file} (${skip[1]}); a skipped check does not count as a pass`;
       if (!new RegExp(`^PASS: \\[${esc}\\]`, 'm').test(r.text)) return `${id} did not run in ${r.file}`;
     }
     return null;
@@ -65,7 +68,7 @@ for (const f of features) {
 // A scenario nobody maps to a feature is either dead or a feature missing from the list.
 const layout = [...e2e].some((id) => id.startsWith('layout/'));
 for (const r of results) {
-  for (const [, id] of r.text.matchAll(/^(?:PASS|FAIL): \[([^\]]+)\]/gm)) {
+  for (const [, id] of r.text.matchAll(/^(?:PASS|FAIL|SKIP): \[([^\]]+)\]/gm)) {
     if (!e2e.has(id) && !(layout && id.startsWith('layout/'))) errors.push(`${id} in ${r.file} belongs to no feature in features.json`);
   }
 }

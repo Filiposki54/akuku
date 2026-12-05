@@ -138,8 +138,8 @@ scenarios() {
 }
 
 window() {
-  grep -q -- --no-window "$RUN/args" && { echo "window: skip (launched with --no-window)"; return; }
-  command -v hyprctl >/dev/null && command -v grim >/dev/null || { echo "window: skip (needs hyprctl and grim)"; return; }
+  grep -q -- --no-window "$RUN/args" && { echo "SKIP: [window] launched with --no-window" | tee -a "$RUN/result.txt"; return; }
+  command -v hyprctl >/dev/null && command -v grim >/dev/null || { echo "SKIP: [window] needs hyprctl and grim" | tee -a "$RUN/result.txt"; return; }
   local pid at; pid=$(cat "$RUN/akuku.pid")
   at=$(hyprctl clients -j | jq -r --argjson p "$pid" '.[] | select(.pid == $p) | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -1)
   [[ -n $at ]] || fail "no Akuku window for pid $pid"
@@ -156,8 +156,72 @@ cleanup() {
   echo "evidence kept: $RUN"
 }
 
+# Proves the checks can fail. Each line breaks one behaviour of the phone page, runs the checks that
+# guard it, and expects every listed check to go red: "@<commit>" serves the page from a commit that
+# had the bug, "find ==> replace" edits this commit's page once. A check marked "+" only runs first, as
+# setup. A mutation that leaves its checks green means a test that cannot fail: fix it or delete it.
+MUTATIONS=$(cat <<'LIST'
+trust-skipped ;; trust-screen ;; return !DirectSocket.isTrusted(print); ==> return false;
+no-frames ;; live ;; inflight >= 4) return; ==> inflight >= 0) return;
+translated-page ;; notranslate ;; @a26945d
+stats-over-pills ;; layout/live ;; @068a312
+button-too-wide ;; +takeover layout/trust ;; </style> ==> #trust{min-width:420px}</style>
+stale-live ;; stale-live ;; @a9e202b
+no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 1500); ==> retry = 0;
+no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
+broken-link-silent ;; broken-link ;; status('This link is broken. Scan the QR code on your computer again.', 'warn'); ==> status('Connecting…');
+no-token-silent ;; no-token ;; if (!token) { ==> if (false) {
+dead-1080p ;; quality ;; $('#r1080').onclick = () => sendText('res:1920x1080'); ==> $('#r1080').onclick = () => {};
+dead-lens ;; lens-switch ;; if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id); ==> ;
+dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
+dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};
+before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status contract/mic-warning-keeps-live ;; @00726d7
+jpeg-forever ;; contract/h264-after-restart ;; @c26016a
+cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
+LIST
+)
+
+mutate() {
+  [[ -x $BIN ]] || cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
+  local out line id expect src page only c notrust survived=0 red green
+  out=$RUNS/mutate-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
+  while IFS= read -r line; do
+    id=${line%% ;; *}; line=${line#* ;; }; expect=${line%% ;; *}; src=${line#* ;; }
+    [[ -n ${AKUKU_VERIFY_MUTATION:-} && $id != "$AKUKU_VERIFY_MUTATION" ]] && continue
+    page=$out/$id.html
+    if [[ $src == @* ]]; then
+      git -C "$ROOT" show "${src#@}:src/phone.html" > "$page" || fail "no page at ${src#@}"
+    else
+      cp "$PAGE" "$page"
+      node -e 'const fs = require("fs"); const [f, a, b] = process.argv.slice(1); const s = fs.readFileSync(f, "utf8");
+        if (s.split(a).length !== 2) process.exit(1); fs.writeFileSync(f, s.replace(a, () => b));' "$page" "${src%% ==> *}" "${src#* ==> }" \
+        || { echo "FAIL: [mutant/$id] the page no longer has: ${src%% ==> *}" | tee -a "$out/result.txt"; survived=1; continue; }
+      # A mutation that breaks the script kills every check at once and proves nothing about its own.
+      node "$HERE/lint-phone.mjs" "$page" > /dev/null \
+        || { echo "FAIL: [mutant/$id] the mutated page does not pass lint-phone" | tee -a "$out/result.txt"; survived=1; continue; }
+    fi
+    only=$(tr ' ' '\n' <<<"$expect" | sed 's/^+//' | paste -sd'|')
+    # Pages from before the trust screen (#27) go straight to live.
+    notrust=; grep -q requiresConfirmation "$page" || notrust=1
+    AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
+      "$HERE/ci.sh" "$BIN" "$out/$id" > "$out/$id.log" 2>&1
+    red=(); green=()
+    for c in $expect; do
+      [[ $c == +* ]] && continue
+      if grep -q "^FAIL: \[$c" "$out/$id/result.txt" 2>/dev/null; then red+=("$c"); else green+=("$c"); fi
+    done
+    if (( ${#green[@]} )); then
+      survived=1; echo "FAIL: [mutant/$id] survived: ${green[*]} stayed green" | tee -a "$out/result.txt"
+    else
+      echo "PASS: [mutant/$id] went red: ${red[*]}" | tee -a "$out/result.txt"
+    fi
+  done <<<"$MUTATIONS"
+  echo "mutations: $out/result.txt"
+  return $survived
+}
+
 case ${1:-} in
-  launch|doctor|phone|scenarios|start|stop|window|cleanup) "$1" ;;
+  launch|doctor|phone|scenarios|start|stop|window|cleanup|mutate) "$1" ;;
   eval) node "$HERE/cdp.mjs" $CDP eval "$2" ;;
   shot) node "$HERE/cdp.mjs" $CDP shot "$RUN/$2" && echo "shot: $RUN/$2" ;;
   all)
@@ -165,5 +229,5 @@ case ${1:-} in
     ("$0" phone) && ("$0" scenarios) && sleep 2 && ("$0" window); s=$?
     "$0" cleanup
     exit $s ;;
-  *) echo "usage: $0 launch|doctor|phone|scenarios|start|stop|window|eval JS|shot NAME|cleanup|all" >&2; exit 2 ;;
+  *) echo "usage: $0 launch|doctor|phone|scenarios|start|stop|window|eval JS|shot NAME|cleanup|all|mutate" >&2; exit 2 ;;
 esac
