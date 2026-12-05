@@ -133,33 +133,42 @@ await check('mic', async () => {
 // --- a second phone takes over, and the first one takes it back
 await check('takeover', async () => {
   const other = new Page(await openTab(port, url(1)));
-  await other.redact();
-  await snap(other, 'trust');
-  if (!(await trustAndGoLive(other, 'trust-second-origin'))) throw new Error('second phone did not go live');
-  const s = await main.until((x) => x.takeover, 8_000);
-  if (s.takeover) await snap(main, 'takeover');
-  await main.click('#takeover');
-  const back = await main.until((x) => x.live, 25_000);
-  const lost = await other.until((x) => x.takeover, 8_000);
-  await other.tab.close();
-  return [s.takeover && back.live && lost.takeover,
-    `first phone: "${s.status}", took back: ${back.live ? 'live' : back.status}, second phone: "${lost.status}"`];
+  try {
+    await other.redact();
+    await snap(other, 'trust');
+    if (!(await trustAndGoLive(other, 'trust-second-origin'))) throw new Error('second phone did not go live');
+    const s = await main.until((x) => x.takeover, 8_000);
+    if (s.takeover) await snap(main, 'takeover');
+    await main.click('#takeover');
+    const back = await main.until((x) => x.live, 25_000);
+    const lost = await other.until((x) => x.takeover, 8_000);
+    return [s.takeover && back.live && lost.takeover,
+      `first phone: "${s.status}", took back: ${back.live ? 'live' : back.status}, second phone: "${lost.status}"`];
+  } finally {
+    await other.tab.close();
+  }
 });
 
 // --- broken and missing links (#4)
 await check('broken-link', async () => {
   const p = new Page(await openTab(port, url(0, '#t=abc&d=broken&f=broken')));
-  const s = await p.until((x) => /link is broken/.test(x.status), 5_000);
-  await snap(p, 'broken-link');
-  await p.tab.close();
-  return [/link is broken/.test(s.status), `"${s.status}"`];
+  try {
+    const s = await p.until((x) => /link is broken/.test(x.status), 5_000);
+    await snap(p, 'broken-link');
+    return [/link is broken/.test(s.status), `"${s.status}"`];
+  } finally {
+    await p.tab.close();
+  }
 });
 await check('no-token', async () => {
   const p = new Page(await openTab(port, url(0, '#')));
-  const s = await p.until((x) => /No pairing code/.test(x.status), 5_000);
-  await snap(p, 'no-token');
-  await p.tab.close();
-  return [/No pairing code/.test(s.status), `"${s.status}"`];
+  try {
+    const s = await p.until((x) => /No pairing code/.test(x.status), 5_000);
+    await snap(p, 'no-token');
+    return [/No pairing code/.test(s.status), `"${s.status}"`];
+  } finally {
+    await p.tab.close();
+  }
 });
 
 // --- the computer goes away and comes back
