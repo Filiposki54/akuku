@@ -8,12 +8,15 @@ use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
-use super::{Command, Icon, QUIT_LABEL, Sender, TITLE, TOGGLE_LABEL};
+use super::{Command, Icon, LIVE_TITLE, QUIT_LABEL, Sender, TITLE, TOGGLE_LABEL, Tone};
 
 const ICON_SIZES: [u32; 4] = [22, 32, 48, 64];
+/// Most Linux panels are dark, so the mark is light.
+const TONE: Tone = Tone::Light;
 
 struct Item {
     sender: Sender,
+    live: bool,
 }
 
 impl ksni::Tray for Item {
@@ -28,12 +31,17 @@ impl ksni::Tray for Item {
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         ICON_SIZES
             .iter()
-            .map(|&size| ksni::Icon { width: size as i32, height: size as i32, data: Icon::argb_be(size) })
+            .map(|&size| ksni::Icon {
+                width: size as i32,
+                height: size as i32,
+                data: Icon::argb_be(size, TONE, self.live),
+            })
             .collect()
     }
 
     fn tool_tip(&self) -> ToolTip {
-        ToolTip { title: TITLE.into(), description: "Phone webcam".into(), ..Default::default() }
+        let title = if self.live { LIVE_TITLE } else { TITLE };
+        ToolTip { title: title.into(), description: "Phone webcam".into(), ..Default::default() }
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -77,12 +85,21 @@ impl Tray {
         let handle = Arc::new(Mutex::new(None));
         let slot = handle.clone();
         let register = move || {
-            if let Ok(h) = (Item { sender }).spawn() {
+            if let Ok(h) = (Item { sender, live: false }).spawn() {
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
             }
         };
         let _ = thread::Builder::new().name("tray".into()).spawn(register);
         Tray { handle }
+    }
+
+    /// Redraws the icon with or without the live dot. The panel is sent the new pixmap.
+    pub fn set_live(&self, live: bool) {
+        let handle = self.handle.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(h) = handle.as_ref() {
+            // Waits for the tray service to take the change, so two calls cannot cross over.
+            let _ = h.update(|item: &mut Item| item.live = live);
+        }
     }
 }
 

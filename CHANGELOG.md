@@ -19,6 +19,9 @@ a fix-only release bumps PATCH.
   edge, the "Akuku! We can see you." headline, the "Live on your computer" status and quality line,
   and concrete round control buttons with ink icons. The settings sheet is white/ink/yellow with the
   tile strip on top. No WebRTC, pairing or camera-control logic changed.
+- The tray icon shows the Akuku mark: light on dark panels, and on Windows drawn dark when the taskbar
+  uses the light theme. While the camera streams it gains the red live dot and the tooltip reads
+  "Akuku · live".
 
 ## v0.5.1 (2026-12-02)
 
