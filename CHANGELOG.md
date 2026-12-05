@@ -9,6 +9,10 @@ a fix-only release bumps PATCH.
   icon, tray glyphs) plus generated PNGs and a multi-size `akuku.ico`, with
   `scripts/brand-icons.sh` to regenerate them reproducibly.
 - Install site (`site/index.html`) restyled to the Akuku brand: white page, ink text, yellow accents, station-sign header and strips, self-hosted Dela Gothic One subset for the アクク mark, and PNG favicons. No third-party requests.
+- Phone page: the pre-camera screens (connecting, camera off, take-over, trust) are restyled in the
+  Akuku brand — white background, "AK / 01" station badge, アクク AKUKU wordmark, big icon, black
+  "Turn camera on" button with a yellow dot and the yellow platform-tile strip at the bottom.
+  No WebRTC, pairing or camera-control logic changed.
 
 ## v0.5.1 (2026-12-02)
 
