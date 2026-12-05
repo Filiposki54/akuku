@@ -207,10 +207,10 @@ mod tests {
         for c in "アクク".chars() {
             assert_ne!(f.display.glyph_id(c).0, 0, "missing glyph {c}");
         }
-        for c in "AKUKU…·“”".chars() {
+        for c in "AKUKU…·“”✓!".chars() {
             assert_ne!(f.extra_bold.glyph_id(c).0, 0, "missing glyph {c}");
         }
-        for c in "ばあ!".chars() {
+        for c in "ばあ!別のホーム".chars() {
             assert_ne!(f.japanese.glyph_id(c).0, 0, "missing glyph {c}");
         }
         for c in "0123456789×·fps ".chars() {

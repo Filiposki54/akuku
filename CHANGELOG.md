@@ -34,7 +34,7 @@ a fix-only release bumps PATCH.
   strip, and a dark preview area next to a white sidebar. The waiting screen shows the code card
   with "Scan the code with your phone.", three numbered steps under "Next stop", the USB and
   iPhone alternatives, and a status chip above the camera line. Windows too narrow for a sidebar
-  stack the steps under the code. Messages such as "Phone plugged in" or a failed USB camera keep
+  stack the steps under the code. Messages such as "Phone plugged in" keep
   their place at the top of the sidebar, and warnings are ink on a pale yellow chip. Inter
   ExtraBold and Dela Gothic One are built into the program.
 - The window's connected state wears the brand too: the picture is letterboxed into the preview
@@ -43,6 +43,16 @@ a fix-only release bumps PATCH.
   keyboard hint at the foot. A red LIVE pill and a DM Mono line with the real picture size and
   frame rate sit over the picture. Full screen, or a window too narrow for the sidebar, still
   fills the window with the picture and fades those pills away after a few seconds of quiet.
+- The window's failures wear the brand, and only the ones the app can really see. A USB camera
+  that did not start draws a yellow board that also says 別のホーム and keeps the code, so the phone
+  can send over Wi-Fi instead. No virtual camera draws the same board, because the picture then
+  only lives in this window. The board has an ink "!" in a white disc, a headline in the brand
+  voice ("The USB camera didn't start.", "No system camera yet.") and the real error text under it.
+  The sidebar lists what still works with a tick and what broke with the one red mark, and the
+  state sits on a pale red chip. A phone that only needs something done on it, such as USB
+  debugging, keeps its pale yellow notice.
+- `site/window.png` is the branded waiting screen again, rendered from the window's own screenshot
+  test so it cannot drift.
 
 ## v0.5.1 (2026-12-02)
 

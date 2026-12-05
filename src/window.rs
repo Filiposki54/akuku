@@ -25,10 +25,13 @@ const CONCRETE: u32 = 0xed_ed_eb;
 const GRAPHITE: u32 = 0x5c_5c_5c;
 const YELLOW: u32 = 0xff_c9_00;
 const TILE_DOT: u32 = 0xe0_af_00;
-/// The only red in the window: the LIVE pill and nothing else.
-const LIVE: u32 = 0xe8_32_2b;
+/// The brand red, and only where the station says something is live or something is broken: the
+/// LIVE pill and the marker beside a failure.
+const RED: u32 = 0xe8_32_2b;
 /// Warnings are ink on a pale yellow chip, never red.
 const NOTICE: u32 = 0xff_f4_cc;
+/// The status chip while something failed: ink on pale red, still without the red itself.
+const ALARM: u32 = 0xfd_ec_ea;
 /// The translucent pill that carries the technical line over the picture.
 const PILL: u32 = 0x0c_0d_11;
 
@@ -428,6 +431,31 @@ impl Board {
         self.text(Font::Regular, note_size, note_color, Align::Left, indent, note);
     }
 
+    /// A line of the status list: a tick on a concrete disc for what works, the one red mark for
+    /// what does not, and the fact itself beside it.
+    fn status(&mut self, mark: Mark, text: &str) {
+        let s = self.scale;
+        let (radius, size) = (9.0 * s, 14.0 * s);
+        let center = self.y + size * 0.66;
+        let (disc, glyph, glyph_size, glyph_paint) = match mark {
+            Mark::Works => ((CONCRETE, 1.0), "✓", 11.0 * s, (INK, 1.0)),
+            Mark::Fails => ((RED, 1.0), "!", 12.0 * s, (WHITE, 1.0)),
+        };
+        self.ops.push(Op::Disc { x: radius, y: center, r: radius, paint: disc });
+        let width = Font::ExtraBold.measure(glyph_size, 0.0, glyph);
+        self.ops.push(Op::Text {
+            font: Font::ExtraBold,
+            size: glyph_size,
+            x: radius - width / 2.0,
+            y: center + glyph_size * 0.36,
+            tracking: 0.0,
+            color: glyph_paint,
+            text: glyph.to_string(),
+        });
+        let color = self.title();
+        self.text(Font::Regular, size, color, Align::Left, 2.0 * radius + 10.0 * s, text);
+    }
+
     /// A short row: a label in the left column and its text after it.
     fn row(&mut self, label: &str, text: &str, column: f32) {
         let s = self.scale;
@@ -466,15 +494,24 @@ impl Board {
         self.text(Font::Regular, 13.5 * s, color, Align::Left, 0.0, value);
     }
 
-    /// A concrete pill with a yellow dot and its text.
-    fn chip(&mut self, text: &str) {
+    /// A pill with a dot and its text: concrete while the app waits, pale red once it failed.
+    fn chip(&mut self, text: &str, tone: Tone) {
         let s = self.scale;
         let size = 12.5 * s;
         let (pad, dot, gap, height) = (12.0 * s, 3.5 * s, 8.0 * s, 26.0 * s);
+        let background = match tone {
+            Tone::Waiting => (CONCRETE, 1.0),
+            Tone::Alarm => (ALARM, 1.0),
+        };
+        let dot_paint = match tone {
+            Tone::Waiting => (YELLOW, 1.0),
+            // The one red of the window marks the failure itself in the list; the chip stays ink.
+            Tone::Alarm => (INK, 1.0),
+        };
         let text = draw::ellipsize(Font::Bold.get(), size, text, (self.width - 2.0 * (pad + dot) - gap).max(size * 4.0));
         let width = (2.0 * pad + 2.0 * dot + gap + Font::Bold.measure(size, 0.0, &text)).min(self.width);
-        self.ops.push(Op::Rect { x: 0.0, y: self.y, w: width, h: height, r: height / 2.0, paint: (CONCRETE, 1.0) });
-        self.ops.push(Op::Disc { x: pad + dot, y: self.y + height / 2.0, r: dot, paint: (YELLOW, 1.0) });
+        self.ops.push(Op::Rect { x: 0.0, y: self.y, w: width, h: height, r: height / 2.0, paint: background });
+        self.ops.push(Op::Disc { x: pad + dot, y: self.y + height / 2.0, r: dot, paint: dot_paint });
         self.ops.push(Op::Text {
             font: Font::Bold,
             size,
@@ -509,6 +546,39 @@ impl Board {
             self.y += line;
         }
         self.y += 2.0 * pad_y;
+    }
+}
+
+/// The mood of the status chip at the foot of the sidebar.
+#[derive(Clone, Copy)]
+enum Tone {
+    /// Nothing is wrong, the app is simply waiting.
+    Waiting,
+    /// Something the app detects failed.
+    Alarm,
+}
+
+/// What a status row says about one fact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Works,
+    Fails,
+}
+
+/// One line of the status list: the phone is connected, the camera did not start.
+#[derive(Debug)]
+struct Status {
+    mark: Mark,
+    text: String,
+}
+
+impl Status {
+    fn works(text: String) -> Status {
+        Status { mark: Mark::Works, text }
+    }
+
+    fn fails(text: String) -> Status {
+        Status { mark: Mark::Fails, text }
     }
 }
 
@@ -547,7 +617,7 @@ impl Panel {
                 }
                 top.step(i, title, note);
             }
-        } else {
+        } else if idle.statuses.is_empty() {
             let color = top.title();
             top.text(Font::Bold, 20.0 * scale, color, Align::Left, 0.0, &idle.title);
             if let Some(note) = &idle.note {
@@ -558,6 +628,16 @@ impl Panel {
                     let color = top.muted();
                     top.text(Font::Regular, 13.5 * scale, color, Align::Left, 0.0, note);
                 }
+            }
+        } else {
+            // A failure the app really sees: what still works, and what broke.
+            top.label("STATUS");
+            top.gap(12.0 * scale);
+            for (i, status) in idle.statuses.iter().enumerate() {
+                if i > 0 {
+                    top.gap(12.0 * scale);
+                }
+                top.status(status.mark, &status.text);
             }
         }
         if idle.other && detail.other {
@@ -573,17 +653,13 @@ impl Panel {
         }
 
         let mut foot = Board::new(scale, width, dark);
-        if let Some(chip) = idle.chip {
-            foot.chip(chip);
+        if let Some((chip, tone)) = idle.chip {
+            foot.chip(chip, tone);
             foot.gap(10.0 * scale);
         }
-        if detail.device {
-            if idle.device_warn {
-                foot.notice(&idle.device);
-            } else {
-                let color = foot.muted();
-                foot.text(Font::Regular, 11.5 * scale, color, Align::Left, 0.0, &idle.device);
-            }
+        if detail.device && let Some(device) = &idle.device {
+            let color = foot.muted();
+            foot.text(Font::Regular, 11.5 * scale, color, Align::Left, 0.0, device);
         }
         Panel { top, foot, gap: 24.0 * scale }
     }
@@ -665,6 +741,121 @@ impl<'a> Code<'a> {
     }
 }
 
+/// A failure the app really sees, in the words of a station announcement: what broke, and the
+/// detail it knows. `label` is the small Japanese label, which only makes sense when the way the
+/// picture travels is what failed.
+struct Fault {
+    label: Option<&'static str>,
+    headline: &'static str,
+    detail: String,
+}
+
+impl Fault {
+    /// 別のホーム, "another platform": take the other way in, so the phone sends over Wi-Fi.
+    const OTHER_PLATFORM: &'static str = "別のホーム";
+    const USB_HEADLINE: &'static str = "The USB camera didn't start.";
+    const NO_CAMERA: &'static str = "No system camera yet.";
+    const NO_CAMERA_DETAIL: &'static str = "The picture is only in this window for now.";
+    const PAD: f32 = 20.0;
+    const MAX_WIDTH: f32 = 440.0;
+    const MARGIN: f32 = 20.0;
+
+    fn new(label: Option<&'static str>, headline: &'static str, detail: impl Into<String>) -> Fault {
+        Fault { label, headline, detail: detail.into() }
+    }
+
+    /// The board's width in an area `area` pixels wide: a comfortable column, narrower in a small
+    /// window.
+    fn width(scale: f32, area: f32) -> f32 {
+        (area - 2.0 * Self::MARGIN * scale).min(Self::MAX_WIDTH * scale).max(120.0 * scale)
+    }
+
+    /// The largest scale at which the board still fits `room` pixels of height.
+    fn fitted(&self, scale: f32, width: f32, room: f32) -> f32 {
+        let mut fitting = scale;
+        for _ in 0..3 {
+            let height = self.board(fitting, width).height();
+            if height <= room {
+                break;
+            }
+            fitting = (fitting * room / height).max(scale * 0.6);
+        }
+        fitting
+    }
+
+    /// The yellow board `width` pixels wide: the ink "!" in a white disc, the label beside it, the
+    /// headline and then the detail, ellipsized to the one line there is room for.
+    fn board(&self, scale: f32, width: f32) -> Board {
+        let s = scale;
+        let pad = Self::PAD * s;
+        // The text keeps `pad` from both edges; the board itself is `width` wide.
+        let mut board = Board::new(s, width - pad, false);
+        let radius = 13.0 * s;
+        let center = pad + radius;
+        board.ops.push(Op::Disc { x: center, y: center, r: radius, paint: (WHITE, 1.0) });
+        let bang = 17.0 * s;
+        let bang_width = Font::ExtraBold.measure(bang, 0.0, "!");
+        board.ops.push(Op::Text {
+            font: Font::ExtraBold,
+            size: bang,
+            x: center - bang_width / 2.0,
+            y: center + bang * 0.36,
+            tracking: 0.0,
+            color: (INK, 1.0),
+            text: "!".into(),
+        });
+        if let Some(label) = self.label {
+            let size = 12.0 * s;
+            board.ops.push(Op::Text {
+                font: Font::Japanese,
+                size,
+                x: center + radius + 9.0 * s,
+                y: center + size * 0.36,
+                tracking: 0.0,
+                color: (INK, 1.0),
+                text: label.to_string(),
+            });
+        }
+        board.y = center + radius + 14.0 * s;
+        board.text(Font::Bold, 20.0 * s, (INK, 1.0), Align::Left, pad, self.headline);
+        board.gap(6.0 * s);
+        let size = 13.0 * s;
+        let detail = draw::ellipsize(Font::Regular.get(), size, &self.detail, width - 2.0 * pad);
+        board.ops.push(Op::Text {
+            font: Font::Regular,
+            size,
+            x: pad,
+            y: board.y + size,
+            tracking: 0.0,
+            color: (GRAPHITE, 1.0),
+            text: detail,
+        });
+        board.y += (size * 1.35).round() + pad;
+        board.ops.insert(0, Op::Rect { x: 0.0, y: 0.0, w: width, h: board.y, r: 16.0 * s, paint: (YELLOW, 1.0) });
+        board
+    }
+}
+
+/// A fitted fault board, with the width it was laid out at so it can be centred.
+struct Alert {
+    board: Board,
+    width: f32,
+}
+
+impl Alert {
+    fn new(fault: &Fault, scale: f32, width: f32) -> Alert {
+        Alert { board: fault.board(scale, width), width }
+    }
+
+    fn height(&self) -> f32 {
+        self.board.height()
+    }
+
+    fn draw(&self, c: &mut Canvas, area: &Rect, y: f32) {
+        self.board.draw(c, area.x + (area.w - self.width) / 2.0, y);
+    }
+}
+
 /// What the window shows while there is no picture yet.
 struct Idle {
     title: String,
@@ -674,9 +865,12 @@ struct Idle {
     steps: bool,
     /// Offer USB and iPhone next to the Wi-Fi code.
     other: bool,
-    chip: Option<&'static str>,
-    device: String,
-    device_warn: bool,
+    /// What still works and what broke, instead of the title.
+    statuses: Vec<Status>,
+    /// The failure on the yellow board over the code.
+    fault: Option<Fault>,
+    chip: Option<(&'static str, Tone)>,
+    device: Option<String>,
     /// The two lines under the code card, when the code is what the screen asks for.
     scan: Option<(&'static str, &'static str)>,
 }
@@ -693,9 +887,13 @@ impl Idle {
     ];
     const WIFI: (&'static str, &'static str) =
         ("Scan the code with your phone.", "Same Wi-Fi network · encrypted connection");
+    const WIFI_INSTEAD: (&'static str, &'static str) =
+        ("Scan the code with your phone.", "Wi-Fi instead of the USB camera · encrypted connection");
     const HOTSPOT: (&'static str, &'static str) =
         ("Scan the code with the iPhone.", "Personal Hotspot · encrypted connection");
     const WAITING: &'static str = "Waiting for the phone…";
+    const USB_UNAVAILABLE: &'static str = "USB camera unavailable";
+    const NO_CAMERA: &'static str = "No system camera";
 
     fn new() -> Idle {
         Idle {
@@ -704,24 +902,99 @@ impl Idle {
             warn: false,
             steps: false,
             other: false,
+            statuses: Vec::new(),
+            fault: None,
             chip: None,
-            device: String::new(),
-            device_warn: false,
+            device: None,
             scan: None,
         }
     }
 
-    /// The code card and the panel, stacked for a narrow window.
-    fn stacked<'a>(&self, qr: Option<&'a Qr>, scale: f32, width: f32, detail: Detail) -> (Option<Code<'a>>, Panel) {
-        let card = (width * 0.62).min(220.0 * scale);
-        let scan = detail.captions.then_some(self.scan).flatten();
-        let code = qr.map(|qr| Code::new(qr, scale, card, width, scan));
-        (code, Panel::new(self, scale, true, width, detail))
+    /// How the phone is connected, in a few words.
+    fn path(link: Link) -> &'static str {
+        match link {
+            Link::Usb => "USB",
+            Link::Wifi => "Wi-Fi",
+            Link::Cable => "iPhone cable",
+            Link::None => "no link",
+        }
+    }
+}
+
+/// The dark area's content, top down: the yellow fault board, the white code card and, in a window
+/// too narrow for a sidebar, the panel as well.
+struct Stack<'a> {
+    scale: f32,
+    alert: Option<Alert>,
+    code: Option<Code<'a>>,
+    panel: Option<Panel>,
+}
+
+impl<'a> Stack<'a> {
+    /// The board and the code, fitted into `room` pixels of the preview area.
+    fn preview(idle: &Idle, qr: Option<&'a Qr>, scale: f32, area: &Rect, room: f32) -> Stack<'a> {
+        let alert = idle.fault.as_ref().map(|fault| {
+            let width = Fault::width(scale, area.w);
+            Alert::new(fault, fault.fitted(scale, width, room), width)
+        });
+        // The code is what the person acts on, so it keeps its place and the board sits above it;
+        // when the board has eaten the room, a code too small to scan is worse than none.
+        let left = room - alert.as_ref().map_or(0.0, |alert| alert.height() + Self::GAP * scale);
+        let code = qr
+            .filter(|_| left >= 200.0 * scale)
+            .map(|qr| Code::fitted(qr, scale, area.w, left, idle.scan));
+        Stack { scale, alert, code, panel: None }
     }
 
-    fn stacked_height(&self, qr: Option<&Qr>, scale: f32, width: f32, detail: Detail) -> f32 {
-        let (code, panel) = self.stacked(qr, scale, width, detail);
-        code.map_or(0.0, |code| code.height() + 20.0 * scale) + panel.height()
+    /// Everything on the dark area of a window too narrow for a sidebar.
+    fn narrow(idle: &Idle, qr: Option<&'a Qr>, scale: f32, width: f32, detail: Detail, room: f32) -> Stack<'a> {
+        let alert = idle.fault.as_ref().map(|fault| Alert::new(fault, scale, Fault::width(scale, width)));
+        let card = (width * 0.62).min(220.0 * scale);
+        let scan = detail.captions.then_some(idle.scan).flatten();
+        let code = qr.map(|qr| Code::new(qr, scale, card, width, scan));
+        let mut stack = Stack { scale, alert, code, panel: Some(Panel::new(idle, scale, true, width, detail)) };
+        // Beside a failure the board and the status keep the room: a code shrunk until it cannot
+        // be scanned helps nobody, and the window can be made bigger.
+        if idle.fault.is_some() && stack.height() > room {
+            stack.code = None;
+        }
+        stack
+    }
+
+    const GAP: f32 = 22.0;
+
+    fn gap(&self) -> f32 {
+        Self::GAP * self.scale
+    }
+
+    fn height(&self) -> f32 {
+        let parts = [
+            self.alert.as_ref().map(Alert::height),
+            self.code.as_ref().map(Code::height),
+            self.panel.as_ref().map(Panel::height),
+        ];
+        let mut height = 0.0;
+        let mut count = 0u32;
+        for part in parts.into_iter().flatten() {
+            height += part;
+            count += 1;
+        }
+        height + count.saturating_sub(1) as f32 * self.gap()
+    }
+
+    fn draw(&self, c: &mut Canvas, area: &Rect, y: f32) {
+        let mut y = y;
+        if let Some(alert) = &self.alert {
+            alert.draw(c, area, y);
+            y += alert.height() + self.gap();
+        }
+        if let Some(code) = &self.code {
+            code.draw(c, area, y);
+            y += code.height() + self.gap();
+        }
+        if let Some(panel) = &self.panel {
+            panel.draw(c, area.x, y);
+        }
     }
 }
 
@@ -876,7 +1149,7 @@ impl Pills {
         let tracking = 0.16 * size;
         let width = 2.0 * pad + 2.0 * dot + gap + Font::ExtraBold.measure(size, tracking, "LIVE");
         let mid = y + height / 2.0;
-        c.round_rect(x, y, width, height, height / 2.0, (LIVE, alpha));
+        c.round_rect(x, y, width, height, height / 2.0, (RED, alpha));
         c.circle(x + pad + dot, mid, dot, (WHITE, alpha));
         c.text_spaced(&fonts.extra_bold, size, x + pad + 2.0 * dot + gap, mid + size * 0.36, (WHITE, alpha), "LIVE", tracking);
 
@@ -1032,9 +1305,15 @@ impl App {
         match (&fast, s.link(), s.usb()) {
             (Fast::Starting | Fast::On, _, _) => idle.title = "Starting the USB camera…".into(),
             (Fast::Failed(e), Link::Usb | Link::Wifi | Link::Cable, _) => {
-                idle.title = "Phone connected".into();
-                idle.warn = true;
-                idle.note = Some(format!("USB camera unavailable: {e}"));
+                // The camera the app starts for itself is what failed, so the brand board shows
+                // up and the code stays: Wi-Fi is the other platform to take.
+                idle.statuses = vec![
+                    Status::works(format!("Phone connected · {}", Idle::path(s.link()))),
+                    Status::fails(format!("USB camera unavailable: {e}")),
+                ];
+                idle.fault = Some(Fault::new(Some(Fault::OTHER_PLATFORM), Fault::USB_HEADLINE, e.clone()));
+                idle.scan = Some(Idle::WIFI_INSTEAD);
+                idle.chip = Some((Idle::USB_UNAVAILABLE, Tone::Alarm));
             }
             (_, Link::Usb | Link::Wifi | Link::Cable, _) => {
                 idle.title = "Phone connected".into();
@@ -1066,7 +1345,7 @@ impl App {
             }
             _ if self.qr.is_some() => {
                 idle.steps = true;
-                idle.chip = Some(Idle::WAITING);
+                idle.chip = Some((Idle::WAITING, Tone::Waiting));
                 idle.scan = Some(Idle::WIFI);
             }
             _ => idle.title = "Connect your phone".into(),
@@ -1075,7 +1354,13 @@ impl App {
             && s.link() == Link::None
             && self.iphone.is_none()
             && !matches!(fast, Fast::Starting | Fast::On);
-        (idle.device, idle.device_warn) = self.device_line();
+        idle.device = self.device_line();
+        // No system camera means the picture only lives in this window. That is a failure the app
+        // can see, but a failed USB camera is the more useful thing to say, so it keeps the board.
+        if idle.device.is_none() && idle.fault.is_none() {
+            idle.fault = Some(Fault::new(None, Fault::NO_CAMERA, Fault::NO_CAMERA_DETAIL));
+            idle.chip = Some((Idle::NO_CAMERA, Tone::Alarm));
+        }
         idle
     }
 
@@ -1097,19 +1382,17 @@ impl App {
         None
     }
 
-    fn device_line(&self) -> (String, bool) {
+    /// The camera the picture also goes to, in the foot of the sidebar, when the system has one.
+    fn device_line(&self) -> Option<String> {
         #[cfg(target_os = "linux")]
         return match (self.shared.camera_device(), self.camera_title()) {
-            (Some(dev), Some(name)) => (format!("Camera “{name}”: {dev} · F for full screen"), false),
-            _ => ("No virtual camera, the picture is only in this window".into(), true),
+            (Some(dev), Some(name)) => Some(format!("Camera “{name}”: {dev} · F for full screen")),
+            _ => None,
         };
         #[cfg(windows)]
-        return match self.camera_title() {
-            Some(name) => (format!("Camera “{name}” · F for full screen"), false),
-            None => ("No virtual camera, the picture is only in this window".into(), true),
-        };
+        return self.camera_title().map(|name| format!("Camera “{name}” · F for full screen"));
         #[cfg(not(any(target_os = "linux", windows)))]
-        ("F for full screen".into(), false)
+        Some("F for full screen".into())
     }
 
     /// The sidebar while the picture is coming through, built from what the app really knows.
@@ -1253,11 +1536,8 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
         let panel = shell.panel();
         let fitting = Panel::fitted(idle, scale, false, panel.w, panel.h, Detail::FULL);
         Panel::new(idle, fitting, false, panel.w, Detail::FULL).draw_pinned(c, panel.x, panel.y, panel.bottom());
-        if let Some(qr) = qr {
-            let code = Code::fitted(qr, scale, preview.w, room, idle.scan);
-            let top = preview.y + ((room - code.height()) / 2.0).max(0.0);
-            code.draw(c, &preview, top);
-        }
+        let stack = Stack::preview(idle, qr, scale, &preview, room);
+        stack.draw(c, &preview, preview.y + ((room - stack.height()) / 2.0).max(0.0));
         return;
     }
 
@@ -1269,27 +1549,21 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
     let column = Rect::new((shell.width - width) / 2.0, preview.y, width, room);
     let mut detail = Detail::LEAST;
     for step in Detail::LADDER {
-        if idle.stacked_height(qr, scale * FLOOR, width, step) <= room {
+        if Stack::narrow(idle, qr, scale * FLOOR, width, step, room).height() <= room {
             detail = step;
             break;
         }
     }
     let mut fitting = scale;
     for _ in 0..4 {
-        let needed = idle.stacked_height(qr, fitting, width, detail);
+        let needed = Stack::narrow(idle, qr, fitting, width, detail, room).height();
         if needed <= room || fitting <= 0.4 * scale {
             break;
         }
         fitting *= (room / needed).min(0.99);
     }
-    let (code, panel) = idle.stacked(qr, fitting, width, detail);
-    let total = code.as_ref().map_or(0.0, |code| code.height() + 20.0 * fitting) + panel.height();
-    let mut y = preview.y + ((room - total) / 2.0).max(0.0);
-    if let Some(code) = &code {
-        code.draw(c, &column, y);
-        y += code.height() + 20.0 * fitting;
-    }
-    panel.draw(c, column.x, y);
+    let stack = Stack::narrow(idle, qr, fitting, width, detail, room);
+    stack.draw(c, &column, preview.y + ((room - stack.height()) / 2.0).max(0.0));
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -1350,6 +1624,13 @@ impl ApplicationHandler<UserEvent> for App {
 mod tests {
     use super::*;
 
+    /// Whether the system has a name for this camera, which is what the device line would show.
+    #[cfg(target_os = "linux")]
+    fn named(device: &str) -> bool {
+        let sys = format!("/sys/class/video4linux/{}/name", device.trim_start_matches("/dev/"));
+        std::path::Path::new(&sys).exists()
+    }
+
     #[test]
     fn app_icon_is_64_square_rgba_with_transparent_corners() {
         assert_eq!(AppIcon::RGBA.len(), (AppIcon::SIDE * AppIcon::SIDE * 4) as usize);
@@ -1372,8 +1653,15 @@ mod tests {
             std::fs::write(format!("{dir}/{name}.ppm"), ppm).unwrap();
         };
         let shared = Arc::new(Shared::new("code".into(), Some("https://192.168.1.20:8443/#t=0123456789abcdef".into())));
+        // A camera path the system has no name for, so the line under the code reads “Akuku” and
+        // no machine's camera name reaches a screenshot.
         #[cfg(target_os = "linux")]
-        shared.set_camera_device(Some("/dev/video10".into()));
+        let device: String = (10..99)
+            .map(|n| format!("/dev/video{n}"))
+            .find(|dev| !named(dev))
+            .expect("a camera path with no name under /sys");
+        #[cfg(target_os = "linux")]
+        shared.set_camera_device(Some(device.clone()));
         let mut app = App::new(shared.clone(), None);
         let shot = |app: &App, banner: Option<&str>, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
@@ -1397,6 +1685,23 @@ mod tests {
         let banner = UpdateCheck::banner("0.6.0");
         for (name, w, h) in [("update-wide", 960, 540), ("update-tall", 917, 1032), ("update-small", 480, 360)] {
             save(name, &shot(&app, Some(&banner), w, h), w, h);
+        }
+        // The two failures the window really sees: the USB camera not starting, and no system
+        // camera to hand the picture to.
+        let session = shared.connect(Link::Usb);
+        shared.set_fast(Fast::Failed("scrcpy: could not start the server on the phone".into()));
+        for (name, w, h) in [("error-fast", 960, 540), ("error-fast-small", 480, 360)] {
+            save(name, &shot(&app, None, w, h), w, h);
+        }
+        shared.set_fast(Fast::Off);
+        shared.disconnect(session);
+        #[cfg(target_os = "linux")]
+        {
+            shared.set_camera_device(None);
+            for (name, w, h) in [("error-no-camera", 960, 540), ("error-no-camera-small", 480, 360)] {
+                save(name, &shot(&app, None, w, h), w, h);
+            }
+            shared.set_camera_device(Some(device));
         }
         shared.set_usb(UsbState::Absent, None);
         shared.set_iphone_url(Some("https://filiposki54.github.io/akuku/cam/#t=code&d=hotspot".into()));
@@ -1443,6 +1748,43 @@ mod tests {
         Blit::fill(&frame.pixels, frame.width as usize, frame.height as usize, &mut buf, w, h);
         Pills::draw(&mut Canvas { buf: &mut buf, w, h }, &Rect::new(0.0, 0.0, w as f32, h as f32), 1.0, &technical, 1.0);
         save("live-narrow", &buf, w, h);
+    }
+
+    #[test]
+    fn shows_only_the_failures_it_can_see() {
+        let shared = Arc::new(Shared::new("code".into(), Some("https://akuku.test/#t=code".into())));
+        #[cfg(any(target_os = "linux", windows))]
+        shared.set_camera_device(Some("/dev/video10".into()));
+        let app = App::new(shared.clone(), None);
+
+        // A phone that still needs something done on it is a request, not a failure.
+        shared.set_usb(UsbState::Unauthorized, None);
+        let idle = app.idle();
+        assert!(idle.fault.is_none());
+        assert!(idle.statuses.is_empty());
+
+        // The USB camera failing is a failure, and the other platform is Wi-Fi.
+        shared.set_usb(UsbState::Absent, None);
+        shared.connect(Link::Usb);
+        shared.set_fast(Fast::Failed("scrcpy: no video".into()));
+        let idle = app.idle();
+        let fault = idle.fault.as_ref().expect("a failed camera is a failure");
+        assert_eq!(fault.label, Some(Fault::OTHER_PLATFORM));
+        assert!(fault.detail.contains("scrcpy: no video"));
+        assert_eq!(idle.statuses.len(), 2);
+        assert_eq!(idle.statuses[1].mark, Mark::Fails);
+
+        // No system camera: the picture only lives in this window, and that is not about the way
+        // the phone is connected, so the board carries no Japanese label.
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            shared.set_fast(Fast::Off);
+            shared.set_camera_device(None);
+            let idle = app.idle();
+            let fault = idle.fault.as_ref().expect("no system camera is a failure");
+            assert_eq!(fault.headline, Fault::NO_CAMERA);
+            assert_eq!(fault.label, None);
+        }
     }
 
     #[test]
