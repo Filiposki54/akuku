@@ -1,3 +1,6 @@
 /target
 /dist
 __pycache__/
+
+# Brand guide, kept private
+/docs/brand.md
