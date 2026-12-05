@@ -14,23 +14,22 @@ use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{Fullscreen, Icon, Window, WindowId};
 
 use crate::draw::{self, Canvas, Paint};
-use crate::shared::{Fast, Link, Shared, UsbState};
+use crate::shared::{Fast, Frame, Link, Shared, UsbState};
 use crate::tray::{self, Step, Tray};
 use crate::update::UpdateCheck;
 
-// The brand palette: ink, white, concrete, graphite and yellow, nothing else.
+// The brand palette: ink, white, concrete, graphite and yellow, plus the one red of the live dot.
 const INK: u32 = 0x11_11_11;
 const WHITE: u32 = 0xff_ff_ff;
 const CONCRETE: u32 = 0xed_ed_eb;
 const GRAPHITE: u32 = 0x5c_5c_5c;
 const YELLOW: u32 = 0xff_c9_00;
 const TILE_DOT: u32 = 0xe0_af_00;
+/// The only red in the window: the LIVE pill and nothing else.
+const LIVE: u32 = 0xe8_32_2b;
 /// Warnings are ink on a pale yellow chip, never red.
 const NOTICE: u32 = 0xff_f4_cc;
-
-// The live overlay keeps the colours it had; the picture is not part of the shell.
-const TEXT: u32 = 0xe6_e4_ee;
-const LIVE: u32 = 0xff_5b_4f;
+/// The translucent pill that carries the technical line over the picture.
 const PILL: u32 = 0x0c_0d_11;
 
 const OVERLAY_TIME: Duration = Duration::from_secs(4);
@@ -99,6 +98,8 @@ struct App {
     overlay_key: String,
     /// Whether the tray icon shows the live dot, so it is redrawn only when that changes.
     live: bool,
+    /// The still parts of the live window, kept between frames.
+    chrome: Option<Chrome>,
 }
 
 pub fn event_loop() -> EventLoop<UserEvent> {
@@ -110,21 +111,36 @@ pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
     event_loop.run_app(&mut App::new(shared, Some(tray))).expect("window error");
 }
 
-fn blit(src: &[u32], sw: usize, sh: usize, dst: &mut [u32], dw: usize, dh: usize) {
-    if (sw, sh) == (dw, dh) {
-        return dst.copy_from_slice(src);
+/// Scales a camera frame into the window buffer.
+struct Blit;
+
+impl Blit {
+    /// The frame filling the whole window. Where the shapes differ the bars around it are ink.
+    fn fill(src: &[u32], sw: usize, sh: usize, dst: &mut [u32], dw: usize, dh: usize) {
+        if (sw, sh) != (dw, dh) {
+            dst.fill(INK);
+        }
+        Blit::into(src, sw, sh, dst, dw, dh, &Rect::new(0.0, 0.0, dw as f32, dh as f32));
     }
-    let (tw, th) = if sw * dh > sh * dw { (dw, (sh * dw / sw).max(1)) } else { ((sw * dh / sh).max(1), dh) };
-    let (ox, oy) = ((dw - tw) / 2, (dh - th) / 2);
-    if (tw, th) != (dw, dh) {
-        dst.fill(0);
-    }
-    let xmap: Vec<usize> = (0..tw).map(|x| (x * sw / tw).min(sw - 1)).collect();
-    for y in 0..th {
-        let src_row = &src[(y * sh / th).min(sh - 1) * sw..][..sw];
-        let row = &mut dst[(oy + y) * dw + ox..][..tw];
-        for (p, &sx) in row.iter_mut().zip(&xmap) {
-            *p = src_row[sx];
+
+    /// The frame scaled to fit `area`, centred in it, leaving the rest of the buffer as it was.
+    fn into(src: &[u32], sw: usize, sh: usize, dst: &mut [u32], dw: usize, dh: usize, area: &Rect) {
+        let (ax, ay, aw, ah) = area.cells(dw, dh);
+        if sw == 0 || sh == 0 || aw == 0 || ah == 0 || src.len() < sw * sh {
+            return;
+        }
+        if (sw, sh) == (dw, dh) && (ax, ay, aw, ah) == (0, 0, dw, dh) {
+            return dst.copy_from_slice(src);
+        }
+        let (tw, th) = if sw * ah > sh * aw { (aw, (sh * aw / sw).max(1)) } else { ((sw * ah / sh).max(1), ah) };
+        let (ox, oy) = (ax + (aw - tw) / 2, ay + (ah - th) / 2);
+        let xmap: Vec<usize> = (0..tw).map(|x| (x * sw / tw).min(sw - 1)).collect();
+        for y in 0..th {
+            let src_row = &src[(y * sh / th).min(sh - 1) * sw..][..sw];
+            let row = &mut dst[(oy + y) * dw + ox..][..tw];
+            for (p, &sx) in row.iter_mut().zip(&xmap) {
+                *p = src_row[sx];
+            }
         }
     }
 }
@@ -164,6 +180,18 @@ impl Rect {
 
     fn bottom(&self) -> f32 {
         self.y + self.h
+    }
+
+    fn right(&self) -> f32 {
+        self.x + self.w
+    }
+
+    /// The same rectangle in whole pixels, clipped to a `w`×`h` buffer.
+    fn cells(&self, w: usize, h: usize) -> (usize, usize, usize, usize) {
+        let snap = |v: f32, edge: usize| v.round().clamp(0.0, edge as f32) as usize;
+        let x = snap(self.x, w);
+        let y = snap(self.y, h);
+        (x, y, snap(self.right(), w).saturating_sub(x), snap(self.bottom(), h).saturating_sub(y))
     }
 }
 
@@ -253,6 +281,8 @@ enum Font {
     Regular,
     Bold,
     ExtraBold,
+    /// The small Japanese labels, as in ばあ!
+    Japanese,
 }
 
 impl Font {
@@ -262,6 +292,7 @@ impl Font {
             Font::Regular => &fonts.regular,
             Font::Bold => &fonts.bold,
             Font::ExtraBold => &fonts.extra_bold,
+            Font::Japanese => &fonts.japanese,
         }
     }
 
@@ -412,6 +443,27 @@ impl Board {
             text: label.to_string(),
         });
         self.text(Font::Regular, size, color, Align::Left, column, text);
+    }
+
+    /// A label with its value under it: graphite label, ink value. The value wraps, so a long
+    /// camera name stays inside the column.
+    fn field(&mut self, label: &str, value: &str) {
+        let s = self.scale;
+        let size = 10.5 * s;
+        let color = self.muted();
+        self.ops.push(Op::Text {
+            font: Font::ExtraBold,
+            size,
+            x: 0.0,
+            y: self.y + size,
+            tracking: 0.02 * size,
+            color,
+            text: label.to_string(),
+        });
+        self.y += (size * 1.2).round();
+        self.gap(5.0 * s);
+        let color = self.title();
+        self.text(Font::Regular, 13.5 * s, color, Align::Left, 0.0, value);
     }
 
     /// A concrete pill with a yellow dot and its text.
@@ -673,6 +725,178 @@ impl Idle {
     }
 }
 
+/// Values picked out of the text the phone sends about its camera.
+struct Technical;
+
+impl Technical {
+    /// The picture size, when the phone names one, as in "back camera 1920×1080 · H.264".
+    fn resolution(info: &str) -> Option<String> {
+        let chars: Vec<char> = info.chars().collect();
+        for (cross, _) in chars.iter().enumerate().filter(|(_, c)| **c == '×') {
+            let left = chars[..cross].iter().rposition(|c| !c.is_ascii_digit()).map_or(0, |i| i + 1);
+            let right = chars[cross + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+            if cross - left >= 2 && right >= 2 {
+                return Some(chars[left..cross + 1 + right].iter().collect());
+            }
+        }
+        None
+    }
+}
+
+/// What the sidebar says while the picture is coming through.
+struct Live {
+    rows: Vec<(&'static str, String)>,
+}
+
+impl Live {
+    const BAA: &'static str = "ばあ!";
+    const HEADLINE: &'static str = "Akuku! We can see you.";
+    const HINT: &'static str = "F full screen · the tray icon hides this window";
+
+    /// The window with the picture in it: the cached chrome, the picture fitted into the preview
+    /// area, then the two pills. The chrome is kept between frames, because rasterising the
+    /// sidebar costs far more than copying it.
+    fn draw(&self, c: &mut Canvas, scale: f32, shell: &Shell, frame: &Frame, chrome: &mut Option<Chrome>, technical: &str) {
+        let key = Chrome::key(shell, scale, self);
+        if chrome.as_ref().is_none_or(|cached| !cached.matches(&key)) {
+            *chrome = Some(Chrome::new(shell, scale, self, &key));
+        }
+        if let Some(cached) = chrome.as_ref() {
+            c.buf.copy_from_slice(&cached.pixels);
+        }
+        let preview = shell.preview();
+        Blit::into(&frame.pixels, frame.width as usize, frame.height as usize, c.buf, c.w, c.h, &preview);
+        Pills::draw(c, &preview, scale, technical, 1.0);
+    }
+
+    /// Everything the sidebar shows, so the cache can tell when it went stale.
+    fn key(&self) -> String {
+        let mut key = String::from(Live::BAA);
+        for (label, value) in &self.rows {
+            key.push('\u{1}');
+            key.push_str(label);
+            key.push('\u{1}');
+            key.push_str(value);
+        }
+        key
+    }
+
+    /// ばあ!, the headline, a row per fact, and the keyboard hint at the foot. A window too short
+    /// for all of it first drops the hint, then shrinks what is left.
+    fn sidebar(&self, c: &mut Canvas, panel: &Rect, scale: f32) {
+        let mut hint = Board::new(scale, panel.w, false);
+        hint.text(Font::Regular, 11.5 * scale, (GRAPHITE, 1.0), Align::Left, 0.0, Live::HINT);
+        let top = self.board(scale, panel.w);
+        if top.height() + hint.height() <= panel.h {
+            top.draw(c, panel.x, panel.y);
+            hint.draw(c, panel.x, panel.bottom() - hint.height());
+        } else if top.height() <= panel.h {
+            top.draw(c, panel.x, panel.y);
+        } else {
+            // Rounding makes the height not quite proportional, so measure the fitted size too.
+            let mut fitting = (scale * panel.h / top.height()).max(scale * 0.6);
+            for _ in 0..2 {
+                let height = self.board(fitting, panel.w).height();
+                if height <= panel.h {
+                    break;
+                }
+                fitting = (fitting * panel.h / height).max(scale * 0.6);
+            }
+            self.board(fitting, panel.w).draw(c, panel.x, panel.y);
+        }
+    }
+
+    /// ばあ! over the headline and the rows, laid out top down at `scale`.
+    fn board(&self, scale: f32, width: f32) -> Board {
+        let mut board = Board::new(scale, width, false);
+        let size = 44.0 * scale;
+        board.ops.push(Op::Text {
+            font: Font::Japanese,
+            size,
+            x: 0.0,
+            y: board.y + size,
+            tracking: 0.0,
+            color: (INK, 1.0),
+            text: Live::BAA.to_string(),
+        });
+        board.y += (size * 1.12).round();
+        board.gap(10.0 * scale);
+        board.text(Font::Bold, 19.0 * scale, (INK, 1.0), Align::Left, 0.0, Live::HEADLINE);
+        board.gap(30.0 * scale);
+        for (i, (label, value)) in self.rows.iter().enumerate() {
+            if i > 0 {
+                board.gap(18.0 * scale);
+            }
+            board.field(label, value);
+        }
+        board
+    }
+}
+
+/// The still parts of the live window: header, tile strip, white sidebar and the ink the picture
+/// sits on. It only changes with the window size or the sidebar text, so it is rasterised once
+/// and copied into every frame.
+struct Chrome {
+    key: String,
+    pixels: Vec<u32>,
+}
+
+impl Chrome {
+    fn key(shell: &Shell, scale: f32, live: &Live) -> String {
+        format!("{}×{}@{scale}·{}", shell.width, shell.height, live.key())
+    }
+
+    fn new(shell: &Shell, scale: f32, live: &Live, key: &str) -> Chrome {
+        let (w, h) = (shell.width as usize, shell.height as usize);
+        let mut pixels = vec![INK; w * h];
+        let mut canvas = Canvas { buf: &mut pixels, w, h };
+        shell.draw(&mut canvas);
+        live.sidebar(&mut canvas, &shell.panel(), scale);
+        Chrome { key: key.to_string(), pixels }
+    }
+
+    fn matches(&self, key: &str) -> bool {
+        self.key == key
+    }
+}
+
+/// The pills over the top-left corner of the picture: the red LIVE one and the technical line.
+struct Pills;
+
+impl Pills {
+    fn draw(c: &mut Canvas, area: &Rect, scale: f32, technical: &str, alpha: f32) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let fonts = draw::fonts();
+        let height = 30.0 * scale;
+        let (pad, dot, gap, edge) = (12.0 * scale, 5.0 * scale, 8.0 * scale, 16.0 * scale);
+        let (x, y) = (area.x + edge, area.y + edge);
+        let size = 12.0 * scale;
+        let tracking = 0.16 * size;
+        let width = 2.0 * pad + 2.0 * dot + gap + Font::ExtraBold.measure(size, tracking, "LIVE");
+        let mid = y + height / 2.0;
+        c.round_rect(x, y, width, height, height / 2.0, (LIVE, alpha));
+        c.circle(x + pad + dot, mid, dot, (WHITE, alpha));
+        c.text_spaced(&fonts.extra_bold, size, x + pad + 2.0 * dot + gap, mid + size * 0.36, (WHITE, alpha), "LIVE", tracking);
+
+        // Then the only numbers the app really knows, in DM Mono.
+        if technical.is_empty() {
+            return;
+        }
+        let size = 12.5 * scale;
+        let text_x = x + width + gap;
+        let room = area.right() - edge - text_x - 2.0 * pad;
+        if room < 6.0 * size {
+            return;
+        }
+        let text = draw::ellipsize(&fonts.mono, size, technical, room);
+        let pill = 2.0 * pad + draw::measure(&fonts.mono, size, &text);
+        c.round_rect(text_x, y, pill, height, height / 2.0, (PILL, 0.78 * alpha));
+        c.text(&fonts.mono, size, text_x + pad, mid + size * 0.36, (WHITE, alpha), &text);
+    }
+}
+
 impl App {
     fn new(shared: Arc<Shared>, tray: Option<Tray>) -> Self {
         let qr = shared.wifi_url.as_deref().and_then(Qr::new);
@@ -688,6 +912,7 @@ impl App {
             activity: Instant::now(),
             overlay_key: String::new(),
             live: false,
+            chrome: None,
         }
     }
 
@@ -854,18 +1079,32 @@ impl App {
         idle
     }
 
+    /// The name the system gives the virtual camera, when there is one.
+    #[cfg(target_os = "linux")]
+    fn camera_title(&self) -> Option<String> {
+        let dev = self.shared.camera_device()?;
+        let sys = format!("/sys/class/video4linux/{}/name", dev.trim_start_matches("/dev/"));
+        Some(std::fs::read_to_string(sys).map(|n| n.trim().to_string()).unwrap_or_else(|_| "Akuku".into()))
+    }
+
+    #[cfg(windows)]
+    fn camera_title(&self) -> Option<String> {
+        self.shared.camera_device()
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn camera_title(&self) -> Option<String> {
+        None
+    }
+
     fn device_line(&self) -> (String, bool) {
         #[cfg(target_os = "linux")]
-        return match self.shared.camera_device() {
-            Some(dev) => {
-                let sys = format!("/sys/class/video4linux/{}/name", dev.trim_start_matches("/dev/"));
-                let name = std::fs::read_to_string(sys).map(|n| n.trim().to_string()).unwrap_or_else(|_| "Akuku".into());
-                (format!("Camera “{name}”: {dev} · F for full screen"), false)
-            }
-            None => ("No virtual camera, the picture is only in this window".into(), true),
+        return match (self.shared.camera_device(), self.camera_title()) {
+            (Some(dev), Some(name)) => (format!("Camera “{name}”: {dev} · F for full screen"), false),
+            _ => ("No virtual camera, the picture is only in this window".into(), true),
         };
         #[cfg(windows)]
-        return match self.shared.camera_device() {
+        return match self.camera_title() {
             Some(name) => (format!("Camera “{name}” · F for full screen"), false),
             None => ("No virtual camera, the picture is only in this window".into(), true),
         };
@@ -873,65 +1112,92 @@ impl App {
         ("F for full screen".into(), false)
     }
 
-    fn overlay_text(&self) -> (String, String) {
+    /// The sidebar while the picture is coming through, built from what the app really knows.
+    fn live(&self) -> Live {
         let s = &self.shared;
-        let link = match (s.fast(), s.link()) {
-            (Fast::On, _) => "USB camera",
-            (_, Link::Wifi) => "Wi-Fi",
-            (_, Link::Cable) => "iPhone cable",
-            _ => "USB",
-        };
-        let mut key = link.to_string();
+        let mut rows = Vec::new();
         if let Some(info) = s.camera() {
-            key += &format!(" · {info}");
+            rows.push(("Phone", info));
         }
+        rows.push(("Connection", self.connection_line()));
+        rows.push(("System camera", self.camera_row()));
+        Live { rows }
+    }
+
+    /// How the picture gets here. Only the two paths that run the phone page over WebRTC over TLS
+    /// say "encrypted"; the USB page comes over the cable as plain HTTP from localhost, and the
+    /// fast USB camera is scrcpy, not the phone page at all.
+    fn connection_line(&self) -> String {
+        match (self.shared.fast(), self.shared.link()) {
+            (Fast::On, _) => "USB camera".into(),
+            (_, Link::Wifi) => "Wi-Fi · encrypted".into(),
+            (_, Link::Cable) => "iPhone cable · encrypted".into(),
+            _ => "USB".into(),
+        }
+    }
+
+    /// The virtual camera the picture also goes to, for the live sidebar.
+    fn camera_row(&self) -> String {
         #[cfg(target_os = "linux")]
-        if let Some(dev) = s.camera_device() {
-            key += &format!(" · {dev}");
+        if let (Some(dev), Some(name)) = (self.shared.camera_device(), self.camera_title()) {
+            return format!("{name}: {dev}");
         }
-        let text = match key.split_once(" · ") {
-            Some((first, rest)) => format!("{first} · {} fps · {rest}", s.fps()),
-            None => format!("{key} · {} fps", s.fps()),
-        };
-        (key, text)
+        #[cfg(windows)]
+        if let Some(name) = self.camera_title() {
+            return name;
+        }
+        "none — picture only in this window".into()
+    }
+
+    /// The technical line over the picture. Only values the app knows: the resolution when the
+    /// phone names one, and the frame rate. Nothing measures latency, so nothing draws it.
+    fn technical_line(&self) -> String {
+        let fps = self.shared.fps();
+        match self.shared.camera().as_deref().and_then(Technical::resolution) {
+            Some(size) => format!("{size} · {fps} fps"),
+            None => format!("{fps} fps"),
+        }
     }
 
     fn draw(&mut self) {
         let frame = self.shared.frame();
-        let Some((window, _)) = &self.window else { return };
-        let scale = window.scale_factor() as f32;
-        let idle = (frame.is_none()).then(|| self.idle());
+        let idle = frame.is_none().then(|| self.idle());
         let banner = self.shared.update().map(|v| UpdateCheck::banner(&v));
-        let overlay = (cfg!(target_os = "linux") && frame.is_some()).then(|| self.overlay_text());
-        let since = self.activity.elapsed();
+        let live = frame.is_some().then(|| self.live());
+        let technical = live.as_ref().map(|_| self.technical_line());
         let Some((window, surface)) = self.window.as_mut() else { return };
         let size = window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
+        let scale = window.scale_factor() as f32;
+        let fullscreen = window.fullscreen().is_some();
         if surface.resize(w, h).is_err() {
             return;
         }
         let Ok(mut buffer) = surface.buffer_mut() else { return };
         let (dw, dh) = (size.width as usize, size.height as usize);
-        match &frame {
-            Some(f) => {
-                blit(&f.pixels, f.width as usize, f.height as usize, &mut buffer, dw, dh);
-                if let Some((key, text)) = overlay {
-                    if key != self.overlay_key {
-                        self.overlay_key = key;
-                        self.activity = Instant::now();
-                    }
-                    let fade = 1.0 - (since.as_secs_f32() - OVERLAY_TIME.as_secs_f32()) / OVERLAY_FADE;
-                    let alpha = fade.clamp(0.0, 1.0);
-                    if alpha > 0.0 {
-                        draw_overlay(&mut Canvas { buf: &mut buffer, w: dw, h: dh }, scale, &text, alpha);
-                    }
+        let mut canvas = Canvas { buf: &mut buffer, w: dw, h: dh };
+        let shell = Shell::new(dw as f32, dh as f32, scale);
+        let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
+        match (&frame, &live, &technical) {
+            // Full screen, or a window too narrow for a sidebar: the picture takes everything it
+            // can and the pills fade away once the mouse and the keys rest.
+            (Some(f), _, Some(technical)) if fullscreen || !shell.wide() => {
+                Blit::fill(&f.pixels, f.width as usize, f.height as usize, canvas.buf, dw, dh);
+                if *technical != self.overlay_key {
+                    self.overlay_key.clone_from(technical);
+                    self.activity = Instant::now();
                 }
+                let fade = 1.0 - (self.activity.elapsed().as_secs_f32() - OVERLAY_TIME.as_secs_f32()) / OVERLAY_FADE;
+                Pills::draw(&mut canvas, &whole, scale, technical, fade.clamp(0.0, 1.0));
             }
-            None => {
+            (Some(f), Some(live), Some(technical)) => {
                 self.overlay_key.clear();
-                buffer.fill(INK);
+                live.draw(&mut canvas, scale, &shell, f, &mut self.chrome, technical);
+            }
+            _ => {
+                self.overlay_key.clear();
+                canvas.buf.fill(INK);
                 let qr = self.iphone.as_ref().map(|(_, qr)| qr).or(self.qr.as_ref());
-                let mut canvas = Canvas { buf: &mut buffer, w: dw, h: dh };
                 if let Some(idle) = &idle {
                     draw_idle(&mut canvas, scale, qr, idle, banner.as_deref());
                 }
@@ -952,21 +1218,6 @@ impl App {
             window.request_redraw();
         }
     }
-}
-
-fn draw_overlay(c: &mut Canvas, scale: f32, text: &str, alpha: f32) {
-    let fonts = draw::fonts();
-    let size = 15.0 * scale;
-    let (pad, dot) = (14.0 * scale, 5.0 * scale);
-    let max_text = c.w as f32 - 2.0 * 16.0 * scale - 2.0 * pad - 4.0 * dot;
-    let text = draw::ellipsize(&fonts.regular, size, text, max_text);
-    let width = 2.0 * pad + 2.0 * dot + 10.0 * scale + draw::measure(&fonts.regular, size, &text);
-    let height = 36.0 * scale;
-    let (x, y) = (16.0 * scale, c.h as f32 - 16.0 * scale - height);
-    c.round_rect(x, y, width, height, height / 2.0, (PILL, 0.78 * alpha));
-    c.circle(x + pad + dot, y + height / 2.0, dot, (LIVE, alpha));
-    let baseline = y + height / 2.0 + size * 0.36;
-    c.text(&fonts.regular, size, x + pad + 2.0 * dot + 10.0 * scale, baseline, (TEXT, alpha), &text);
 }
 
 /// A quiet notice centred at the bottom of the preview area. Returns the height it takes,
@@ -1152,17 +1403,69 @@ mod tests {
         app.sync_iphone();
         let (w, h) = (960, 540);
         save("iphone-hotspot", &shot(&app, None, w, h), w, h);
-        shared.connect(Link::Usb);
+        shared.set_iphone_url(None);
+        app.sync_iphone();
+        shared.connect(Link::Wifi);
         shared.set_fps(30);
         shared.set_camera(Some("back camera 1920×1080 · H.264".into()));
+        let (fw, fh) = (1280usize, 720usize);
+        let frame = Frame {
+            width: fw as u32,
+            height: fh as u32,
+            pixels: (0..fw * fh)
+                .map(|i| {
+                    let (x, y) = ((i % fw) as u32, (i / fw) as u32);
+                    (0x30 + x * 0x50 / fw as u32) << 16 | (0x28 + y * 0x30 / fh as u32) << 8 | 0x24
+                })
+                .collect(),
+        };
         let (w, h) = (960, 540);
-        let mut buf: Vec<u32> = (0..w * h)
-            .map(|i| {
-                let (x, y) = ((i % w) as u32, (i / w) as u32);
-                (0x30 + x * 0x50 / w as u32) << 16 | (0x28 + y * 0x30 / h as u32) << 8 | 0x24
-            })
-            .collect();
-        draw_overlay(&mut Canvas { buf: &mut buf, w, h }, 1.0, &app.overlay_text().1, 1.0);
-        save("live", &buf, w, h);
+        let technical = app.technical_line();
+        let mut buf = vec![INK; w * h];
+        let shell = Shell::new(w as f32, h as f32, 1.0);
+        let live = app.live();
+        live.draw(&mut Canvas { buf: &mut buf, w, h }, 1.0, &shell, &frame, &mut app.chrome, &technical);
+        save("live-wide", &buf, w, h);
+
+        let mut buf = vec![INK; w * h];
+        Blit::fill(&frame.pixels, frame.width as usize, frame.height as usize, &mut buf, w, h);
+        Pills::draw(&mut Canvas { buf: &mut buf, w, h }, &Rect::new(0.0, 0.0, w as f32, h as f32), 1.0, &technical, 1.0);
+        save("live-full", &buf, w, h);
+
+        let (w, h) = (760, 300);
+        let mut buf = vec![INK; w * h];
+        let shell = Shell::new(w as f32, h as f32, 1.0);
+        live.draw(&mut Canvas { buf: &mut buf, w, h }, 1.0, &shell, &frame, &mut app.chrome, &technical);
+        save("live-short", &buf, w, h);
+
+        let (w, h) = (480, 360);
+        let mut buf = vec![INK; w * h];
+        Blit::fill(&frame.pixels, frame.width as usize, frame.height as usize, &mut buf, w, h);
+        Pills::draw(&mut Canvas { buf: &mut buf, w, h }, &Rect::new(0.0, 0.0, w as f32, h as f32), 1.0, &technical, 1.0);
+        save("live-narrow", &buf, w, h);
+    }
+
+    #[test]
+    fn letterboxes_the_picture_into_the_preview() {
+        let (dw, dh) = (20, 10);
+        let mut buf = vec![0u32; dw * dh];
+        let src = vec![0xff_00_00u32; 8 * 4];
+        // A 2:1 picture in an 8×6 area: 8 wide, 4 tall, one pixel of ink above and below.
+        Blit::into(&src, 8, 4, &mut buf, dw, dh, &Rect::new(4.0, 2.0, 8.0, 6.0));
+        assert_eq!(buf[3 * dw + 4], 0xff_00_00);
+        assert_eq!(buf[6 * dw + 11], 0xff_00_00);
+        assert_eq!(buf[2 * dw + 4], 0, "the bar above the picture stays untouched");
+        assert_eq!(buf[7 * dw + 4], 0, "and so does the bar below it");
+        assert_eq!(buf[3 * dw + 3], 0, "nothing spills left of the area");
+        assert_eq!(buf[3 * dw + 12], 0, "nor right of it");
+        assert_eq!(buf[0], 0);
+    }
+
+    #[test]
+    fn reads_the_resolution_from_the_camera_text() {
+        assert_eq!(Technical::resolution("back camera 1920×1080 · H.264"), Some("1920×1080".into()));
+        assert_eq!(Technical::resolution("front camera 640×480"), Some("640×480".into()));
+        assert_eq!(Technical::resolution("camera × broken"), None);
+        assert_eq!(Technical::resolution("Akuku"), None);
     }
 }
