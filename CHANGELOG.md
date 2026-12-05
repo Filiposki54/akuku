@@ -8,6 +8,7 @@ a fix-only release bumps PATCH.
 - Added the Akuku brand icon assets: hand-written SVG masters (app icon variants, inverted
   icon, tray glyphs) plus generated PNGs and a multi-size `akuku.ico`, with
   `scripts/brand-icons.sh` to regenerate them reproducibly.
+- Install site (`site/index.html`) restyled to the Akuku brand: white page, ink text, yellow accents, station-sign header and strips, self-hosted Dela Gothic One subset for the アクク mark, and PNG favicons. No third-party requests.
 
 ## v0.5.1 (2026-12-02)
 

@@ -4,45 +4,72 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Akuku: your phone is your webcam</title>
 <meta name="description" content="Use your phone as a webcam. Scan a code, that's all. Free and open source.">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light">
+<link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
+<link rel="apple-touch-icon" sizes="256x256" href="icon-256.png">
 <style>
-:root{--bg:#202124;--surface:#2d2e31;--line:#3c4043;--text:#e8eaed;--muted:#bdc1c6;--live:#81c995;--on-live:#0b3018}
+@font-face{
+  font-family:'Dela Gothic One';
+  src:url('fonts/DelaGothicOne-akuku.woff2') format('woff2');
+  font-weight:400;font-style:normal;font-display:swap;
+}
+:root{
+  --ink:#111111;--white:#FFFFFF;--concrete:#EDEDEB;--graphite:#5C5C5C;
+  --yellow:#FFC900;--tile-dot:#E0AF00;--live:#E8322B;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:17px/1.55 system-ui,Roboto,sans-serif}
-main{max-width:960px;margin:0 auto;padding:56px 20px 40px}
-.name{display:flex;align-items:center;gap:12px;font-weight:600;font-size:20px}
-.name i{width:14px;height:14px;border-radius:50%;background:var(--live);box-shadow:0 0 0 5px rgba(129,201,149,.25)}
-h1{font-size:clamp(34px,7vw,60px);line-height:1.08;letter-spacing:-.02em;font-weight:600;margin:28px 0 14px;text-wrap:balance}
-.lead{font-size:20px;color:var(--muted);max-width:34em;margin:0 0 28px}
+body{margin:0;background:var(--white);color:var(--ink);font:17px/1.55 Inter,system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:0 20px 40px}
+header{display:flex;align-items:center;gap:14px;padding:28px 0 22px}
+header svg{flex:none;width:44px;height:44px}
+.jp{font-family:'Dela Gothic One',Inter,system-ui,sans-serif;font-size:26px;letter-spacing:.04em;line-height:1}
+.en{font-weight:800;font-size:15px;letter-spacing:.25em;transform:translateY(1px)}
+.tilestrip{height:12px;background-color:var(--yellow);background-image:radial-gradient(circle,var(--tile-dot) 3px,transparent 3.5px);background-size:16px 12px}
+.stationstrip{margin-top:12px;background:var(--ink);color:var(--white);text-align:center;font-size:14px;letter-spacing:.06em;padding:10px 16px;white-space:nowrap;overflow:hidden}
+.stationstrip .live{color:var(--live);font-weight:700}
+h1{font-size:clamp(34px,7vw,60px);line-height:1.08;letter-spacing:-.02em;font-weight:800;margin:36px 0 14px;text-wrap:balance}
+.lead{font-size:20px;color:var(--graphite);max-width:34em;margin:0 0 28px}
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
-.download{padding:14px 28px;border-radius:999px;background:var(--live);color:var(--on-live);font-weight:600;text-decoration:none}
-a{color:var(--live)}
-.download:focus-visible,a:focus-visible{outline:3px solid var(--text);outline-offset:3px}
-img{display:block;width:100%;height:auto;margin:44px 0 12px;border:1px solid var(--line);border-radius:16px}
+.download{display:inline-flex;align-items:center;gap:10px;padding:14px 28px;border-radius:999px;background:var(--ink);color:var(--white);font-weight:600;text-decoration:none}
+.download i{width:10px;height:10px;border-radius:50%;background:var(--yellow)}
+a{color:var(--ink);text-decoration-color:var(--yellow);text-decoration-thickness:2px;text-underline-offset:3px}
+.download:focus-visible,a:focus-visible,button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+img{display:block;width:100%;height:auto;margin:44px 0 12px;border:1px solid var(--concrete);border-radius:16px}
 figure{margin:0}
-figcaption,footer{color:var(--muted);font-size:14px}
+figcaption,footer{color:var(--graphite);font-size:14px}
 ol{list-style:none;counter-reset:n;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:28px;padding:0;margin:48px 0}
 li{counter-increment:n}
-li::before{content:counter(n);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--surface);font-weight:600;margin-bottom:12px}
-strong{display:block;font-size:19px;font-weight:600}
-li span,.notes p{color:var(--muted)}
-.notes{border-top:1px solid var(--line);padding-top:28px}
-h2{font-size:22px;margin:24px 0 6px;font-weight:600}
+li::before{content:counter(n);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--concrete);color:var(--ink);font-weight:700;margin-bottom:12px}
+li:first-child::before{background:var(--yellow)}
+strong{display:block;font-size:19px;font-weight:700}
+li span,.notes p{color:var(--graphite)}
+.notes{border-top:1px solid var(--concrete);padding-top:28px}
+h2{font-size:22px;margin:24px 0 6px;font-weight:700}
 .notes p{margin:0;max-width:44em}
 footer{margin-top:48px}
-.linux{display:flex;align-items:center;gap:10px;margin:22px 0 6px;max-width:44em;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 16px}
-.linux b{flex:none;font-weight:600}
-.linux code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--text)}
-.linux button{flex:none;padding:8px 16px;border:0;border-radius:999px;background:var(--line);color:var(--text);font:inherit;font-size:15px;cursor:pointer}
-.linux button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
-.hint{color:var(--muted);font-size:14px;margin:0}
+.linux{display:flex;align-items:center;gap:10px;margin:22px 0 6px;max-width:44em;background:var(--concrete);border-radius:12px;padding:8px 8px 8px 16px}
+.linux b{flex:none;font-weight:700}
+.linux code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
+.linux button{flex:none;padding:8px 16px;border:0;border-radius:999px;background:var(--ink);color:var(--white);font:inherit;font-size:15px;cursor:pointer}
+.hint{color:var(--graphite);font-size:14px;margin:0}
+@media (max-width:520px){
+  .stationstrip{font-size:11px;letter-spacing:.02em;padding:10px 8px}
+  header svg{width:38px;height:38px}
+  .jp{font-size:22px}
+}
 </style>
 <main>
-  <div class="name"><i></i>Akuku</div>
+  <header>
+    <svg viewBox="0 0 1024 1024" role="img" aria-label="Akuku icon"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="604" r="304" fill="#111111"/><circle cx="512" cy="640" r="116" fill="#2B2B2B"/><circle cx="598" cy="586" r="40" fill="#FFFFFF"/><rect x="150" y="150" width="724" height="200" fill="#FFC900"/><ellipse cx="512" cy="330" rx="440" ry="140" fill="#FFC900"/><circle cx="836" cy="188" r="44" fill="#E8322B"/></svg>
+    <span class="jp">アクク</span>
+    <span class="en">AKUKU</span>
+  </header>
+  <div class="tilestrip" aria-hidden="true"></div>
+  <div class="stationstrip" aria-hidden="true">← スマホ phone · <span class="live">● LIVE</span> · WebRTC · パソコン computer →</div>
   <h1>Your phone is your webcam.</h1>
   <p class="lead">Scan a code, that's all. No app on the phone, no account, no cable.</p>
   <div class="actions">
-    <a class="download" href="https://github.com/Filiposki54/akuku/releases/latest/download/AkukuSetup.exe">Download for Windows</a>
+    <a class="download" href="https://github.com/Filiposki54/akuku/releases/latest/download/AkukuSetup.exe"><i aria-hidden="true"></i>Download for Windows</a>
     <a href="https://github.com/Filiposki54/akuku">Source code</a>
   </div>
   <div class="linux">
@@ -50,7 +77,7 @@ footer{margin-top:48px}
     <code id="cmd">curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh</code>
     <button id="copy" type="button">Copy</button>
   </div>
-  <p class="hint">Windows: if a blue box says “Windows protected your PC”, choose “More info”, then “Run anyway”. Akuku is not signed yet.<br>
+  <p class="hint">Windows shows a blue “protected your PC” box: choose “More info”, then “Run anyway”. Akuku is not signed yet.<br>
   Linux: paste the line in a terminal. It asks for your password once. Paste it again later to update.</p>
   <figure>
     <img src="window.png" width="960" height="540" alt="The Akuku window with a QR code to scan">
@@ -58,8 +85,8 @@ footer{margin-top:48px}
   </figure>
   <ol>
     <li><strong>Install Akuku</strong><span>Windows: open AkukuSetup.exe. Linux: paste the command above in a terminal. Akuku opens by itself.</span></li>
-    <li><strong>Scan the code</strong><span>Use your phone camera on the same Wi-Fi network.</span></li>
-    <li><strong>Allow the camera</strong><span>Your picture appears on the computer right away.</span></li>
+    <li><strong>Scan the code</strong><span>Aim your phone camera at the code, on the same Wi-Fi network.</span></li>
+    <li><strong>Allow the camera</strong><span>The browser asks only once. Your picture appears on the computer right away.</span></li>
   </ol>
   <section class="notes">
     <h2>In a call</h2>
