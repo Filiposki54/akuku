@@ -38,7 +38,7 @@ while [ -n "$todo" ]; do
   todo=$next
 done
 cp LICENSE THIRD-PARTY.md "$D/"
-cp packaging/texts/GPL-3.0.txt packaging/texts/LGPL-2.1.txt packaging/texts/LGPL-3.0.txt assets/OFL.txt "$D/licenses/"
+cp packaging/texts/GPL-3.0.txt packaging/texts/LGPL-2.1.txt packaging/texts/LGPL-3.0.txt assets/fonts/OFL-*.txt "$D/licenses/"
 python3 packaging/licenses.py "$TARGET" > "$D/licenses/RUST-LIBRARIES.txt"
 if grep -aqF "$HOME/" "$D/$EXE"; then echo "build path leaked into the program" >&2; exit 1; fi
 tar -C "$TMP" --owner=0 --group=0 -czf "$OUT/$EXE-linux-x64.tar.gz" "$EXE"

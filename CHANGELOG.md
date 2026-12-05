@@ -22,6 +22,9 @@ a fix-only release bumps PATCH.
 - The tray icon shows the Akuku mark: light on dark panels, and on Windows drawn dark when the taskbar
   uses the light theme. While the camera streams it gains the red live dot and the tooltip reads
   "Akuku · live".
+- New brand typography: Inter in the interface, Dela Gothic One for the wordmark, DM Mono for
+  technical data and a Noto Sans JP subset for the Japanese labels. Each font is subset to the
+  glyphs Akuku draws, so the built-in fonts stay small. The old Noto Sans files are gone.
 
 ## v0.5.1 (2026-12-02)
 

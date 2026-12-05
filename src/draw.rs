@@ -10,8 +10,8 @@ pub struct Fonts {
 pub fn fonts() -> &'static Fonts {
     static FONTS: OnceLock<Fonts> = OnceLock::new();
     FONTS.get_or_init(|| Fonts {
-        regular: FontRef::try_from_slice(include_bytes!("../assets/NotoSans-Regular.ttf")).expect("font"),
-        bold: FontRef::try_from_slice(include_bytes!("../assets/NotoSans-Bold.ttf")).expect("font"),
+        regular: FontRef::try_from_slice(include_bytes!("../assets/fonts/Inter-Regular.ttf")).expect("font"),
+        bold: FontRef::try_from_slice(include_bytes!("../assets/fonts/Inter-Bold.ttf")).expect("font"),
     })
 }
 
@@ -150,7 +150,7 @@ mod tests {
         let short = ellipsize(f, 16.0, "Update available: v0.6.0 · run the install command again", 150.0);
         assert!(short.ends_with('…') && measure(f, 16.0, &short) <= 150.0);
         assert_eq!(ellipsize(f, 16.0, "fits", 150.0), "fits");
-        for c in "“”…—×·é".chars() {
+        for c in "“”…—×·éąężł→✓".chars() {
             assert_ne!(f.glyph_id(c).0, 0, "missing glyph {c}");
         }
     }
