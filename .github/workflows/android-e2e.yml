@@ -21,10 +21,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Several attempts in one run, to see the flake rate.
-        attempt: [1, 2, 3]
+        # Two attempts with this commit's page, to see the flake rate, and a control with the page
+        # from before #51/#52: real Chrome Translate should rewrite it if this emulator can see that bug.
+        attempt: [1, 2, control]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
@@ -49,7 +52,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated -no-snapshot
-          script: .agents/skills/verify-akuku/android.sh "$RUNNER_TEMP/release/akuku/akuku" android-proof
+          script: .agents/skills/verify-akuku/android.sh "$RUNNER_TEMP/release/akuku/akuku" android-proof ${{ matrix.attempt == 'control' && '968b484' || '' }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

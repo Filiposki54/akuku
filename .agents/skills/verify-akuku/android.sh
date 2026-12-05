@@ -3,7 +3,7 @@
 # Akuku on the CI machine. The emulator reaches the machine as 10.0.2.2; the page is served on the
 # machine and opened as http://localhost:8780 through adb reverse, the way a phone opens a secure page.
 set -uo pipefail
-[ $# -eq 2 ] || { echo "usage: $0 <akuku binary> <out dir>" >&2; exit 2; }
+[ $# -ge 2 ] || { echo "usage: $0 <akuku binary> <out dir> [commit whose page to serve]" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
 BIN=$(realpath "$1") OUT=$(realpath -m "$2")
@@ -21,7 +21,8 @@ frag=$(grep -o '#t=[^ ]*' "$WORK/akuku.log" | head -1)
 [ -n "$frag" ] || { echo "FAIL: [android/akuku] no pairing link" | tee -a "$OUT/result.txt"; exit 1; }
 t=$(sed -n 's/.*[#&]t=\([^&]*\).*/\1/p' <<<"$frag") f=$(sed -n 's/.*[&]f=\([^&]*\).*/\1/p' <<<"$frag")
 
-cp "$ROOT/src/phone.html" "$WORK/index.html"
+if [ -n "${3:-}" ]; then git -C "$ROOT" show "$3:src/phone.html" > "$WORK/index.html"; else cp "$ROOT/src/phone.html" "$WORK/index.html"; fi
+echo "INFO: [android/page] ${3:-this commit}" | tee -a "$OUT/result.txt"
 node "$HERE/serve.mjs" "$WORK/index.html" 127.0.0.1 8780 > /dev/null 2>&1 &
 pids+=($!)
 # adb root can restart adbd, which drops reverse tunnels, so it comes first.
