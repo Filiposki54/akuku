@@ -62,6 +62,8 @@ struct Placement {
 
 struct App {
     shared: Arc<Shared>,
+    /// Absent only in the drawing tests, which run without an event loop, so without a tray.
+    tray: Option<Tray>,
     window: Option<(Rc<Window>, Surface)>,
     visible: bool,
     placement: Placement,
@@ -70,6 +72,8 @@ struct App {
     title: String,
     activity: Instant,
     overlay_key: String,
+    /// Whether the tray icon shows the live dot, so it is redrawn only when that changes.
+    live: bool,
 }
 
 pub fn event_loop() -> EventLoop<UserEvent> {
@@ -78,8 +82,7 @@ pub fn event_loop() -> EventLoop<UserEvent> {
 
 pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
     let tray = Tray::start(event_loop.create_proxy());
-    event_loop.run_app(&mut App::new(shared)).expect("window error");
-    drop(tray);
+    event_loop.run_app(&mut App::new(shared, Some(tray))).expect("window error");
 }
 
 fn blit(src: &[u32], sw: usize, sh: usize, dst: &mut [u32], dw: usize, dh: usize) {
@@ -165,10 +168,11 @@ fn layout_rows(rows: &[Row], width: f32, scale: f32) -> (Placed, f32, f32) {
 }
 
 impl App {
-    fn new(shared: Arc<Shared>) -> Self {
+    fn new(shared: Arc<Shared>, tray: Option<Tray>) -> Self {
         let qr = shared.wifi_url.as_deref().and_then(Qr::new);
         App {
             shared,
+            tray,
             window: None,
             visible: true,
             placement: Placement::default(),
@@ -177,6 +181,7 @@ impl App {
             title: String::new(),
             activity: Instant::now(),
             overlay_key: String::new(),
+            live: false,
         }
     }
 
@@ -184,6 +189,17 @@ impl App {
         let url = self.shared.iphone_url().filter(|_| self.shared.usb() != UsbState::Ready);
         if url.as_deref() != self.iphone.as_ref().map(|(u, _)| u.as_str()) {
             self.iphone = url.and_then(|u| Qr::new(&u).map(|qr| (u, qr)));
+        }
+    }
+
+    /// Tells the tray when the camera starts or stops, so its icon gains or loses the live dot.
+    fn sync_tray(&mut self) {
+        let live = self.shared.frame().is_some();
+        if live != self.live {
+            self.live = live;
+            if let Some(tray) = &self.tray {
+                tray.set_live(live);
+            }
         }
     }
 
@@ -414,6 +430,7 @@ impl App {
 
     fn refresh(&mut self) {
         self.sync_iphone();
+        self.sync_tray();
         let title = self.status();
         if let Some((window, _)) = &self.window {
             if title != self.title {
@@ -563,7 +580,7 @@ mod tests {
         let shared = Arc::new(Shared::new("code".into(), Some("https://192.168.1.20:8443/#t=0123456789abcdef".into())));
         #[cfg(target_os = "linux")]
         shared.set_camera_device(Some("/dev/video10".into()));
-        let mut app = App::new(shared.clone());
+        let mut app = App::new(shared.clone(), None);
         for (name, usb, w, h) in [
             ("idle-wide", UsbState::Absent, 960, 540),
             ("idle-tall", UsbState::Absent, 917, 1032),

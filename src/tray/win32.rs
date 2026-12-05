@@ -5,7 +5,10 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, MF_SEPARATOR, MF_STRING, PostMessageW,
@@ -15,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{Command, Icon, QUIT_LABEL, Sender, TITLE, TOGGLE_LABEL};
+use super::{Command, Icon, LIVE_TITLE, QUIT_LABEL, Sender, TITLE, TOGGLE_LABEL, Tone};
 
 const CALLBACK: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
@@ -34,7 +37,7 @@ thread_local! {
 
 pub struct Tray {
     hwnd: HWND,
-    icon: HICON,
+    instance: HINSTANCE,
 }
 
 impl Tray {
@@ -60,7 +63,7 @@ impl Tray {
         let hwnd = unsafe {
             CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("Akuku"), WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(instance), None)
         }?;
-        let icon = match unsafe { Self::icon(instance) } {
+        let icon = match unsafe { Self::icon(instance, false) } {
             Ok(icon) => icon,
             Err(e) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
@@ -76,21 +79,70 @@ impl Tray {
             hIcon: icon,
             ..Default::default()
         };
-        for (dst, src) in data.szTip.iter_mut().zip(TITLE.encode_utf16().take(127)) {
-            *dst = src;
-        }
+        Self::set_tip(&mut data, false);
         // Explorer broadcasts this when it starts or restarts, and the icon must be added again.
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         // Before Explorer is up (right after sign-in) this fails, and TaskbarCreated adds it later.
         let _ = unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
         STATE.with_borrow_mut(|s| *s = Some(State { sender, data, taskbar_created }));
-        Ok(Tray { hwnd, icon })
+        Ok(Tray { hwnd, instance })
     }
 
-    unsafe fn icon(instance: HINSTANCE) -> windows::core::Result<HICON> {
+    /// Redraws the icon with or without the live dot: a new `HICON` replaces the old one.
+    /// Call it on the thread that created the icon.
+    pub fn set_live(&self, live: bool) {
+        let Ok(icon) = (unsafe { Self::icon(self.instance, live) }) else {
+            return;
+        };
+        let replaced = STATE.with_borrow_mut(|s| {
+            let Some(state) = s.as_mut() else {
+                return false;
+            };
+            let old = state.data.hIcon;
+            state.data.hIcon = icon;
+            Self::set_tip(&mut state.data, live);
+            let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &state.data) };
+            let _ = unsafe { DestroyIcon(old) };
+            true
+        });
+        if !replaced {
+            let _ = unsafe { DestroyIcon(icon) };
+        }
+    }
+
+    unsafe fn icon(instance: HINSTANCE, live: bool) -> windows::core::Result<HICON> {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
-        let (bgra, mask) = Icon::bgra_and_mask(size as u32);
+        let (bgra, mask) = Icon::bgra_and_mask(size as u32, Self::tone(), live);
         unsafe { CreateIcon(Some(instance), size, size, 1, 32, mask.as_ptr(), bgra.as_ptr()) }
+    }
+
+    /// The taskbar follows the system theme: a light theme wants the dark mark. Any trouble reading
+    /// the setting keeps the light mark, which shows on the dark default.
+    fn tone() -> Tone {
+        let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+        let name = w!("SystemUsesLightTheme");
+        let mut light = 0u32;
+        let mut size = size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key,
+                name,
+                RRF_RT_REG_DWORD,
+                None,
+                Some(std::ptr::from_mut(&mut light).cast()),
+                Some(&mut size),
+            )
+        };
+        if status.is_ok() && light == 1 { Tone::Dark } else { Tone::Light }
+    }
+
+    fn set_tip(data: &mut NOTIFYICONDATAW, live: bool) {
+        data.szTip.fill(0);
+        let text = if live { LIVE_TITLE } else { TITLE };
+        for (dst, src) in data.szTip.iter_mut().zip(text.encode_utf16()) {
+            *dst = src;
+        }
     }
 
     fn wide(text: &str) -> Vec<u16> {
@@ -155,10 +207,8 @@ impl Drop for Tray {
         // Without NIM_DELETE a dead icon stays in the tray until the pointer passes over it.
         if let Some(state) = STATE.with_borrow_mut(Option::take) {
             let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &state.data) };
+            let _ = unsafe { DestroyIcon(state.data.hIcon) };
         }
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-            let _ = DestroyIcon(self.icon);
-        }
+        let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 }
