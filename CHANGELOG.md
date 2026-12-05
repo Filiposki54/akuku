@@ -25,6 +25,8 @@ a fix-only release bumps PATCH.
 - New brand typography: Inter in the interface, Dela Gothic One for the wordmark, DM Mono for
   technical data and a Noto Sans JP subset for the Japanese labels. Each font is subset to the
   glyphs Akuku draws, so the built-in fonts stay small. The old Noto Sans files are gone.
+- New documentation: the brand guide ([docs/brand.md](docs/brand.md)) — palette, typography, icon and
+  tray assets, voice, and where the brand appears.
 
 ## v0.5.1 (2026-12-02)
 
