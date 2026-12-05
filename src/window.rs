@@ -1171,6 +1171,15 @@ impl Pills {
 }
 
 impl App {
+    /// F and F11 toggle full screen.
+    fn toggles_full_screen(key: &Key) -> bool {
+        match key {
+            Key::Named(NamedKey::F11) => true,
+            Key::Character(c) => c.eq_ignore_ascii_case("f"),
+            _ => false,
+        }
+    }
+
     fn new(shared: Arc<Shared>, tray: Option<Tray>) -> Self {
         let qr = shared.wifi_url.as_deref().and_then(Qr::new);
         App {
@@ -1605,12 +1614,7 @@ impl ApplicationHandler<UserEvent> for App {
                 event: KeyEvent { logical_key, state: ElementState::Pressed, repeat: false, .. },
                 ..
             } => {
-                let fullscreen = match logical_key {
-                    Key::Named(NamedKey::F11) => true,
-                    Key::Character(c) if c.eq_ignore_ascii_case("f") => true,
-                    _ => false,
-                };
-                if let (true, Some((window, _))) = (fullscreen, &self.window) {
+                if let (true, Some((window, _))) = (App::toggles_full_screen(&logical_key), &self.window) {
                     let next = if window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) };
                     window.set_fullscreen(next);
                 }
@@ -1629,6 +1633,15 @@ mod tests {
     fn named(device: &str) -> bool {
         let sys = format!("/sys/class/video4linux/{}/name", device.trim_start_matches("/dev/"));
         std::path::Path::new(&sys).exists()
+    }
+
+    #[test]
+    fn f_and_f11_toggle_full_screen() {
+        assert!(App::toggles_full_screen(&Key::Named(NamedKey::F11)));
+        assert!(App::toggles_full_screen(&Key::Character("f".into())));
+        assert!(App::toggles_full_screen(&Key::Character("F".into())));
+        assert!(!App::toggles_full_screen(&Key::Character("g".into())));
+        assert!(!App::toggles_full_screen(&Key::Named(NamedKey::Escape)));
     }
 
     #[test]
@@ -1748,6 +1761,41 @@ mod tests {
         Blit::fill(&frame.pixels, frame.width as usize, frame.height as usize, &mut buf, w, h);
         Pills::draw(&mut Canvas { buf: &mut buf, w, h }, &Rect::new(0.0, 0.0, w as f32, h as f32), 1.0, &technical, 1.0);
         save("live-narrow", &buf, w, h);
+    }
+
+    #[test]
+    fn idle_screens_draw_the_code_at_every_size() {
+        // The same window without a pairing link draws no code, so the difference is the code.
+        let shared = Arc::new(Shared::new("code".into(), Some("https://akuku.test/#t=code".into())));
+        let bare = Arc::new(Shared::new("code".into(), None));
+        // With a virtual camera; without one the window shows that failure, which narrow windows draw instead of the code.
+        #[cfg(any(target_os = "linux", windows))]
+        for s in [&shared, &bare] {
+            s.set_camera_device(Some("/dev/video10".into()));
+        }
+        let (app, no_link) = (App::new(shared.clone(), None), App::new(bare.clone(), None));
+        let banner = UpdateCheck::banner("0.6.0");
+        let bright = |buf: &[u32]| buf.iter().filter(|&&p| (p >> 16 & 0xff).min(p >> 8 & 0xff).min(p & 0xff) >= 0xe8).count();
+        for usb in [UsbState::Absent, UsbState::Ready, UsbState::NoDebugging, UsbState::Unauthorized] {
+            shared.set_usb(usb, None);
+            bare.set_usb(usb, None);
+            for (w, h) in [(960, 540), (917, 1032), (700, 620), (480, 360), (320, 240)] {
+                // Known gap: at 320 x 240 the update banner leaves no room for the code.
+                let banners: &[Option<&str>] = if w < 480 { &[None] } else { &[None, Some(banner.as_str())] };
+                for &banner in banners {
+                    let draw = |app: &App| {
+                        let mut buf = vec![INK; w * h];
+                        draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.qr.as_ref(), &app.idle(), banner);
+                        buf
+                    };
+                    let with = draw(&app);
+                    // The code is a white card of at least 64 x 64 px, about half of it light modules.
+                    let card = bright(&with).saturating_sub(bright(&draw(&no_link)));
+                    assert!(card > 64 * 64 / 2, "{usb:?} {w}x{h} banner {}: no QR code drawn", banner.is_some());
+                    assert!(with.contains(&YELLOW), "{usb:?} {w}x{h}: no platform-tile strip");
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,90 @@
+name: phone-e2e
+
+# The path a user takes: the phone page from this commit, served from a web origin, pairs through the trust
+# screen and streams to Akuku. It runs twice: with Akuku built from this commit, and with the latest
+# released Akuku, because GitHub Pages publishes the page to every user the moment it merges.
+# Then it stops and restarts Akuku, opens every page state at 360 and 412 px, and checks that every
+# feature in features.json has a passing check.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  phone-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      AKUKU_VERIFY_NO_WINDOW: "1"
+      AKUKU_VERIFY_CHROMIUM: google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cache/akuku-build
+            target
+          key: phone-e2e-${{ hashFiles('Cargo.lock', 'packaging/linux.sh') }}
+          restore-keys: phone-e2e-
+      - name: static checks (features list, phone page, scripts)
+        run: |
+          node .agents/skills/verify-akuku/features.mjs
+          node .agents/skills/verify-akuku/lint-phone.mjs src/phone.html
+          shellcheck --severity=warning .agents/skills/verify-akuku/*.sh scripts/*.sh packaging/*.sh
+      - name: build Akuku from this commit
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 libclang-dev
+          export LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' | sort -V | tail -1)")
+          PROFILE=release packaging/linux.sh dist
+          mkdir -p "$RUNNER_TEMP/this-commit" && tar -xzf dist/akuku-linux-x64.tar.gz -C "$RUNNER_TEMP/this-commit"
+      - name: download the latest released Akuku
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release" && cd "$RUNNER_TEMP/release"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'akuku-linux-x64.tar.gz*'
+          sha256sum -c akuku-linux-x64.tar.gz.sha256
+          tar -xzf akuku-linux-x64.tar.gz
+          gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName > tag
+      - name: this commit's page with this commit's Akuku
+        run: .agents/skills/verify-akuku/ci.sh "$RUNNER_TEMP/this-commit/akuku/akuku" e2e-proof/this-commit
+      - name: this commit's page with the latest released Akuku
+        if: success() || failure()
+        run: .agents/skills/verify-akuku/ci.sh "$RUNNER_TEMP/release/akuku/akuku" e2e-proof/latest-release
+      - name: every feature has a passing check
+        if: success() || failure()
+        run: node .agents/skills/verify-akuku/features.mjs e2e-proof/this-commit/result.txt e2e-proof/latest-release/result.txt | tee e2e-proof/features.txt
+      - id: upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: phone-e2e
+          path: e2e-proof/
+          if-no-files-found: ignore
+      - name: comment on the pull request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          ARTIFACT: ${{ steps.upload.outputs.artifact-url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .agents/skills/verify-akuku/ci-comment.sh

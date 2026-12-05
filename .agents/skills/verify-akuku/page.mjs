@@ -1,0 +1,110 @@
+// What a scenario reads from and does to the phone page, over the Chrome DevTools Protocol.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const STATE = `(() => {
+  const q = (s) => document.querySelector(s);
+  const shown = (s) => !!q(s) && !q(s).hidden;
+  const status = q('#status')?.textContent ?? '';
+  const stats = q('#stats')?.textContent ?? '';
+  const fps = +(stats.match(/computer: (\\d+) fps/)?.[1] ?? 0);
+  return {
+    status, stats, fps, sub: q('#sub')?.textContent ?? '', kind: document.body?.dataset.state ?? '',
+    trust: shown('#trust'), takeover: shown('#takeover'), start: shown('#start'),
+    live: status === 'Live on your computer' && fps > 0,
+    text: (document.body?.innerText ?? '').replace(/\\s*\\n\\s*/g, ' | '),
+  };
+})()`;
+
+// Every visible element must fit the viewport width. html and body clip with overflow:hidden, so
+// scrollWidth alone misses a child that sticks out; the element rectangles catch it.
+const LAYOUT = `(() => {
+  const W = innerWidth, bad = [];
+  const scrollWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.closest('[hidden]') || el.closest('svg') !== null && el.tagName.toLowerCase() !== 'svg') continue;
+    if (el.tagName === 'VIDEO' || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    if (r.left < -1 || r.right > W + 1) {
+      const name = el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '');
+      bad.push(name + ' sticks out at ' + Math.round(r.left) + '..' + Math.round(r.right));
+    }
+  }
+  // Chips over the picture must not cover each other (the stats once hid the アクク and LIVE pills).
+  const chips = ['#brandPill', '#livePill', '#stats', '#lensChip'].map((s) => [s, document.querySelector(s)])
+    .filter(([, el]) => el && !el.closest('[hidden]') && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
+    .map(([s, el]) => [s, el.getBoundingClientRect()]);
+  for (let i = 0; i < chips.length; i++) for (let j = i + 1; j < chips.length; j++) {
+    const [a, r] = chips[i], [b, q] = chips[j];
+    if (r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 1 && q.top < r.bottom - 1) bad.push(a + ' covers ' + b);
+  }
+  return {W, scrollWidth, bad: bad.slice(0, 6)};
+})()`;
+
+// Text a browser would translate: every visible text node whose element is not translate="no".
+const TRANSLATABLE = `(() => {
+  const out = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const text = n.textContent.trim();
+    if (!text || !n.parentElement || n.parentElement.closest('script,style')) continue;
+    if (n.parentElement.translate !== false) out.push(text.slice(0, 40));
+  }
+  return {html: document.documentElement.translate, count: out.length, sample: [...new Set(out)].slice(0, 6)};
+})()`;
+
+export class Page {
+  constructor(tab) {
+    this.tab = tab;
+  }
+
+  state() {
+    return this.tab.eval(STATE);
+  }
+
+  // Polls the page until want(state) holds or ms pass, and returns the last state either way.
+  async until(want, ms, step = 200) {
+    const end = Date.now() + ms;
+    let s = await this.state().catch(() => ({}));
+    while (!want(s) && Date.now() < end) {
+      await sleep(step);
+      s = await this.state().catch(() => ({}));
+    }
+    return s;
+  }
+
+  click(selector) {
+    return this.tab.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error('no ${selector}'); el.click(); return true; })()`);
+  }
+
+  shown(selector) {
+    return this.tab.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && !el.closest('[hidden]') && getComputedStyle(el).display !== 'none'; })()`);
+  }
+
+  layout() {
+    return this.tab.eval(LAYOUT);
+  }
+
+  translatable() {
+    return this.tab.eval(TRANSLATABLE);
+  }
+
+  // Blurs the trust text (computer address and fingerprint) so screenshots can go into a public PR.
+  redact() {
+    return this.tab.eval(`(() => {
+      if (document.getElementById('verify-redact')) return true;
+      const s = document.createElement('style');
+      s.id = 'verify-redact';
+      s.textContent = '#trustText{filter:blur(6px)}';
+      document.head.append(s);
+      return true;
+    })()`);
+  }
+
+  // Hands the page a message as if the computer had sent it, through the page's own handler.
+  computerSays(text) {
+    return this.tab.eval(`(() => { if (!ws) throw new Error('not connected'); ws.onmessage({data: ${JSON.stringify(text)}}); return true; })()`);
+  }
+}

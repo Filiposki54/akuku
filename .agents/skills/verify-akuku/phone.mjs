@@ -1,22 +1,33 @@
-import { writeFileSync } from 'node:fs';
+// The first scan, as a user does it: the page opens from a web origin, asks to trust the
+// computer, and goes live after "Trust and connect".
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { phoneTab } from './cdp.mjs';
+import { Page } from './page.mjs';
 
 const [port, run, pidArg] = process.argv.slice(2);
 const pid = pidArg ? Number(pidArg) : undefined;
 const log = (line) => writeFileSync(`${run}/phone.txt`, line + '\n', { flag: 'a' });
+const result = (line) => appendFileSync(`${run}/result.txt`, line + '\n');
 const tab = await phoneTab(port, { pid }).catch((e) => { log(e.message); process.exit(1); });
+const page = new Page(tab);
 
-let page = '';
-let fps = 0;
-for (let i = 0; i < 60; i++) {
-  page = (await tab.eval("document.body?.innerText ?? ''")) ?? '';
-  fps = +(page.match(/computer: (\d+) fps/)?.[1] ?? 0);
-  if (page.includes('Live on your computer') && fps > 0) break;
-  await new Promise((r) => setTimeout(r, 500));
+// AKUKU_VERIFY_NO_TRUST=1 replays pages older than the trust screen (#27).
+if (!process.env.AKUKU_VERIFY_NO_TRUST && !(await tab.eval('location.protocol')).startsWith('file')) {
+  const trust = await page.until((s) => s.trust, 15_000);
+  if (!trust.trust) {
+    log(`no trust screen within 15 s: ${trust.status}`);
+    process.exit(1);
+  }
+  await page.redact();
+  await tab.shot(`${run}/trust.png`);
+  result(`PASS: [trust-screen] a new origin asks to trust the computer: "${trust.status}"`);
+  await page.click('#trust');
 }
+
+const state = await page.until((s) => s.live, 30_000);
 await tab.shot(`${run}/phone.png`);
-log(`page: ${page.replace(/\s*\n\s*/g, ' | ')}`);
-const ok = page.includes('Live on your computer') && fps > 0;
-log(ok ? `live, computer: ${fps} fps` : `not live within 30 s (computer fps ${fps})`);
-tab.close();
-process.exit(ok ? 0 : 1);
+log(`page: ${state.text}`);
+log(state.live ? `live, computer: ${state.fps} fps` : `not live within 30 s (computer fps ${state.fps})`);
+if (state.live) result(`PASS: [live] the page shows "${state.status}" and the computer decodes ${state.fps} fps`);
+tab.detach();
+process.exit(state.live ? 0 : 1);
