@@ -8,6 +8,7 @@ STATE=${XDG_STATE_HOME:-$HOME/.local/state}/akuku
 APP=$DATA/akuku
 BIN=$HOME/.local/bin
 DESKTOP=$DATA/applications/akuku.desktop
+ICONS=$DATA/icons/hicolor
 PAGE=https://filiposki54.github.io/akuku/
 
 tmp=""
@@ -63,6 +64,7 @@ uninstall() {
   root_reason="to remove the firewall rules"
   pkill -x akuku 2>/dev/null || true
   rm -rf "$APP" "$DESKTOP" "$STATE/ufw-rfc1918"
+  remove_icons
   if [ -L "$BIN/akuku" ]; then rm -f "$BIN/akuku"; fi
   say "Akuku is removed."
   note "The virtual camera module stays. To remove it too:"
@@ -260,6 +262,34 @@ download_app() {
     fail "Akuku cannot run on this system. It needs a Linux from 2022 or newer (glibc 2.35)."
 }
 
+refresh_icons() {
+  if has gtk-update-icon-cache; then gtk-update-icon-cache -q -t "$ICONS" 2>/dev/null || true; fi
+}
+
+# The app menu icon comes from the download and lives in the hicolor theme, where desktops look
+# up Icon=akuku in the .desktop file. Releases without the icons keep the theme's camera icon.
+install_icons() {
+  ICON="camera-web"
+  for size in 48 64 128 256 512; do
+    icon="$APP/share/icons/hicolor/${size}x${size}/apps/akuku.png"
+    [ -f "$icon" ] || continue
+    mkdir -p "$ICONS/${size}x${size}/apps"
+    cp "$icon" "$ICONS/${size}x${size}/apps/akuku.png"
+    ICON="akuku"
+  done
+  if [ -f "$APP/share/icons/hicolor/scalable/apps/akuku.svg" ]; then
+    mkdir -p "$ICONS/scalable/apps"
+    cp "$APP/share/icons/hicolor/scalable/apps/akuku.svg" "$ICONS/scalable/apps/akuku.svg"
+  fi
+  refresh_icons
+}
+
+remove_icons() {
+  rm -f "$ICONS/scalable/apps/akuku.svg"
+  for size in 48 64 128 256 512; do rm -f "$ICONS/${size}x${size}/apps/akuku.png"; done
+  refresh_icons
+}
+
 install_app() {
   if pkill -x akuku 2>/dev/null; then sleep 1; fi
   mkdir -p "$DATA" "$BIN" "$(dirname "$DESKTOP")"
@@ -268,13 +298,14 @@ install_app() {
   mv "$tmp/akuku" "$APP"
   rm -rf "$APP.old"
   ln -sf "$APP/akuku" "$BIN/akuku"
+  install_icons
   cat >"$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Akuku
 Comment=Your phone as a webcam
 Exec="$APP/akuku"
-Icon=camera-web
+Icon=$ICON
 Terminal=false
 Categories=AudioVideo;Video;
 StartupWMClass=akuku

@@ -56,6 +56,8 @@ lifecycle)
   check "app installed and runs" "$H/.local/share/akuku/akuku --help >/dev/null 2>&1 || [ \$? -eq 2 ]"
   check "command on PATH dir" "[ -L $H/.local/bin/akuku ]"
   check "app menu entry" "[ -f $H/.local/share/applications/akuku.desktop ]"
+  check "app menu entry points at the app icon" "grep -qx 'Icon=akuku' $H/.local/share/applications/akuku.desktop"
+  check "app menu icon is in the hicolor theme" "[ -f $H/.local/share/icons/hicolor/64x64/apps/akuku.png ] && [ -f $H/.local/share/icons/hicolor/scalable/apps/akuku.svg ]"
   check "package manager left consistent" "$clean_pm"
   check "missing webcam driver is explained" "$explained"
   run tester "$OK"
@@ -65,6 +67,7 @@ lifecycle)
   run tester "sh -s -- --uninstall"
   check "uninstall exits 0" "grep -q 'exit=0' /out.txt"
   check "uninstall removes the app" "[ ! -e $H/.local/share/akuku ] && [ ! -e $H/.local/bin/akuku ]"
+  check "uninstall removes the app menu icon" "[ ! -e $H/.local/share/icons/hicolor/64x64/apps/akuku.png ] && [ ! -e $H/.local/share/icons/hicolor/scalable/apps/akuku.svg ]"
   ;;
 no-release)
   run tester "AKUKU_URL=http://127.0.0.1:8000/missing.tar.gz sh"

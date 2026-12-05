@@ -39,6 +39,13 @@ while [ -n "$todo" ]; do
 done
 cp LICENSE THIRD-PARTY.md "$D/"
 cp packaging/texts/GPL-3.0.txt packaging/texts/LGPL-2.1.txt packaging/texts/LGPL-3.0.txt assets/fonts/OFL-*.txt "$D/licenses/"
+# The app menu icon: install.sh copies these into the user's hicolor theme.
+for size in 48 64 128 256 512; do
+  mkdir -p "$D/share/icons/hicolor/${size}x${size}/apps"
+  cp "assets/brand/png/icon-$size.png" "$D/share/icons/hicolor/${size}x${size}/apps/akuku.png"
+done
+mkdir -p "$D/share/icons/hicolor/scalable/apps"
+cp assets/brand/icon.svg "$D/share/icons/hicolor/scalable/apps/akuku.svg"
 python3 packaging/licenses.py "$TARGET" > "$D/licenses/RUST-LIBRARIES.txt"
 if grep -aqF "$HOME/" "$D/$EXE"; then echo "build path leaked into the program" >&2; exit 1; fi
 tar -C "$TMP" --owner=0 --group=0 -czf "$OUT/$EXE-linux-x64.tar.gz" "$EXE"

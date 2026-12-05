@@ -13,6 +13,8 @@ Caption "Akuku ${VERSION}"
 OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\Programs\Akuku"
 BrandingText "Akuku ${VERSION}"
+Icon "${SRC}\akuku.ico"
+UninstallIcon "${SRC}\akuku.ico"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
 AutoCloseWindow true
@@ -50,13 +52,15 @@ Section
   ${EndIf}
   File /r /x READ-ME-FIRST.txt "${SRC}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\Akuku.lnk" "$INSTDIR\akuku.exe"
-  CreateShortcut "$DESKTOP\Akuku.lnk" "$INSTDIR\akuku.exe"
+  ; The shortcuts and the uninstall entry take the brand icon from the .ico, because the program
+  ; file itself carries no icon resource.
+  CreateShortcut "$SMPROGRAMS\Akuku.lnk" "$INSTDIR\akuku.exe" "" "$INSTDIR\akuku.ico" 0
+  CreateShortcut "$DESKTOP\Akuku.lnk" "$INSTDIR\akuku.exe" "" "$INSTDIR\akuku.ico" 0
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegStr HKCU "${UNINST}" DisplayName "Akuku"
   WriteRegStr HKCU "${UNINST}" DisplayVersion "${VERSION}"
   WriteRegStr HKCU "${UNINST}" Publisher "Filiposki54"
-  WriteRegStr HKCU "${UNINST}" DisplayIcon "$INSTDIR\akuku.exe"
+  WriteRegStr HKCU "${UNINST}" DisplayIcon "$INSTDIR\akuku.ico"
   WriteRegStr HKCU "${UNINST}" InstallLocation "$INSTDIR"
   WriteRegStr HKCU "${UNINST}" URLInfoAbout "https://filiposki54.github.io/akuku/"
   WriteRegStr HKCU "${UNINST}" UninstallString '"$INSTDIR\uninstall.exe"'

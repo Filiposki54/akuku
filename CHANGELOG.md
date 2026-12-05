@@ -27,6 +27,9 @@ a fix-only release bumps PATCH.
   glyphs Akuku draws, so the built-in fonts stay small. The old Noto Sans files are gone.
 - New documentation: the brand guide ([docs/brand.md](docs/brand.md)) — palette, typography, icon and
   tray assets, voice, and where the brand appears.
+- The brand icon now shows as the Akuku logo everywhere the operating system asks for one: the
+  preview window on Linux and Windows, the Linux app menu entry (`install.sh` now installs the
+  hicolor theme icons), and the Windows installer, shortcuts and uninstall entry.
 
 ## v0.5.1 (2026-12-02)
 

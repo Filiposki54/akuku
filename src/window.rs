@@ -11,7 +11,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 #[cfg(target_os = "linux")]
 use winit::platform::wayland::WindowAttributesExtWayland;
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{Fullscreen, Icon, Window, WindowId};
 
 use crate::draw::{self, Canvas};
 use crate::shared::{Fast, Link, Shared, UsbState};
@@ -40,6 +40,19 @@ impl Qr {
     fn new(url: &str) -> Option<Qr> {
         let code = qrcode::QrCode::new(url).ok()?;
         Some(Qr { size: code.width(), dark: code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect() })
+    }
+}
+
+/// The window icon: the brand icon as straight RGBA from `scripts/brand-icons.sh`, so the app
+/// carries no PNG decoder. Wayland ignores window icons and reads the `.desktop` file instead.
+struct AppIcon;
+
+impl AppIcon {
+    const SIDE: u32 = 64;
+    const RGBA: &'static [u8] = include_bytes!("../assets/brand/icon-64.rgba");
+
+    fn window() -> Icon {
+        Icon::from_rgba(Self::RGBA.to_vec(), Self::SIDE, Self::SIDE).expect("the app icon is 64x64 RGBA")
     }
 }
 
@@ -205,7 +218,7 @@ impl App {
 
     fn open(&mut self, event_loop: &ActiveEventLoop) {
         let p = &self.placement;
-        let mut attrs = Window::default_attributes().with_title("Akuku");
+        let mut attrs = Window::default_attributes().with_title("Akuku").with_window_icon(Some(AppIcon::window()));
         attrs = match p.size {
             Some(size) => attrs.with_inner_size(size),
             None => attrs.with_inner_size(LogicalSize::new(960.0, 540.0)),
@@ -565,6 +578,16 @@ impl ApplicationHandler<UserEvent> for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_icon_is_64_square_rgba_with_transparent_corners() {
+        assert_eq!(AppIcon::RGBA.len(), (AppIcon::SIDE * AppIcon::SIDE * 4) as usize);
+        AppIcon::window();
+        let side = AppIcon::SIDE as usize;
+        for i in [0, side - 1, (side - 1) * side, side * side - 1] {
+            assert_eq!(AppIcon::RGBA[i * 4 + 3], 0, "pixel {i} is outside the tile");
+        }
+    }
 
     #[test]
     #[ignore]

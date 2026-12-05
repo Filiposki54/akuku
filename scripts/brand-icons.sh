@@ -44,6 +44,11 @@ for size in 16 24 32 48 64 128 256 512 1024; do
     render_png "$size"
 done
 
+# Raw RGBA of the 64 px icon: the preview window embeds it with include_bytes!, because winit's
+# Icon::from_rgba takes pixels and the app has no PNG decoder.
+magick "$png_dir/icon-64.png" -depth 8 "rgba:$brand_dir/icon-64.rgba"
+echo "rendered $brand_dir/icon-64.rgba (64x64 straight RGBA)"
+
 # Multi-size Windows icon from the rendered PNGs.
 magick \
     "$png_dir/icon-16.png" \
