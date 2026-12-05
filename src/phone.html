@@ -121,7 +121,7 @@ body[data-state=ok] #pills{display:flex}
 #livePill{background:var(--live);color:var(--white)}
 #livePill .livedot{width:8px;height:8px;border-radius:50%;background:var(--white)}
 body[data-state=ok] .chip{background:var(--ink);color:var(--white)}
-body[data-state=ok] #stats{padding:8px 13px;font-family:ui-monospace,"DM Mono",monospace;font-size:12px;font-weight:400;letter-spacing:.02em}
+body[data-state=ok] #stats{top:calc(max(12px,env(safe-area-inset-top)) + 40px);left:max(12px,env(safe-area-inset-left));right:auto;padding:8px 13px;font-family:ui-monospace,"DM Mono",monospace;font-size:12px;font-weight:400;letter-spacing:.02em}
 body[data-state=ok] #bar{background:var(--white);padding:12px 8px max(16px,env(safe-area-inset-bottom))}
 body[data-state=ok] .ctl{color:var(--graphite);font-size:13px;font-weight:500}
 body[data-state=ok] .ctl .ico{width:56px;height:56px;background:var(--concrete);color:var(--ink)}

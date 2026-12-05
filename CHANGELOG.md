@@ -5,6 +5,8 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- Phone page: the frame-rate line sits under the アクク and LIVE pills instead of on top of them. On a
+  360 px wide phone it covered both pills, and at 412 px it hid LIVE.
 - Phone page: the whole page is marked `translate="no"`, so browser auto-translate leaves it alone. On
   a Polish phone Chrome turned アクク into "Koko", the "Main" lens into "Strona główna" and rewrote the
   statuses; the interface stays English.
