@@ -111,7 +111,10 @@ jobs:
       - run: |
           tar -xzf dist/akuku-linux-x64.tar.gz -C "$RUNNER_TEMP"
           ! ldd "$RUNNER_TEMP/akuku/akuku" | grep "not found"
-          "$RUNNER_TEMP/akuku/akuku" --help || [ $? -eq 2 ]
+          # #15: --help and --version must exit 0, and --version must name this Cargo.toml version.
+          "$RUNNER_TEMP/akuku/akuku" --help > /dev/null
+          v=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "$("$RUNNER_TEMP/akuku/akuku" --version)" = "akuku $v" ]
       - run: packaging/test-install.sh ubuntu:22.04 dist/akuku-linux-x64.tar.gz
         env:
           # The runner's own Ubuntu mirror. archive.ubuntu.com is slow or unreachable from runners.

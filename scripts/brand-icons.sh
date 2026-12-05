@@ -33,7 +33,8 @@ source_for() {
 # Render one PNG, stripping date chunks so the output is byte-reproducible.
 render_png() {
     local size="$1"
-    local src="$brand_dir/$(source_for "$size")"
+    local src
+    src="$brand_dir/$(source_for "$size")"
     local out="$png_dir/icon-$size.png"
     rsvg-convert --width "$size" --height "$size" "$src" \
         | magick png:- -define png:exclude-chunks=date,time +set date:create +set date:modify "png:$out"
