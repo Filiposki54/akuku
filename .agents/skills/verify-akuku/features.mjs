@@ -66,10 +66,9 @@ for (const f of features) {
 }
 
 // A scenario nobody maps to a feature is either dead or a feature missing from the list.
-const layout = [...e2e].some((id) => id.startsWith('layout/'));
 for (const r of results) {
   for (const [, id] of r.text.matchAll(/^(?:PASS|FAIL|SKIP): \[([^\]]+)\]/gm)) {
-    if (!e2e.has(id) && !(layout && id.startsWith('layout/'))) errors.push(`${id} in ${r.file} belongs to no feature in features.json`);
+    if (!e2e.has(id)) errors.push(`${id} in ${r.file} belongs to no feature in features.json`);
   }
 }
 

@@ -61,7 +61,8 @@ const check = async (id, fn) => {
     const [ok, text] = await fn();
     result(ok, id, text);
   } catch (e) {
-    result(false, id, e.message);
+    // "error:" marks a crash or timeout of the check itself, which a mutation may not count as its red.
+    result(false, id, `error: ${e.message}`);
   }
 };
 

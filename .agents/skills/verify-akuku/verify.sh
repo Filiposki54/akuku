@@ -221,13 +221,19 @@ rust_mutant() {
   CARGO_TARGET_DIR=$target cargo test --release --locked -q --manifest-path "$ROOT/Cargo.toml" "$test" > "$out/$id.log" 2>&1; s=$?
   cp "$out/$id.orig" "$path"; trap - EXIT INT TERM
   if grep -q 'could not compile' "$out/$id.log"; then echo "FAIL: [mutant/$id] the mutated code does not compile"; return 1; fi
-  if (( s != 0 )) && grep -q 'test result: FAILED' "$out/$id.log"; then echo "PASS: [mutant/$id] went red: $test"; return 0; fi
+  # Red counts only when the named test failed and no other test did.
+  local failed others
+  failed=$(sed -n 's/^---- \(.*\) stdout ----$/\1/p' "$out/$id.log")
+  others=$(grep -vE "(^|::)$test\$" <<<"$failed")
+  if (( s != 0 )) && [[ -n $failed && -z $others ]]; then echo "PASS: [mutant/$id] went red: $test"; return 0; fi
+  if [[ -n $others ]]; then echo "FAIL: [mutant/$id] other tests failed, nothing proven: $(paste -sd' ' <<<"$others")"; return 1; fi
+  if (( s != 0 )); then echo "FAIL: [mutant/$id] cargo test failed without a test failure; see $id.log"; return 1; fi
   echo "FAIL: [mutant/$id] survived: $test stayed green"; return 1
 }
 
 mutate() {
   [[ -x $BIN ]] || cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
-  local out line id expect src page only c notrust survived=0 red green setup
+  local out line id expect src page only c notrust survived=0 red green setup errored
   out=$RUNS/mutate-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
   rm -f "${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}/baseline-ok"
   while IFS= read -r line; do
@@ -240,7 +246,7 @@ mutate() {
     # Baseline: every check this mutation expects to break passes on the unmutated page.
     [[ -f $out/baseline/result.txt ]] || "$HERE/ci.sh" "$BIN" "$out/baseline" > "$out/baseline.log" 2>&1
     for c in $expect; do
-      grep -q "^PASS: \[${c#+}" "$out/baseline/result.txt" 2>/dev/null && continue
+      grep -qE "^PASS: \[${c#+}(-[0-9]+)?\] " "$out/baseline/result.txt" 2>/dev/null && continue
       echo "FAIL: [mutant/$id] ${c#+} does not pass on the unmutated page, so its red proves nothing" | tee -a "$out/result.txt"
       survived=1; continue 2
     done
@@ -260,15 +266,21 @@ mutate() {
     notrust=; grep -q requiresConfirmation "$page" || notrust=1
     AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
       "$HERE/ci.sh" "$BIN" "$out/$id" > "$out/$id.log" 2>&1
-    red=(); green=(); setup=()
+    red=(); green=(); setup=(); errored=()
     for c in $expect; do
       # A setup check must still pass, so the checks after it ran on the state they expect.
-      if [[ $c == +* ]]; then grep -q "^PASS: \[${c#+}" "$out/$id/result.txt" 2>/dev/null || setup+=("${c#+}"); continue; fi
-      # A failure of the harness itself (starting or stopping Akuku) is not the mutation's doing.
-      if grep "^FAIL: \[$c" "$out/$id/result.txt" 2>/dev/null | grep -qv 'verify\.sh '; then red+=("$c"); else green+=("$c"); fi
+      if [[ $c == +* ]]; then grep -qE "^PASS: \[${c#+}(-[0-9]+)?\] " "$out/$id/result.txt" 2>/dev/null || setup+=("${c#+}"); continue; fi
+      # Only a failed assertion of this exact check (layout checks: any width) counts. A crash or
+      # timeout of the check ("error:"), such as Akuku failing to start or CDP timing out, does not.
+      if grep -qE "^FAIL: \[$c(-[0-9]+)?\] " "$out/$id/result.txt" 2>/dev/null \
+        && ! grep -qE "^FAIL: \[$c(-[0-9]+)?\] error: " "$out/$id/result.txt"; then red+=("$c")
+      elif grep -qE "^FAIL: \[$c(-[0-9]+)?\] error: " "$out/$id/result.txt" 2>/dev/null; then errored+=("$c")
+      else green+=("$c"); fi
     done
     if (( ${#setup[@]} )); then
       survived=1; echo "FAIL: [mutant/$id] setup check ${setup[*]} did not pass; nothing proven" | tee -a "$out/result.txt"
+    elif (( ${#errored[@]} )); then
+      survived=1; echo "FAIL: [mutant/$id] ${errored[*]} crashed or timed out instead of failing its assertion; nothing proven" | tee -a "$out/result.txt"
     elif (( ${#green[@]} )); then
       survived=1; echo "FAIL: [mutant/$id] survived: ${green[*]} stayed green" | tee -a "$out/result.txt"
     else

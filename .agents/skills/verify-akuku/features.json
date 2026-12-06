@@ -8,7 +8,7 @@
     {"id": "phone.notranslate", "what": "Browser translation leaves the page alone; the brand and UI stay English", "bugs": ["#51"],
      "checks": ["e2e/notranslate"]},
     {"id": "phone.layout", "what": "Every page state fits a 360 and a 412 px wide phone with nothing sticking out",
-     "checks": ["e2e/layout/live-360", "e2e/layout/live-412", "e2e/layout/settings-360", "e2e/layout/lens-360", "e2e/layout/dim-360", "e2e/layout/trust-360", "e2e/layout/trust-412", "e2e/layout/takeover-360", "e2e/layout/broken-link-360", "e2e/layout/no-token-360", "e2e/layout/lost-360", "e2e/layout/unreachable-360", "e2e/layout/unreachable-412"]},
+     "checks": ["e2e/layout/live-360", "e2e/layout/live-412", "e2e/layout/settings-360", "e2e/layout/settings-412", "e2e/layout/lens-360", "e2e/layout/lens-412", "e2e/layout/dim-360", "e2e/layout/dim-412", "e2e/layout/trust-360", "e2e/layout/trust-412", "e2e/layout/takeover-360", "e2e/layout/takeover-412", "e2e/layout/broken-link-360", "e2e/layout/broken-link-412", "e2e/layout/no-token-360", "e2e/layout/no-token-412", "e2e/layout/lost-360", "e2e/layout/lost-412", "e2e/layout/unreachable-360", "e2e/layout/unreachable-412"]},
     {"id": "phone.reconnect", "what": "When Akuku stops the page leaves the live state within seconds, and goes live again when Akuku is back", "bugs": ["stale Live after Akuku died (2026-12-05)"],
      "checks": ["e2e/stale-live", "e2e/reconnect"]},
     {"id": "phone.akuku-not-running", "what": "Opened while Akuku is not running, the page says so and connects once Akuku starts",
