@@ -182,7 +182,8 @@ dead-1080p ;; quality ;; $('#r1080').onclick = () => sendText('res:1920x1080'); 
 dead-lens ;; lens-switch ;; if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id); ==> ;
 dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
 dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};
-before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status contract/mic-warning-keeps-live ;; @00726d7
+before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7
+mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.state === 'ok') $('#sub').textContent = text; ==> if (false) $('#sub').textContent = text;
 jpeg-forever ;; contract/h264-after-restart ;; @c26016a
 cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
 qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {

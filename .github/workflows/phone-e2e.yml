@@ -81,8 +81,14 @@ jobs:
       - name: every check goes red when its behaviour breaks (nightly and on demand)
         if: (success() || failure()) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
+          # The Rust mutations run cargo test, which needs the same ffmpeg and libclang as the build step.
+          export FFMPEG_DIR=$HOME/.cache/akuku-build/ffmpeg-linux
+          export PKG_CONFIG_PATH=$FFMPEG_DIR/lib/pkgconfig LD_LIBRARY_PATH=$FFMPEG_DIR/lib
+          LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' | sort -V | tail -1)"); export LIBCLANG_PATH
           s=0; AKUKU_VERIFY_BIN="$RUNNER_TEMP/this-commit/akuku/akuku" .agents/skills/verify-akuku/verify.sh mutate || s=$?
-          cp "$(ls -d target/verify-akuku/mutate-* | tail -1)/result.txt" e2e-proof/mutations.txt
+          out=$(ls -d target/verify-akuku/mutate-* | tail -1)
+          cp "$out/result.txt" e2e-proof/mutations.txt
+          if [ -f "$out/cargo-baseline.log" ]; then tail -50 "$out/cargo-baseline.log" > e2e-proof/cargo-baseline.txt; fi
           exit $s
       - id: upload
         if: always()
