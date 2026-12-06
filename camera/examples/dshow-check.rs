@@ -34,29 +34,39 @@ mod windows_main {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    use akuku_camera::{Channel, Mapping};
     use akuku_camera::picture::{Bars, Pixels, Placeholder};
+    use akuku_camera::{Channel, Mapping};
     use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, S_OK};
     use windows::Win32::Media::DirectShow::{
-        AMPROPERTY_PIN_CATEGORY, IAMStreamConfig, IBaseFilter, ICreateDevEnum, IGraphBuilder, IMediaControl, IPin,
-        PIN_DIRECTION, PINDIR_INPUT, PINDIR_OUTPUT, VFW_S_CANT_CUE, VIDEO_STREAM_CONFIG_CAPS,
+        AMPROPERTY_PIN_CATEGORY, IAMStreamConfig, IBaseFilter, ICreateDevEnum, IGraphBuilder,
+        IMediaControl, IPin, PIN_DIRECTION, PINDIR_INPUT, PINDIR_OUTPUT, VFW_S_CANT_CUE,
+        VIDEO_STREAM_CONFIG_CAPS,
     };
     use windows::Win32::Media::KernelStreaming::IKsPropertySet;
     use windows::Win32::Media::MediaFoundation::{
-        AM_MEDIA_TYPE, AMPROPSETID_Pin, CLSID_FilterGraph, CLSID_SystemDeviceEnum, CLSID_VideoInputDeviceCategory,
-        FORMAT_VideoInfo, MEDIASUBTYPE_I420, MEDIASUBTYPE_NV12, MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32,
-        MEDIASUBTYPE_YUY2, MEDIATYPE_Video, PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
+        AM_MEDIA_TYPE, AMPROPSETID_Pin, CLSID_FilterGraph, CLSID_SystemDeviceEnum,
+        CLSID_VideoInputDeviceCategory, FORMAT_VideoInfo, MEDIASUBTYPE_I420, MEDIASUBTYPE_NV12,
+        MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32, MEDIASUBTYPE_YUY2, MEDIATYPE_Video,
+        PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
     };
     use windows::Win32::System::Com::StructuredStorage::IPropertyBag;
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IMoniker,
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoTaskMemFree, IMoniker,
     };
     use windows::Win32::System::Variant::VARIANT;
-    use windows::core::{BOOL, BSTR, Error, GUID, HRESULT, ComObject, IUnknown, Interface, Result, implement, interface, w};
+    use windows::core::{
+        BOOL, BSTR, ComObject, Error, GUID, HRESULT, IUnknown, Interface, Result, implement,
+        interface, w,
+    };
 
     const CLSID_SAMPLE_GRABBER: GUID = GUID::from_u128(0xc1f400a0_3f08_11d3_9f0b_006008039e37);
     const CLSID_NULL_RENDERER: GUID = GUID::from_u128(0xc1f400a4_3f08_11d3_9f0b_006008039e37);
-    const BITS: &str = if cfg!(target_pointer_width = "64") { "64-bit" } else { "32-bit" };
+    const BITS: &str = if cfg!(target_pointer_width = "64") {
+        "64-bit"
+    } else {
+        "32-bit"
+    };
 
     /// The Sample Grabber's interface from qedit.h, which the Windows metadata leaves out.
     #[interface("6B652FFF-11FE-4fce-92AD-0266B5D7C78F")]
@@ -104,7 +114,8 @@ mod windows_main {
             r.last = Some(now);
             if !buffer.is_null() && len > 0 {
                 r.frame.clear();
-                r.frame.extend_from_slice(unsafe { std::slice::from_raw_parts(buffer, len as usize) });
+                r.frame
+                    .extend_from_slice(unsafe { std::slice::from_raw_parts(buffer, len as usize) });
             }
             S_OK
         }
@@ -136,17 +147,24 @@ mod windows_main {
 
     impl Camera {
         fn all() -> Result<Vec<Camera>> {
-            let devices: ICreateDevEnum = unsafe { CoCreateInstance(&CLSID_SystemDeviceEnum, None, CLSCTX_INPROC_SERVER)? };
+            let devices: ICreateDevEnum =
+                unsafe { CoCreateInstance(&CLSID_SystemDeviceEnum, None, CLSCTX_INPROC_SERVER)? };
             let mut found = None;
-            unsafe { devices.CreateClassEnumerator(&CLSID_VideoInputDeviceCategory, &mut found, 0)? };
-            let Some(monikers) = found else { return Ok(Vec::new()) };
+            unsafe {
+                devices.CreateClassEnumerator(&CLSID_VideoInputDeviceCategory, &mut found, 0)?
+            };
+            let Some(monikers) = found else {
+                return Ok(Vec::new());
+            };
             let mut cameras = Vec::new();
             loop {
                 let mut moniker = [None];
                 if unsafe { monikers.Next(&mut moniker, None) } != S_OK {
                     break;
                 }
-                let Some(moniker) = moniker[0].take() else { break };
+                let Some(moniker) = moniker[0].take() else {
+                    break;
+                };
                 let bag: IPropertyBag = unsafe { moniker.BindToStorage(None, None)? };
                 let read = |key| {
                     let mut value = VARIANT::default();
@@ -156,14 +174,24 @@ mod windows_main {
                         .map(|s| String::from_utf16_lossy(&s))
                 };
                 // WebRTC prefers the description and falls back to the friendly name.
-                let Some(name) = read(w!("Description")).or_else(|| read(w!("FriendlyName"))) else { continue };
-                cameras.push(Camera { name, path: read(w!("DevicePath")), moniker });
+                let Some(name) = read(w!("Description")).or_else(|| read(w!("FriendlyName")))
+                else {
+                    continue;
+                };
+                cameras.push(Camera {
+                    name,
+                    path: read(w!("DevicePath")),
+                    moniker,
+                });
             }
             Ok(cameras)
         }
 
         fn find(name: &str) -> Result<Camera> {
-            Camera::all()?.into_iter().find(|c| c.name == name).ok_or_else(|| Error::new(E_FAIL, format!("no camera named {name}")))
+            Camera::all()?
+                .into_iter()
+                .find(|c| c.name == name)
+                .ok_or_else(|| Error::new(E_FAIL, format!("no camera named {name}")))
         }
 
         /// A new instance of the camera's filter, as each app gets.
@@ -182,7 +210,9 @@ mod windows_main {
                 if unsafe { pins.Next(&mut pin, None) } != S_OK {
                     return Err(Error::new(E_FAIL, "no such pin"));
                 }
-                let Some(pin) = pin[0].take() else { return Err(E_FAIL.into()) };
+                let Some(pin) = pin[0].take() else {
+                    return Err(E_FAIL.into());
+                };
                 if unsafe { pin.QueryDirection()? } != direction {
                     continue;
                 }
@@ -199,7 +229,15 @@ mod windows_main {
             let size = size_of::<GUID>() as u32;
             let id = AMPROPERTY_PIN_CATEGORY.0 as u32;
             let got = unsafe {
-                props.Get(&AMPROPSETID_Pin, id, std::ptr::null(), 0, (&raw mut category).cast(), size, &mut returned)
+                props.Get(
+                    &AMPROPSETID_Pin,
+                    id,
+                    std::ptr::null(),
+                    0,
+                    (&raw mut category).cast(),
+                    size,
+                    &mut returned,
+                )
             };
             got.is_ok().then_some(category)
         }
@@ -215,7 +253,8 @@ mod windows_main {
 
         fn header(&mut self) -> Option<&mut VIDEOINFOHEADER> {
             let mt = unsafe { &mut *self.0 };
-            (mt.formattype == FORMAT_VideoInfo && !mt.pbFormat.is_null()).then(|| unsafe { &mut *mt.pbFormat.cast() })
+            (mt.formattype == FORMAT_VideoInfo && !mt.pbFormat.is_null())
+                .then(|| unsafe { &mut *mt.pbFormat.cast() })
         }
 
         fn describe(&mut self) -> Option<(Pixels, i32, i32)> {
@@ -272,11 +311,19 @@ mod windows_main {
 
     impl Spec {
         fn parse(text: &str) -> Result<Spec> {
-            let bad = || Error::new(E_INVALIDARG, format!("bad format {text}, expected like I420:640x480@15"));
+            let bad = || {
+                Error::new(
+                    E_INVALIDARG,
+                    format!("bad format {text}, expected like I420:640x480@15"),
+                )
+            };
             let (name, rest) = text.split_once(':').ok_or_else(bad)?;
             let (size, fps) = rest.split_once('@').ok_or_else(bad)?;
             let (w, h) = size.split_once('x').ok_or_else(bad)?;
-            let pixels = Pixels::ALL.into_iter().find(|p| p.name().eq_ignore_ascii_case(name)).ok_or_else(bad)?;
+            let pixels = Pixels::ALL
+                .into_iter()
+                .find(|p| p.name().eq_ignore_ascii_case(name))
+                .ok_or_else(bad)?;
             Ok(Spec {
                 pixels,
                 width: w.parse().map_err(|_| bad())?,
@@ -286,7 +333,13 @@ mod windows_main {
         }
 
         fn label(&self) -> String {
-            format!("{} {}x{}@{}", self.pixels.name(), self.width, self.height, self.fps)
+            format!(
+                "{} {}x{}@{}",
+                self.pixels.name(),
+                self.width,
+                self.height,
+                self.fps
+            )
         }
     }
 
@@ -306,8 +359,15 @@ mod windows_main {
             let mut wanted = Caps::list(&capture)?
                 .into_iter()
                 .find(|t| t.get().subtype == Subtype::of(spec.pixels))
-                .ok_or_else(|| Error::new(E_FAIL, format!("the camera lists no {}", spec.pixels.name())))?;
-            let sample_size = spec.pixels.frame_size(spec.width as u32, spec.height as u32) as u32;
+                .ok_or_else(|| {
+                    Error::new(
+                        E_FAIL,
+                        format!("the camera lists no {}", spec.pixels.name()),
+                    )
+                })?;
+            let sample_size =
+                spec.pixels
+                    .frame_size(spec.width as u32, spec.height as u32) as u32;
             {
                 let header = wanted.header().ok_or(Error::from(E_FAIL))?;
                 header.bmiHeader.biWidth = spec.width;
@@ -319,11 +379,16 @@ mod windows_main {
             let config: IAMStreamConfig = capture.cast()?;
             unsafe { config.SetFormat(wanted.0)? };
 
-            let graph: IGraphBuilder = unsafe { CoCreateInstance(&CLSID_FilterGraph, None, CLSCTX_INPROC_SERVER)? };
-            let grabber: IBaseFilter = unsafe { CoCreateInstance(&CLSID_SAMPLE_GRABBER, None, CLSCTX_INPROC_SERVER)? };
-            let sink: IBaseFilter = unsafe { CoCreateInstance(&CLSID_NULL_RENDERER, None, CLSCTX_INPROC_SERVER)? };
+            let graph: IGraphBuilder =
+                unsafe { CoCreateInstance(&CLSID_FilterGraph, None, CLSCTX_INPROC_SERVER)? };
+            let grabber: IBaseFilter =
+                unsafe { CoCreateInstance(&CLSID_SAMPLE_GRABBER, None, CLSCTX_INPROC_SERVER)? };
+            let sink: IBaseFilter =
+                unsafe { CoCreateInstance(&CLSID_NULL_RENDERER, None, CLSCTX_INPROC_SERVER)? };
             let samples: ISampleGrabber = grabber.cast()?;
-            let counter = ComObject::new(Counter { received: Mutex::default() });
+            let counter = ComObject::new(Counter {
+                received: Mutex::default(),
+            });
             let callback: ISampleGrabberCB = counter.to_interface();
             let want = AM_MEDIA_TYPE {
                 majortype: MEDIATYPE_Video,
@@ -341,27 +406,54 @@ mod windows_main {
                 // Straight to the grabber, as Chrome and WebRTC connect to their own sinks:
                 // no converter can step in, so the camera itself must send this format.
                 graph.ConnectDirect(&capture, &Pins::find(&grabber, PINDIR_INPUT, false)?, None)?;
-                graph.Connect(&Pins::find(&grabber, PINDIR_OUTPUT, false)?, &Pins::find(&sink, PINDIR_INPUT, false)?)?;
+                graph.Connect(
+                    &Pins::find(&grabber, PINDIR_OUTPUT, false)?,
+                    &Pins::find(&sink, PINDIR_INPUT, false)?,
+                )?;
             }
             let mut connected = AM_MEDIA_TYPE::default();
             unsafe { samples.GetConnectedMediaType(&mut connected).ok()? };
-            let header = (connected.formattype == FORMAT_VideoInfo && !connected.pbFormat.is_null())
-                .then(|| unsafe { *connected.pbFormat.cast::<VIDEOINFOHEADER>() });
+            let header = (connected.formattype == FORMAT_VideoInfo
+                && !connected.pbFormat.is_null())
+            .then(|| unsafe { *connected.pbFormat.cast::<VIDEOINFOHEADER>() });
             let subtype = connected.subtype;
             MediaType::free(&mut connected);
-            let Some(header) = header else { return Err(Error::new(E_FAIL, "connected without a video header")) };
-            let got = (Subtype::pixels(subtype), header.bmiHeader.biWidth, header.bmiHeader.biHeight);
+            let Some(header) = header else {
+                return Err(Error::new(E_FAIL, "connected without a video header"));
+            };
+            let got = (
+                Subtype::pixels(subtype),
+                header.bmiHeader.biWidth,
+                header.bmiHeader.biHeight,
+            );
             if got != (Some(spec.pixels), spec.width, spec.height) {
-                return Err(Error::new(E_FAIL, format!("connected as {got:?}, not {}", spec.label())));
+                return Err(Error::new(
+                    E_FAIL,
+                    format!("connected as {got:?}, not {}", spec.label()),
+                ));
             }
             if header.AvgTimePerFrame != 10_000_000 / spec.fps as i64 {
-                return Err(Error::new(E_FAIL, format!("connected at {} fps", 10_000_000 / header.AvgTimePerFrame.max(1))));
+                return Err(Error::new(
+                    E_FAIL,
+                    format!(
+                        "connected at {} fps",
+                        10_000_000 / header.AvgTimePerFrame.max(1)
+                    ),
+                ));
             }
-            Ok(Graph { spec, control: graph.cast()?, counter, _graph: graph })
+            Ok(Graph {
+                spec,
+                control: graph.cast()?,
+                counter,
+                _graph: graph,
+            })
         }
 
         fn received(&self) -> std::sync::MutexGuard<'_, Received> {
-            self.counter.received.lock().unwrap_or_else(|e| e.into_inner())
+            self.counter
+                .received
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
         }
 
         /// Pauses the running graph, as an app pausing its preview does, and returns the
@@ -385,10 +477,16 @@ mod windows_main {
                 (Some(a), Some(b)) => (b - a).as_secs_f64(),
                 _ => 0.0,
             };
-            let fps = if span > 0.0 { r.frames.saturating_sub(1) as f64 / span } else { 0.0 };
+            let fps = if span > 0.0 {
+                r.frames.saturating_sub(1) as f64 / span
+            } else {
+                0.0
+            };
             let mut problems = Vec::new();
             if paused != VFW_S_CANT_CUE {
-                problems.push(format!("paused graph reports {paused:?}, not VFW_S_CANT_CUE"));
+                problems.push(format!(
+                    "paused graph reports {paused:?}, not VFW_S_CANT_CUE"
+                ));
             }
             if r.frames < (spec.fps as f64 * seconds * 0.6) as u32 {
                 problems.push(format!("only {} frames", r.frames));
@@ -407,11 +505,28 @@ mod windows_main {
                     problems.push(e);
                 }
                 if let Some(dir) = save {
-                    Snapshot::save(&dir.join(format!("dshow-{BITS}-{expect}-{}.ppm", spec.label().replace([' ', '@'], "-"))), &r.frame, spec.pixels, w, h);
+                    Snapshot::save(
+                        &dir.join(format!(
+                            "dshow-{BITS}-{expect}-{}.ppm",
+                            spec.label().replace([' ', '@'], "-")
+                        )),
+                        &r.frame,
+                        spec.pixels,
+                        w,
+                        h,
+                    );
                 }
             }
-            let verdict = if problems.is_empty() { format!("{expect} ok") } else { format!("FAIL: {}", problems.join(", ")) };
-            println!("grab \"Akuku\" ({BITS}) {}: {} frames, {fps:.1} fps, {verdict}", spec.label(), r.frames);
+            let verdict = if problems.is_empty() {
+                format!("{expect} ok")
+            } else {
+                format!("FAIL: {}", problems.join(", "))
+            };
+            println!(
+                "grab \"Akuku\" ({BITS}) {}: {} frames, {fps:.1} fps, {verdict}",
+                spec.label(),
+                r.frames
+            );
             Ok(problems.is_empty())
         }
     }
@@ -439,20 +554,35 @@ mod windows_main {
         pub fn run() -> Result<bool> {
             unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
             let args: Vec<String> = std::env::args().skip(1).collect();
-            match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            match args
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
                 ["list"] => Self::list(),
                 ["feed", seconds] => Self::feed(seconds.parse().unwrap_or(60)),
-                ["grab", expect @ ("bars" | "placeholder"), seconds, rest @ ..] => {
+                [
+                    "grab",
+                    expect @ ("bars" | "placeholder"),
+                    seconds,
+                    rest @ ..,
+                ] => {
                     let seconds: f64 = seconds.parse().map_err(|_| Error::from(E_INVALIDARG))?;
                     let (specs, save) = match rest {
                         [specs @ .., "--save", dir] => (specs, Some(PathBuf::from(dir))),
                         specs => (specs, None),
                     };
-                    let specs = specs.iter().map(|s| Spec::parse(s)).collect::<Result<Vec<_>>>()?;
+                    let specs = specs
+                        .iter()
+                        .map(|s| Spec::parse(s))
+                        .collect::<Result<Vec<_>>>()?;
                     Self::grab(expect, seconds, &specs, save.as_deref())
                 }
                 _ => {
-                    eprintln!("usage: dshow-check list | feed <seconds> | grab <bars|placeholder> <seconds> <FORMAT:WxH@FPS>... [--save DIR]");
+                    eprintln!(
+                        "usage: dshow-check list | feed <seconds> | grab <bars|placeholder> <seconds> <FORMAT:WxH@FPS>... [--save DIR]"
+                    );
                     Ok(false)
                 }
             }
@@ -462,7 +592,11 @@ mod windows_main {
             let mut akuku = false;
             let mut lines = Vec::new();
             for camera in Camera::all()? {
-                let detail = match camera.filter().and_then(|f| Pins::find(&f, PINDIR_OUTPUT, true)).and_then(|p| Caps::list(&p)) {
+                let detail = match camera
+                    .filter()
+                    .and_then(|f| Pins::find(&f, PINDIR_OUTPUT, true))
+                    .and_then(|p| Caps::list(&p))
+                {
                     Ok(mut types) => {
                         let mut formats: Vec<&str> = Vec::new();
                         let mut sizes: Vec<String> = Vec::new();
@@ -476,12 +610,20 @@ mod windows_main {
                             }
                         }
                         akuku |= camera.name == "Akuku" && formats.len() == Pixels::ALL.len();
-                        format!("capture pin, {} formats: {}; sizes {}", types.len(), formats.join(" "), sizes.join(" "))
+                        format!(
+                            "capture pin, {} formats: {}; sizes {}",
+                            types.len(),
+                            formats.join(" "),
+                            sizes.join(" ")
+                        )
                     }
                     Err(e) => format!("cannot open: {e}"),
                 };
                 let path = camera.path.as_deref().unwrap_or("none");
-                lines.push(format!("\"{}\" (device path {path}; {detail})", camera.name));
+                lines.push(format!(
+                    "\"{}\" (device path {path}; {detail})",
+                    camera.name
+                ));
             }
             println!("directshow video devices ({BITS}): {}", lines.join(", "));
             Ok(akuku)

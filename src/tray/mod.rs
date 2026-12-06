@@ -1,7 +1,10 @@
 //! The tray icon: show or hide the preview window and quit, so Akuku can stay out of the way
 //! during a call. Without a tray (no StatusNotifierWatcher, no D-Bus session, another OS) Akuku
 //! runs exactly as before; the window just cannot be hidden.
-#![cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code, reason = "no tray on this system"))]
+#![cfg_attr(
+    not(any(target_os = "linux", windows)),
+    allow(dead_code, reason = "no tray on this system")
+)]
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -23,7 +26,10 @@ pub enum Command {
     /// The menu item or a left click on the icon.
     Toggle,
     /// The tray went away, so a hidden window must come back or it could not be reached.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the Linux tray host can go away"))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only the Linux tray host can go away")
+    )]
     Show,
     Quit,
 }
@@ -71,12 +77,16 @@ impl Tray {
     /// loop: on Windows the icon's messages arrive through that loop.
     #[cfg(target_os = "linux")]
     pub fn start(proxy: EventLoopProxy<UserEvent>) -> Self {
-        Tray { inner: linux::Tray::start(Sender(proxy)) }
+        Tray {
+            inner: linux::Tray::start(Sender(proxy)),
+        }
     }
 
     #[cfg(windows)]
     pub fn start(proxy: EventLoopProxy<UserEvent>) -> Self {
-        Tray { inner: win32::Tray::start(Sender(proxy)) }
+        Tray {
+            inner: win32::Tray::start(Sender(proxy)),
+        }
     }
 
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -107,7 +117,10 @@ impl Tray {
 pub enum Tone {
     /// A dark mark, for a light panel. Only the Windows tray asks for it, since Linux panels ship
     /// dark and the mark there stays light.
-    #[cfg_attr(not(windows), allow(dead_code, reason = "only the Windows tray follows the taskbar theme"))]
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "only the Windows tray follows the taskbar theme")
+    )]
     Dark,
     /// A light mark, for a dark panel.
     Light,
@@ -200,7 +213,10 @@ impl Icon {
     /// ARGB32 in network byte order, the StatusNotifierItem pixmap format.
     #[cfg(any(target_os = "linux", test))]
     pub fn argb_be(size: u32, tone: Tone, live: bool) -> Vec<u8> {
-        Self::argb(size, tone, live).iter().flat_map(|p| p.to_be_bytes()).collect()
+        Self::argb(size, tone, live)
+            .iter()
+            .flat_map(|p| p.to_be_bytes())
+            .collect()
     }
 
     /// The colour bits (BGRA) and the 1-bit transparency mask for Win32 `CreateIcon`. Mask rows are
@@ -276,7 +292,11 @@ mod tests {
             for (tone, rgb) in [(Tone::Dark, 0x11_11_11), (Tone::Light, 0xff_ff_ff)] {
                 let px = Icon::argb(size, tone, false);
                 // Centre of the disc, well below the lid's curve.
-                assert_eq!(px[pixel(size, 12.0, 15.0)], 0xff << 24 | rgb, "{rgb:x} at {size}");
+                assert_eq!(
+                    px[pixel(size, 12.0, 15.0)],
+                    0xff << 24 | rgb,
+                    "{rgb:x} at {size}"
+                );
                 // Inside the disc but above the curve: the lid is not filled.
                 assert_eq!(alpha(px[pixel(size, 12.0, 5.0)]), 0, "lid at {size}");
             }
@@ -286,7 +306,10 @@ mod tests {
     #[test]
     fn live_states_shows_a_red_dot_in_the_corner() {
         for size in SIZES {
-            let (idle, live) = (Icon::argb(size, Tone::Light, false), Icon::argb(size, Tone::Light, true));
+            let (idle, live) = (
+                Icon::argb(size, Tone::Light, false),
+                Icon::argb(size, Tone::Light, true),
+            );
             let dot = pixel(size, 20.5, 3.5);
             assert_eq!(alpha(idle[dot]), 0, "idle dot at {size}");
             assert_eq!(live[dot], 0xff << 24 | Icon::LIVE, "live dot at {size}");
@@ -324,9 +347,16 @@ mod tests {
             assert_eq!(bgra.len(), s * s * 4);
             assert_eq!(mask.len(), stride * s);
             let mark = pixel(size, 12.0, 15.0);
-            assert_eq!(bgra[mark * 4..mark * 4 + 4], [0x11, 0x11, 0x11, 0xff], "mark at {size}");
+            assert_eq!(
+                bgra[mark * 4..mark * 4 + 4],
+                [0x11, 0x11, 0x11, 0xff],
+                "mark at {size}"
+            );
             let bit = |x: usize, y: usize| mask[y * stride + x / 8] & (0x80 >> (x % 8)) != 0;
-            assert!(bit(0, 0) && bit(s - 1, 0) && bit(0, s - 1) && bit(s - 1, s - 1), "corners at {size}");
+            assert!(
+                bit(0, 0) && bit(s - 1, 0) && bit(0, s - 1) && bit(s - 1, s - 1),
+                "corners at {size}"
+            );
             assert!(!bit(mark % s, mark / s), "mark opaque at {size}");
             // Padding bits past the last column stay clear.
             if !s.is_multiple_of(16) {

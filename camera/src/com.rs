@@ -1,7 +1,11 @@
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, S_FALSE};
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, IClassFactory, IClassFactory_Impl};
+use windows::Win32::Foundation::{
+    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, S_FALSE,
+};
+use windows::Win32::System::Com::{
+    COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize, IClassFactory, IClassFactory_Impl,
+};
 use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
 
 use crate::filter::Filter;
@@ -58,7 +62,12 @@ impl Class {
 struct Factory(Class);
 
 impl IClassFactory_Impl for Factory_Impl {
-    fn CreateInstance(&self, outer: Ref<IUnknown>, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
+    fn CreateInstance(
+        &self,
+        outer: Ref<IUnknown>,
+        iid: *const GUID,
+        out: *mut *mut c_void,
+    ) -> Result<()> {
         if out.is_null() || iid.is_null() {
             return Err(E_POINTER.into());
         }
@@ -75,12 +84,18 @@ impl IClassFactory_Impl for Factory_Impl {
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+extern "system" fn DllGetClassObject(
+    clsid: *const GUID,
+    iid: *const GUID,
+    out: *mut *mut c_void,
+) -> HRESULT {
     if clsid.is_null() || iid.is_null() || out.is_null() {
         return E_POINTER;
     }
     unsafe { *out = std::ptr::null_mut() };
-    let Some(class) = Class::find(unsafe { *clsid }) else { return CLASS_E_CLASSNOTAVAILABLE };
+    let Some(class) = Class::find(unsafe { *clsid }) else {
+        return CLASS_E_CLASSNOTAVAILABLE;
+    };
     let factory: IClassFactory = Factory(class).into();
     unsafe { factory.query(iid, out) }
 }

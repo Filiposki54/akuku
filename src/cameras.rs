@@ -37,11 +37,21 @@ impl Direct {
         if !crate::tools::is_safe_token(&self.camera_id) {
             return Err("Invalid camera id".into());
         }
-        let turn = if self.front { (self.sensor + screen_angle) % 360 } else { (self.sensor + 360 - screen_angle % 360) % 360 };
-        let camera = if self.high_speed {
-            format!("camera_id={} camera_size=1920x1080 camera_fps=120 camera_high_speed=true", self.camera_id)
+        let turn = if self.front {
+            (self.sensor + screen_angle) % 360
         } else {
-            format!("camera_id={} camera_ar=16:9 max_size={max_size} camera_fps={}", self.camera_id, self.fps)
+            (self.sensor + 360 - screen_angle % 360) % 360
+        };
+        let camera = if self.high_speed {
+            format!(
+                "camera_id={} camera_size=1920x1080 camera_fps=120 camera_high_speed=true",
+                self.camera_id
+            )
+        } else {
+            format!(
+                "camera_id={} camera_ar=16:9 max_size={max_size} camera_fps={}",
+                self.camera_id, self.fps
+            )
         };
         Ok(format!("{camera} capture_orientation={turn}"))
     }
@@ -100,14 +110,26 @@ fn parse_list(text: &str) -> Vec<Listed> {
             }
             current_valid = true;
             let fps = between(rest, "fps={", "}")
-                .map(|list| list.split(',').filter_map(|v| v.trim().parse().ok()).filter(|&f| f <= MAX_FPS).max())
+                .map(|list| {
+                    list.split(',')
+                        .filter_map(|v| v.trim().parse().ok())
+                        .filter(|&f| f <= MAX_FPS)
+                        .max()
+                })
                 .unwrap_or_default()
                 .unwrap_or(30);
             let logical = between(rest, "zoom-range=[", "]")
                 .and_then(|z| z.split(", ").next())
                 .and_then(|min| min.replace(',', ".").parse::<f32>().ok())
                 .is_some_and(|min| min < 1.0);
-            out.push(Listed { id: id.to_string(), front: rest.contains("(front"), fps, high_speed: false, uhd: false, logical });
+            out.push(Listed {
+                id: id.to_string(),
+                front: rest.contains("(front"),
+                fps,
+                high_speed: false,
+                uhd: false,
+                logical,
+            });
         } else if line.starts_with("High speed capture") {
             in_high_speed = true;
         } else if current_valid && !in_high_speed && line == "- 3840x2160" {
@@ -115,8 +137,11 @@ fn parse_list(text: &str) -> Vec<Listed> {
                 last.uhd = true;
             }
         } else if current_valid && in_high_speed && line.starts_with("- 1920x1080") {
-            let fast = between(line, "fps={", "}")
-                .is_some_and(|list| list.split(',').filter_map(|v| v.trim().parse::<u32>().ok()).any(|f| f >= 120));
+            let fast = between(line, "fps={", "}").is_some_and(|list| {
+                list.split(',')
+                    .filter_map(|v| v.trim().parse::<u32>().ok())
+                    .any(|f| f >= 120)
+            });
             if let Some(last) = out.last_mut() {
                 last.high_speed |= fast;
             }
@@ -151,11 +176,17 @@ fn parse_optics(text: &str) -> Vec<(String, Optics)> {
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
         if line.contains("static information") {
-            let id = line.split(" (").next().and_then(|h| h.rsplit('/').next()).unwrap_or_default();
+            let id = line
+                .split(" (")
+                .next()
+                .and_then(|h| h.rsplit('/').next())
+                .unwrap_or_default();
             out.push((id.trim().to_string(), Optics::default()));
             continue;
         }
-        let Some((_, optics)) = out.last_mut() else { continue };
+        let Some((_, optics)) = out.last_mut() else {
+            continue;
+        };
         let field = if line.contains("lens.info.availableFocalLengths") {
             1
         } else if line.contains("lens.info.minimumFocusDistance") {
@@ -168,7 +199,12 @@ fn parse_optics(text: &str) -> Vec<(String, Optics)> {
             continue;
         };
         let Some(values) = lines.next() else { break };
-        let first = values.trim().trim_matches(['[', ']']).split_whitespace().next().and_then(|v| v.parse().ok());
+        let first = values
+            .trim()
+            .trim_matches(['[', ']'])
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse().ok());
         if let Some(v) = first {
             match field {
                 1 => optics.focal = v,
@@ -185,7 +221,9 @@ fn adb_shell(serial: &str, command: &str) -> Option<String> {
     let mut cmd = crate::tools::command("adb");
     cmd.args(["-s", serial, "shell", command]);
     let out = crate::tools::run_output(&mut cmd, PROBE_TIMEOUT).ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn name(listed: &[Listed], optics: &[(String, Optics)]) -> Vec<Lens> {
@@ -200,7 +238,11 @@ fn name(listed: &[Listed], optics: &[(String, Optics)]) -> Vec<Lens> {
             let o = optics_of(&l.id).unwrap_or_default();
             let (kind, label) = if l.front {
                 front_no += 1;
-                if front_no == 1 { (Kind::Front, "Front".to_string()) } else { (Kind::Usb, format!("Front {front_no}")) }
+                if front_no == 1 {
+                    (Kind::Front, "Front".to_string())
+                } else {
+                    (Kind::Usb, format!("Front {front_no}"))
+                }
             } else {
                 back_no += 1;
                 if Some(&l.id) == main_id.as_ref() {
@@ -209,10 +251,15 @@ fn name(listed: &[Listed], optics: &[(String, Optics)]) -> Vec<Lens> {
                     let macro_lens = o.min_focus >= 14.0;
                     let label = match (o.fov(), main_fov) {
                         (Some(fov), Some(main)) if fov > main * 1.2 => {
-                            if macro_lens { "Wide / macro".to_string() } else { "Wide".to_string() }
+                            if macro_lens {
+                                "Wide / macro".to_string()
+                            } else {
+                                "Wide".to_string()
+                            }
                         }
                         (Some(fov), Some(main)) if fov < main * 0.8 => {
-                            let zoom = (main / 2.0).to_radians().tan() / (fov / 2.0).to_radians().tan();
+                            let zoom =
+                                (main / 2.0).to_radians().tan() / (fov / 2.0).to_radians().tan();
                             format!("Tele {zoom:.1}×")
                         }
                         _ if macro_lens => "Macro".to_string(),
@@ -223,13 +270,25 @@ fn name(listed: &[Listed], optics: &[(String, Optics)]) -> Vec<Lens> {
                 }
             };
             let sensor = o.orientation.unwrap_or(if l.front { 270 } else { 90 });
-            Lens { id: l.id.clone(), kind, label, fps: l.fps, high_speed: l.high_speed, uhd: l.uhd, front: l.front, sensor }
+            Lens {
+                id: l.id.clone(),
+                kind,
+                label,
+                fps: l.fps,
+                high_speed: l.high_speed,
+                uhd: l.uhd,
+                front: l.front,
+                sensor,
+            }
         })
         .collect()
 }
 
 pub fn probe(serial: &str, server_command: &str) -> Vec<Lens> {
-    let Some(list) = adb_shell(serial, &format!("{server_command} list_cameras=true list_camera_sizes=true")) else {
+    let Some(list) = adb_shell(
+        serial,
+        &format!("{server_command} list_cameras=true list_camera_sizes=true"),
+    ) else {
         return Vec::new();
     };
     let listed = parse_list(&list);
@@ -270,11 +329,19 @@ mod tests {
 
     #[test]
     fn oneplus_9_pro() {
-        let dump = [block(0, 6.064, 10.0, 8.96), block(1, 3.74, 0.0, 4.656), block(2, 3.5, 25.0, 8.192),
-            block(3, 7.4, 2.857, 3.29), block(4, 1.77, 0.0, 2.8)]
+        let dump = [
+            block(0, 6.064, 10.0, 8.96),
+            block(1, 3.74, 0.0, 4.656),
+            block(2, 3.5, 25.0, 8.192),
+            block(3, 7.4, 2.857, 3.29),
+            block(4, 1.77, 0.0, 2.8),
+        ]
         .concat();
         let lenses = name(&parse_list(LIST), &parse_optics(&dump));
-        let labels: Vec<_> = lenses.iter().map(|l| (l.id.as_str(), l.label.as_str(), l.fps, l.high_speed)).collect();
+        let labels: Vec<_> = lenses
+            .iter()
+            .map(|l| (l.id.as_str(), l.label.as_str(), l.fps, l.high_speed))
+            .collect();
         assert_eq!(
             labels,
             [
@@ -287,7 +354,10 @@ mod tests {
         );
         assert_eq!(lenses[0].kind, Kind::Main);
         assert_eq!(lenses[1].kind, Kind::Front);
-        assert_eq!(lenses.iter().map(|l| l.uhd).collect::<Vec<_>>(), [true, false, false, false, false]);
+        assert_eq!(
+            lenses.iter().map(|l| l.uhd).collect::<Vec<_>>(),
+            [true, false, false, false, false]
+        );
     }
 
     #[test]
@@ -312,10 +382,20 @@ mod tests {
         assert!(!listed[0].uhd);
         assert!(!listed[0].high_speed);
 
-        let good = Direct { camera_id: "0".into(), label: "Main".into(), fps: 30, high_speed: false, front: false, sensor: 90 };
+        let good = Direct {
+            camera_id: "0".into(),
+            label: "Main".into(),
+            fps: 30,
+            high_speed: false,
+            front: false,
+            sensor: 90,
+        };
         assert!(good.options(0, 1920).is_ok());
 
-        let bad = Direct { camera_id: "0;id".into(), ..good };
+        let bad = Direct {
+            camera_id: "0;id".into(),
+            ..good
+        };
         assert!(bad.options(0, 1920).is_err());
     }
 }

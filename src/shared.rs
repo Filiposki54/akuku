@@ -104,7 +104,11 @@ struct ActiveLink {
 
 impl Default for ActiveLink {
     fn default() -> Self {
-        ActiveLink { next_id: 1, id: 0, link: Link::None }
+        ActiveLink {
+            next_id: 1,
+            id: 0,
+            link: Link::None,
+        }
     }
 }
 
@@ -217,7 +221,10 @@ impl Shared {
                     return;
                 }
                 if queue.bytes.saturating_add(packet.bytes()) > MAX_QUEUE_BYTES {
-                    let had_h264 = queue.packets.iter().any(|p| matches!(p, Packet::H264 { .. }));
+                    let had_h264 = queue
+                        .packets
+                        .iter()
+                        .any(|p| matches!(p, Packet::H264 { .. }));
                     queue.clear();
                     if had_h264 {
                         queue.push_back(Packet::Reset);
@@ -234,7 +241,9 @@ impl Shared {
                     self.wake.notify_one();
                     return;
                 }
-                if queue.len() >= MAX_QUEUE || queue.bytes.saturating_add(packet.bytes()) > MAX_QUEUE_BYTES {
+                if queue.len() >= MAX_QUEUE
+                    || queue.bytes.saturating_add(packet.bytes()) > MAX_QUEUE_BYTES
+                {
                     queue.clear();
                     queue.push_back(Packet::Reset);
                     self.need_key.store(true, Ordering::SeqCst);
@@ -247,7 +256,10 @@ impl Shared {
 
     pub fn take(&self, timeout: Duration) -> Option<Packet> {
         let guard = self.queue.lock().unwrap();
-        let (mut guard, _) = self.wake.wait_timeout_while(guard, timeout, |q| q.is_empty()).unwrap();
+        let (mut guard, _) = self
+            .wake
+            .wait_timeout_while(guard, timeout, |q| q.is_empty())
+            .unwrap();
         guard.pop_front()
     }
 
@@ -442,20 +454,28 @@ mod tests {
     fn queue_resets_when_byte_cap_exceeded() {
         let shared = Shared::new("tok".into(), None);
         for _ in 0..3 {
-            shared.push(Packet::H264 { data: vec![1u8; 20 << 20], key: true });
+            shared.push(Packet::H264 {
+                data: vec![1u8; 20 << 20],
+                key: true,
+            });
         }
         assert!(shared.take_key_request());
         let q = shared.queue.lock().unwrap();
         assert!(q.bytes <= MAX_QUEUE_BYTES);
         assert_eq!(q.len(), 2);
         assert!(matches!(q.packets.front(), Some(Packet::Reset)));
-        assert!(matches!(q.packets.back(), Some(Packet::H264 { data, .. }) if data.len() == (20 << 20)));
+        assert!(
+            matches!(q.packets.back(), Some(Packet::H264 { data, .. }) if data.len() == (20 << 20))
+        );
     }
 
     #[test]
     fn oversized_single_packets_are_dropped_safely() {
         let shared = Shared::new("tok".into(), None);
-        shared.push(Packet::H264 { data: vec![0u8; MAX_QUEUE_BYTES + 1], key: true });
+        shared.push(Packet::H264 {
+            data: vec![0u8; MAX_QUEUE_BYTES + 1],
+            key: true,
+        });
         assert!(shared.take_key_request());
         assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
         assert!(shared.take(Duration::ZERO).is_none());
@@ -478,13 +498,21 @@ mod tests {
     fn queue_resets_at_max_packet_count() {
         let shared = Shared::new("tok".into(), None);
         for i in 0..MAX_QUEUE {
-            shared.push(Packet::H264 { data: vec![i as u8; 16], key: i == 0 });
+            shared.push(Packet::H264 {
+                data: vec![i as u8; 16],
+                key: i == 0,
+            });
         }
         assert!(!shared.take_key_request());
-        shared.push(Packet::H264 { data: vec![99u8; 16], key: false });
+        shared.push(Packet::H264 {
+            data: vec![99u8; 16],
+            key: false,
+        });
         assert!(shared.take_key_request());
         assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
-        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::H264 { data, .. }) if data == vec![99u8; 16]));
+        assert!(
+            matches!(shared.take(Duration::ZERO), Some(Packet::H264 { data, .. }) if data == vec![99u8; 16])
+        );
         assert!(shared.take(Duration::ZERO).is_none());
     }
 }

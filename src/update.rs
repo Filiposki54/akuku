@@ -51,14 +51,21 @@ impl Version {
             None => Vec::new(),
             Some(pre) => {
                 let ids: Vec<String> = pre.split('.').map(str::to_string).collect();
-                let valid = |id: &String| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+                let valid = |id: &String| {
+                    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                };
                 if !ids.iter().all(valid) {
                     return None;
                 }
                 ids
             }
         };
-        Some(Version { major, minor, patch, pre })
+        Some(Version {
+            major,
+            minor,
+            patch,
+            pre,
+        })
     }
 
     fn number(part: &str) -> Option<u64> {
@@ -146,7 +153,9 @@ impl UpdateCheck {
                 shared.set_update(Some(latest.to_string()));
             }
         };
-        let _ = thread::Builder::new().name("update-check".into()).spawn(check);
+        let _ = thread::Builder::new()
+            .name("update-check".into())
+            .spawn(check);
     }
 
     /// The one-line hint for the terminal.
@@ -182,7 +191,11 @@ impl UpdateCheck {
 
     fn request() -> std::io::Result<String> {
         let deadline = Instant::now() + Self::TIMEOUT;
-        let left = || deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+        let left = || {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1))
+        };
         let addrs = (Self::HOST, 443).to_socket_addrs()?;
         let mut tcp = Err(std::io::ErrorKind::NotFound.into());
         for addr in addrs {
@@ -195,16 +208,20 @@ impl UpdateCheck {
         tcp.set_read_timeout(Some(left()))?;
         tcp.set_write_timeout(Some(left()))?;
 
-        let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        let mut config =
-            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(std::io::Error::other)?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(std::io::Error::other)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         let name = ServerName::try_from(Self::HOST).map_err(std::io::Error::other)?;
-        let conn = rustls::ClientConnection::new(Arc::new(config), name).map_err(std::io::Error::other)?;
+        let conn =
+            rustls::ClientConnection::new(Arc::new(config), name).map_err(std::io::Error::other)?;
         let mut tls = rustls::StreamOwned::new(conn, tcp);
 
         let request = format!(
@@ -239,7 +256,9 @@ impl UpdateCheck {
         }
         let location = lines.take_while(|l| !l.is_empty()).find_map(|line| {
             let (name, value) = line.split_once(':')?;
-            name.trim().eq_ignore_ascii_case("location").then(|| value.trim())
+            name.trim()
+                .eq_ignore_ascii_case("location")
+                .then(|| value.trim())
         })?;
         let tag = location.strip_prefix(Self::TAG_PREFIX)?;
         (!tag.is_empty() && !tag.contains(['/', '?', '#'])).then_some(tag)
@@ -256,7 +275,15 @@ mod tests {
 
     #[test]
     fn parses_versions_and_tags() {
-        assert_eq!(v("0.5.1"), Version { major: 0, minor: 5, patch: 1, pre: vec![] });
+        assert_eq!(
+            v("0.5.1"),
+            Version {
+                major: 0,
+                minor: 5,
+                patch: 1,
+                pre: vec![]
+            }
+        );
         assert_eq!(v("v0.5.1"), v("0.5.1"));
         assert_eq!(v("V1.2.3"), v("1.2.3"));
         assert_eq!(v(" v0.5.1\n"), v("0.5.1"));
@@ -305,7 +332,16 @@ mod tests {
 
         assert!(v("0.6.0-rc.1") < v("0.6.0"));
         assert!(v("0.6.0-rc.1") > v("0.5.1"));
-        let chain = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"];
+        let chain = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+        ];
         for pair in chain.windows(2) {
             assert!(v(pair[0]) < v(pair[1]), "{} < {}", pair[0], pair[1]);
         }
@@ -329,7 +365,11 @@ mod tests {
             "garbage",
             "",
         ] {
-            assert_eq!(UpdateCheck::tag_from_response(head), None, "expected None for {head:?}");
+            assert_eq!(
+                UpdateCheck::tag_from_response(head),
+                None,
+                "expected None for {head:?}"
+            );
         }
     }
 

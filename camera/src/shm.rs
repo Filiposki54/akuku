@@ -2,16 +2,21 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, E_UNEXPECTED, GetLastError, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
-    SetLastError, WIN32_ERROR,
+    CloseHandle, E_UNEXPECTED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HLOCAL,
+    INVALID_HANDLE_VALUE, LocalFree, SetLastError, WIN32_ERROR,
 };
-use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Memory::{
-    CreateFileMappingW, FILE_MAP, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS,
-    MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile, VirtualQuery,
+    CreateFileMappingW, FILE_MAP, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION,
+    MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile,
+    VirtualQuery,
 };
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows::core::{Error, HSTRING, PCWSTR, Result, w};
 
 use crate::frame::{Liveness, Read, ReaderSlot, WriterSlot};
@@ -62,7 +67,16 @@ struct WriterLease(HANDLE);
 impl WriterLease {
     fn acquire(channel: Channel) -> Result<Self> {
         unsafe { SetLastError(WIN32_ERROR(0)) };
-        let handle = unsafe { CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, 4, channel.writer_lock())? };
+        let handle = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                4,
+                channel.writer_lock(),
+            )?
+        };
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
             unsafe { CloseHandle(handle).ok() };
             return Err(Error::from(ERROR_ALREADY_EXISTS));
@@ -92,9 +106,19 @@ impl View {
         }
         let mapped = View { handle, view };
         let mut info = MEMORY_BASIC_INFORMATION::default();
-        let queried = unsafe { VirtualQuery(Some(mapped.view.Value), &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) };
+        let queried = unsafe {
+            VirtualQuery(
+                Some(mapped.view.Value),
+                &mut info,
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
         if queried < size_of::<MEMORY_BASIC_INFORMATION>() {
-            return Err(if queried == 0 { Error::from_thread() } else { Error::from(E_UNEXPECTED) });
+            return Err(if queried == 0 {
+                Error::from_thread()
+            } else {
+                Error::from(E_UNEXPECTED)
+            });
         }
         if info.RegionSize < WriterSlot::SIZE {
             return Err(Error::from(E_UNEXPECTED));
@@ -152,17 +176,25 @@ impl Mapping {
         let handle = match channel {
             Channel::DirectShow => Self::create(channel, None)?,
             // The source creates this mapping when an app opens the camera.
-            Channel::MediaFoundation => unsafe { OpenFileMappingW((FILE_MAP_READ | FILE_MAP_WRITE).0, false, channel.name())? },
+            Channel::MediaFoundation => unsafe {
+                OpenFileMappingW((FILE_MAP_READ | FILE_MAP_WRITE).0, false, channel.name())?
+            },
         };
         let view = View::map(handle, FILE_MAP_READ | FILE_MAP_WRITE)?;
         let slot = unsafe { WriterSlot::from_raw(view.ptr()) };
-        Ok(WriterMapping { slot, _view: view, _lease: lease })
+        Ok(WriterMapping {
+            slot,
+            _view: view,
+            _lease: lease,
+        })
     }
 
     /// A camera's end, which reads frames.
     pub fn reader(channel: Channel) -> Result<ReaderMapping> {
         let handle = match channel {
-            Channel::DirectShow => unsafe { OpenFileMappingW(FILE_MAP_READ.0, false, channel.name())? },
+            Channel::DirectShow => unsafe {
+                OpenFileMappingW(FILE_MAP_READ.0, false, channel.name())?
+            },
             // Only the users who installed the camera may feed it or watch it.
             Channel::MediaFoundation => {
                 let sddl = HSTRING::from(crate::VirtualCamera::users().sddl());
@@ -178,7 +210,14 @@ impl Mapping {
         let size = WriterSlot::SIZE as u64;
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         if let Some(sddl) = sddl {
-            unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &mut descriptor, None)? };
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl,
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    None,
+                )?
+            };
         }
         let attributes = SECURITY_ATTRIBUTES {
             nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -244,10 +283,12 @@ impl Reader {
             self.retry = now + Duration::from_secs(1);
         }
         if let Some(mapping) = &self.mapping {
-            let read = (0..3).find_map(|_| match mapping.slot().read(&mut self.next, self.width, self.height) {
-                Read::Frame { seq } => Some(Some(seq)),
-                Read::Torn => None,
-                Read::Empty => Some(None),
+            let read = (0..3).find_map(|_| {
+                match mapping.slot().read(&mut self.next, self.width, self.height) {
+                    Read::Frame { seq } => Some(Some(seq)),
+                    Read::Torn => None,
+                    Read::Empty => Some(None),
+                }
             });
             match read {
                 Some(Some(seq)) => {
@@ -258,7 +299,11 @@ impl Reader {
                 None => {}
             }
         }
-        if self.showing_live { &self.frame } else { &self.placeholder }
+        if self.showing_live {
+            &self.frame
+        } else {
+            &self.placeholder
+        }
     }
 }
 
@@ -266,12 +311,23 @@ pub struct Registration;
 
 impl Registration {
     pub fn dll() -> Option<PathBuf> {
-        let key = HSTRING::from(format!("Software\\Classes\\CLSID\\{}\\InprocServer32", crate::CLSID_TEXT));
+        let key = HSTRING::from(format!(
+            "Software\\Classes\\CLSID\\{}\\InprocServer32",
+            crate::CLSID_TEXT
+        ));
         for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
             let mut buf = [0u16; 1024];
             let mut len = (buf.len() * 2) as u32;
             let rc = unsafe {
-                RegGetValueW(root, &key, PCWSTR::null(), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+                RegGetValueW(
+                    root,
+                    &key,
+                    PCWSTR::null(),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buf.as_mut_ptr().cast()),
+                    Some(&mut len),
+                )
             };
             if rc.is_ok() {
                 let text = String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]);

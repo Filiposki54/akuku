@@ -16,8 +16,19 @@ impl Yuyv {
     }
 
     fn convert_part(pixels: &[u32], yuyv: &mut [u8]) {
-        for (pair, out) in pixels.as_chunks::<2>().0.iter().zip(yuyv.as_chunks_mut::<4>().0) {
-            let split = |p: u32| ((p >> 16 & 255) as i32, (p >> 8 & 255) as i32, (p & 255) as i32);
+        for (pair, out) in pixels
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(yuyv.as_chunks_mut::<4>().0)
+        {
+            let split = |p: u32| {
+                (
+                    (p >> 16 & 255) as i32,
+                    (p >> 8 & 255) as i32,
+                    (p & 255) as i32,
+                )
+            };
             let (r0, g0, b0) = split(pair[0]);
             let (r1, g1, b1) = split(pair[1]);
             let y = |r: i32, g: i32, b: i32| (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as u8;
@@ -40,7 +51,10 @@ mod tests {
         Yuyv::convert(&[], &mut empty);
 
         let mut out = [0u8; 8];
-        Yuyv::convert(&[0x0000_0000, 0x0000_0000, 0x00ff_ffff, 0x00ff_ffff], &mut out);
+        Yuyv::convert(
+            &[0x0000_0000, 0x0000_0000, 0x00ff_ffff, 0x00ff_ffff],
+            &mut out,
+        );
         assert_eq!(out, [16, 128, 16, 128, 235, 128, 235, 128]);
     }
 
@@ -48,7 +62,14 @@ mod tests {
     fn converts_primary_colors() {
         let mut out = [0u8; 12];
         Yuyv::convert(
-            &[0x00ff_0000, 0x00ff_0000, 0x0000_ff00, 0x0000_ff00, 0x0000_00ff, 0x0000_00ff],
+            &[
+                0x00ff_0000,
+                0x00ff_0000,
+                0x0000_ff00,
+                0x0000_ff00,
+                0x0000_00ff,
+                0x0000_00ff,
+            ],
             &mut out,
         );
         assert_eq!(&out[0..4], &[82, 90, 82, 240]);
@@ -59,7 +80,9 @@ mod tests {
     #[test]
     fn multithreaded_large_buffer_matches_single_part() {
         let len = 1920 * 1080 + 4;
-        let pixels: Vec<u32> = (0..len as u32).map(|i| (i * 0x01_03_07) & 0x00ff_ffff).collect();
+        let pixels: Vec<u32> = (0..len as u32)
+            .map(|i| (i * 0x01_03_07) & 0x00ff_ffff)
+            .collect();
         let mut multi = vec![0u8; len * 2];
         let mut single = vec![0u8; len * 2];
         Yuyv::convert(&pixels, &mut multi);

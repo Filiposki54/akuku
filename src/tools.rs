@@ -35,14 +35,25 @@ impl CommandRunner {
 pub fn is_safe_token(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 pub fn run_output(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = command.spawn()?;
-    let stdout = child.stdout.take().map(|r| thread::spawn(move || CommandRunner::drain_capped(r, MAX_CMD_OUTPUT)));
-    let stderr = child.stderr.take().map(|r| thread::spawn(move || CommandRunner::drain_capped(r, MAX_CMD_OUTPUT)));
+    let stdout = child
+        .stdout
+        .take()
+        .map(|r| thread::spawn(move || CommandRunner::drain_capped(r, MAX_CMD_OUTPUT)));
+    let stderr = child
+        .stderr
+        .take()
+        .map(|r| thread::spawn(move || CommandRunner::drain_capped(r, MAX_CMD_OUTPUT)));
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait()? {
@@ -57,11 +68,19 @@ pub fn run_output(command: &mut Command, timeout: Duration) -> io::Result<Output
     };
     let stdout = stdout.and_then(|h| h.join().ok()).unwrap_or_default();
     let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
-    Ok(Output { status, stdout, stderr })
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn exe_name(name: &str) -> String {
-    if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
 }
 
 pub fn command(name: &str) -> Command {
@@ -84,7 +103,11 @@ const KNOWN: &[&str] = &[
 
 fn candidates() -> Vec<PathBuf> {
     let mut found = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(Path::parent)
+    {
         found.push(dir.join(SERVER_FILE));
     }
     if let Some(path) = std::env::var_os("PATH") {
@@ -111,7 +134,10 @@ pub fn scrcpy_server() -> Result<PathBuf, String> {
         return if custom.is_file() {
             Ok(custom)
         } else {
-            Err(format!("{SERVER_ENV} points to a missing file: {}", custom.display()))
+            Err(format!(
+                "{SERVER_ENV} points to a missing file: {}",
+                custom.display()
+            ))
         };
     }
     candidates()
@@ -130,7 +156,15 @@ mod tests {
             assert!(is_safe_token(ok), "expected valid: {ok}");
         }
         let too_long = "a".repeat(65);
-        for bad in ["", "0;id", "$(id)", "0\nid", "../x", "a b", too_long.as_str()] {
+        for bad in [
+            "",
+            "0;id",
+            "$(id)",
+            "0\nid",
+            "../x",
+            "a b",
+            too_long.as_str(),
+        ] {
             assert!(!is_safe_token(bad), "expected invalid: {bad}");
         }
     }

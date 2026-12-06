@@ -91,13 +91,21 @@ struct Loopback {
 impl Loopback {
     /// The v4l2loopback devices, the one named Akuku first, then by number.
     fn candidates() -> Vec<String> {
-        let Ok(dir) = fs::read_dir("/sys/class/video4linux") else { return Vec::new() };
+        let Ok(dir) = fs::read_dir("/sys/class/video4linux") else {
+            return Vec::new();
+        };
         let devices: Vec<(String, String)> = dir
             .flatten()
-            .filter(|e| fs::read_link(e.path()).is_ok_and(|p| p.to_string_lossy().contains("/devices/virtual/")))
+            .filter(|e| {
+                fs::read_link(e.path())
+                    .is_ok_and(|p| p.to_string_lossy().contains("/devices/virtual/"))
+            })
             .map(|e| {
                 let name = fs::read_to_string(e.path().join("name")).unwrap_or_default();
-                (e.file_name().to_string_lossy().into_owned(), name.trim().to_string())
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    name.trim().to_string(),
+                )
             })
             .collect();
         Self::order(devices)
@@ -108,7 +116,11 @@ impl Loopback {
     }
 
     fn order(mut devices: Vec<(String, String)>) -> Vec<String> {
-        let number = |node: &str| node.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().unwrap_or(u32::MAX);
+        let number = |node: &str| {
+            node.trim_start_matches(|c: char| !c.is_ascii_digit())
+                .parse::<u32>()
+                .unwrap_or(u32::MAX)
+        };
         devices.sort_by_key(|(node, label)| (label != LABEL, number(node), node.clone()));
         devices.into_iter().map(|(node, _)| node).collect()
     }
@@ -120,7 +132,14 @@ impl Loopback {
 
     fn capability(file: &File) -> io::Result<Capability> {
         let mut cap: Capability = unsafe { std::mem::zeroed() };
-        if unsafe { libc::ioctl(file.as_raw_fd(), VIDIOC_QUERYCAP, &mut cap as *mut Capability) } < 0 {
+        if unsafe {
+            libc::ioctl(
+                file.as_raw_fd(),
+                VIDIOC_QUERYCAP,
+                &mut cap as *mut Capability,
+            )
+        } < 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(cap)
@@ -129,24 +148,44 @@ impl Loopback {
     /// With exclusive_caps=0 the device says it both captures and outputs,
     /// and Chrome, Meet, Discord and Zoom skip such devices.
     fn announces_all_caps(cap: &Capability) -> bool {
-        let caps = if cap.capabilities & CAP_DEVICE_CAPS != 0 { cap.device_caps } else { cap.capabilities };
+        let caps = if cap.capabilities & CAP_DEVICE_CAPS != 0 {
+            cap.device_caps
+        } else {
+            cap.capabilities
+        };
         caps & (CAP_VIDEO_CAPTURE | CAP_VIDEO_OUTPUT) == CAP_VIDEO_CAPTURE | CAP_VIDEO_OUTPUT
     }
 
     fn validate_format(pix: &PixFormat) -> io::Result<(u32, u32)> {
         if pix.pixelformat != YUYV {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "device did not accept YUYV"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "device did not accept YUYV",
+            ));
         }
-        if pix.width == 0 || pix.height == 0 || pix.width > MAX_WIDTH || pix.height > MAX_HEIGHT || !pix.width.is_multiple_of(2) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "device returned invalid dimensions"));
+        if pix.width == 0
+            || pix.height == 0
+            || pix.width > MAX_WIDTH
+            || pix.height > MAX_HEIGHT
+            || !pix.width.is_multiple_of(2)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "device returned invalid dimensions",
+            ));
         }
         let min_bytes = pix
             .width
             .checked_mul(pix.height)
             .and_then(|n| n.checked_mul(2))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "device dimensions overflow"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "device dimensions overflow")
+            })?;
         if pix.sizeimage < min_bytes {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "device returned undersized frame buffer"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "device returned undersized frame buffer",
+            ));
         }
         Ok((pix.width, pix.height))
     }
@@ -191,8 +230,19 @@ impl Loopback {
             denominator: FPS,
             rest: [0; 46],
         };
-        unsafe { libc::ioctl(file.as_raw_fd(), VIDIOC_S_PARM, &mut parm as *mut StreamParm) };
-        Ok(Loopback { file, path: path.to_string(), size, all_caps })
+        unsafe {
+            libc::ioctl(
+                file.as_raw_fd(),
+                VIDIOC_S_PARM,
+                &mut parm as *mut StreamParm,
+            )
+        };
+        Ok(Loopback {
+            file,
+            path: path.to_string(),
+            size,
+            all_caps,
+        })
     }
 
     fn write(&mut self, yuyv: &[u8]) -> io::Result<()> {
@@ -260,7 +310,10 @@ impl Sink {
             }
         }
         if !self.warned {
-            eprintln!("Could not open the virtual camera ({}). Another program may be writing to it, such as OBS Virtual Camera.", errors.join(", "));
+            eprintln!(
+                "Could not open the virtual camera ({}). Another program may be writing to it, such as OBS Virtual Camera.",
+                errors.join(", ")
+            );
             self.warned = true;
         }
     }
@@ -268,7 +321,9 @@ impl Sink {
     fn opened(&mut self, cam: Loopback, shared: &Shared, notify: &dyn Fn()) {
         if cam.size != (self.width, self.height) {
             let (w, h) = cam.size;
-            println!("The virtual camera is in use at {w}×{h}, close it in other apps to change the resolution");
+            println!(
+                "The virtual camera is in use at {w}×{h}, close it in other apps to change the resolution"
+            );
             self.resize(cam.size);
             shared.set_size(cam.size);
             shared.set_size_busy();
@@ -292,13 +347,16 @@ impl Sink {
         let release = release.trim();
         let loaded = Path::new("/sys/module/v4l2loopback").exists();
         if !loaded && !release.is_empty() && !Path::new("/lib/modules").join(release).exists() {
-            return "No virtual camera: the kernel was updated. Restart the computer to load it.".into();
+            return "No virtual camera: the kernel was updated. Restart the computer to load it."
+                .into();
         }
         "No virtual camera. Install Akuku with the command from https://filiposki54.github.io/akuku/ or run: sudo modprobe v4l2loopback exclusive_caps=1 card_label=Akuku".into()
     }
 
     pub fn write(&mut self, pixels: &[u32], shared: &Shared, notify: &dyn Fn()) {
-        let Some(cam) = self.camera.as_mut() else { return };
+        let Some(cam) = self.camera.as_mut() else {
+            return;
+        };
         if pixels.len() != (self.width as usize) * (self.height as usize) {
             return;
         }
@@ -317,30 +375,54 @@ mod tests {
     use super::*;
 
     fn devices(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter().map(|(n, l)| (n.to_string(), l.to_string())).collect()
+        list.iter()
+            .map(|(n, l)| (n.to_string(), l.to_string()))
+            .collect()
     }
 
     #[test]
     fn akuku_label_comes_first() {
-        let order = Loopback::order(devices(&[("video2", "OBS Virtual Camera"), ("video10", "Akuku"), ("video0", "Dummy video device")]));
+        let order = Loopback::order(devices(&[
+            ("video2", "OBS Virtual Camera"),
+            ("video10", "Akuku"),
+            ("video0", "Dummy video device"),
+        ]));
         assert_eq!(order, ["video10", "video0", "video2"]);
     }
 
     #[test]
     fn devices_sort_by_number() {
-        let order = Loopback::order(devices(&[("video10", "a"), ("video9", "b"), ("video100", "c")]));
+        let order = Loopback::order(devices(&[
+            ("video10", "a"),
+            ("video9", "b"),
+            ("video100", "c"),
+        ]));
         assert_eq!(order, ["video9", "video10", "video100"]);
     }
 
     fn cap(capabilities: u32, device_caps: u32) -> Capability {
-        Capability { driver: [0; 16], card: [0; 32], bus_info: [0; 32], version: 0, capabilities, device_caps, reserved: [0; 3] }
+        Capability {
+            driver: [0; 16],
+            card: [0; 32],
+            bus_info: [0; 32],
+            version: 0,
+            capabilities,
+            device_caps,
+            reserved: [0; 3],
+        }
     }
 
     #[test]
     fn exclusive_caps_off_is_detected() {
         assert!(Loopback::announces_all_caps(&cap(CAP_DEVICE_CAPS | 3, 3)));
-        assert!(!Loopback::announces_all_caps(&cap(CAP_DEVICE_CAPS | 3, CAP_VIDEO_OUTPUT)));
-        assert!(!Loopback::announces_all_caps(&cap(CAP_DEVICE_CAPS | 3, CAP_VIDEO_CAPTURE)));
+        assert!(!Loopback::announces_all_caps(&cap(
+            CAP_DEVICE_CAPS | 3,
+            CAP_VIDEO_OUTPUT
+        )));
+        assert!(!Loopback::announces_all_caps(&cap(
+            CAP_DEVICE_CAPS | 3,
+            CAP_VIDEO_CAPTURE
+        )));
         assert!(Loopback::announces_all_caps(&cap(3, 0)));
     }
 
@@ -363,9 +445,23 @@ mod tests {
 
     #[test]
     fn validate_format_checks_pixelformat_dimensions_and_sizeimage() {
-        assert_eq!(Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2)).unwrap(), (1280, 720));
-        assert_eq!(Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2 + 64)).unwrap(), (1280, 720));
-        assert!(Loopback::validate_format(&pix(1280, 720, u32::from_le_bytes(*b"MJPG"), 1280 * 720 * 2)).is_err());
+        assert_eq!(
+            Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2)).unwrap(),
+            (1280, 720)
+        );
+        assert_eq!(
+            Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2 + 64)).unwrap(),
+            (1280, 720)
+        );
+        assert!(
+            Loopback::validate_format(&pix(
+                1280,
+                720,
+                u32::from_le_bytes(*b"MJPG"),
+                1280 * 720 * 2
+            ))
+            .is_err()
+        );
         assert!(Loopback::validate_format(&pix(0, 720, YUYV, 0)).is_err());
         assert!(Loopback::validate_format(&pix(1280, 0, YUYV, 0)).is_err());
         assert!(Loopback::validate_format(&pix(1281, 720, YUYV, 1281 * 720 * 2)).is_err());

@@ -38,7 +38,9 @@ impl Hotspot {
                 last = ip;
                 let url = ip.map(|ip| rtc.page_url(ip));
                 match &url {
-                    Some(url) => println!("iPhone: Personal Hotspot found, scan the code in the window or open on the iPhone:\n       {url}"),
+                    Some(url) => println!(
+                        "iPhone: Personal Hotspot found, scan the code in the window or open on the iPhone:\n       {url}"
+                    ),
                     None => println!("iPhone: Personal Hotspot gone"),
                 }
                 shared.set_iphone_url(url);
@@ -61,6 +63,8 @@ mod tests {
         assert!(!Hotspot::is_client(Ipv4Addr::new(172, 20, 11, 2)));
         assert!(!Hotspot::is_client(Ipv4Addr::new(192, 168, 1, 20)));
         assert!(Hotspot::is_hotspot(IpAddr::V4(Hotspot::PHONE)));
-        assert!(!Hotspot::is_hotspot(IpAddr::V4(Ipv4Addr::new(172, 20, 10, 16))));
+        assert!(!Hotspot::is_hotspot(IpAddr::V4(Ipv4Addr::new(
+            172, 20, 10, 16
+        ))));
     }
 }

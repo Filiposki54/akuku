@@ -6,7 +6,9 @@ pub struct Sink {
 
 impl Sink {
     pub fn new(width: u32, height: u32, _device: Option<String>) -> Self {
-        Sink { size: (width, height) }
+        Sink {
+            size: (width, height),
+        }
     }
 
     pub fn size(&self) -> (u32, u32) {

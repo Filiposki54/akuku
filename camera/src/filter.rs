@@ -6,28 +6,32 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, E_UNEXPECTED,
-    RECT, S_FALSE, S_OK, SIZE,
+    E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, E_UNEXPECTED, RECT, S_FALSE, S_OK, SIZE,
 };
 use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
 use windows::Win32::Media::DirectShow::{
-    AM_FILTER_MISC_FLAGS_IS_SOURCE, AMPROPERTY_PIN_CATEGORY, E_PROP_ID_UNSUPPORTED, E_PROP_SET_UNSUPPORTED, FILTER_INFO,
-    FILTER_STATE, IAMFilterMiscFlags, IAMFilterMiscFlags_Impl, IAMStreamConfig, IAMStreamConfig_Impl, IBaseFilter,
-    IBaseFilter_Impl, IBaseFilter_Vtbl, IEnumMediaTypes, IEnumMediaTypes_Impl, IEnumPins, IEnumPins_Impl, IFilterGraph, IMediaFilter_Impl,
-    IMemAllocator, IMemInputPin, IPin, IPin_Impl, PIN_DIRECTION, PIN_INFO, PINDIR_OUTPUT, State_Paused, State_Running,
-    State_Stopped, VFW_E_ALREADY_CONNECTED, VFW_E_INVALIDMEDIATYPE, VFW_E_NO_ACCEPTABLE_TYPES, VFW_E_NOT_CONNECTED,
-    VFW_E_NOT_FOUND, VFW_E_NOT_STOPPED, VFW_S_CANT_CUE, VIDEO_STREAM_CONFIG_CAPS,
+    AM_FILTER_MISC_FLAGS_IS_SOURCE, AMPROPERTY_PIN_CATEGORY, E_PROP_ID_UNSUPPORTED,
+    E_PROP_SET_UNSUPPORTED, FILTER_INFO, FILTER_STATE, IAMFilterMiscFlags, IAMFilterMiscFlags_Impl,
+    IAMStreamConfig, IAMStreamConfig_Impl, IBaseFilter, IBaseFilter_Impl, IBaseFilter_Vtbl,
+    IEnumMediaTypes, IEnumMediaTypes_Impl, IEnumPins, IEnumPins_Impl, IFilterGraph,
+    IMediaFilter_Impl, IMemAllocator, IMemInputPin, IPin, IPin_Impl, PIN_DIRECTION, PIN_INFO,
+    PINDIR_OUTPUT, State_Paused, State_Running, State_Stopped, VFW_E_ALREADY_CONNECTED,
+    VFW_E_INVALIDMEDIATYPE, VFW_E_NO_ACCEPTABLE_TYPES, VFW_E_NOT_CONNECTED, VFW_E_NOT_FOUND,
+    VFW_E_NOT_STOPPED, VFW_S_CANT_CUE, VIDEO_STREAM_CONFIG_CAPS,
 };
 use windows::Win32::Media::IReferenceClock;
 use windows::Win32::Media::KernelStreaming::{IKsPropertySet, IKsPropertySet_Impl};
 use windows::Win32::Media::MediaFoundation::{
-    AM_MEDIA_TYPE, AMPROPSETID_Pin, CLSID_MemoryAllocator, FORMAT_VideoInfo, MEDIASUBTYPE_I420, MEDIASUBTYPE_NV12,
-    MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32, MEDIASUBTYPE_YUY2, MEDIATYPE_Video, PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
+    AM_MEDIA_TYPE, AMPROPSETID_Pin, CLSID_MemoryAllocator, FORMAT_VideoInfo, MEDIASUBTYPE_I420,
+    MEDIASUBTYPE_NV12, MEDIASUBTYPE_RGB24, MEDIASUBTYPE_RGB32, MEDIASUBTYPE_YUY2, MEDIATYPE_Video,
+    PIN_CATEGORY_CAPTURE, VIDEOINFOHEADER,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemAlloc, CoTaskMemFree, IPersist_Impl,
 };
-use windows::core::{Error, GUID, HRESULT, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, Result, Weak, implement};
+use windows::core::{
+    Error, GUID, HRESULT, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, Result, Weak, implement,
+};
 
 use crate::com::{Agile, ComApartment};
 use crate::frame::{MAX_HEIGHT, MAX_WIDTH};
@@ -40,8 +44,17 @@ const PIN_NAME: &str = "Capture";
 const UNITS: i64 = 10_000_000;
 /// 16:9 sizes first, then the 4:3 sizes that older apps and Chrome's default (640×480)
 /// ask for. A 16:9 frame is shown in a 4:3 size with bars, not stretched.
-const SIZES: [(u32, u32); 9] =
-    [(1280, 720), (1920, 1080), (640, 360), (960, 540), (848, 480), (640, 480), (320, 240), (1280, 960), (3840, 2160)];
+const SIZES: [(u32, u32); 9] = [
+    (1280, 720),
+    (1920, 1080),
+    (640, 360),
+    (960, 540),
+    (848, 480),
+    (640, 480),
+    (320, 240),
+    (1280, 960),
+    (3840, 2160),
+];
 const FASTEST: i64 = UNITS / 60;
 const SLOWEST: i64 = UNITS / 5;
 const KSPROPERTY_SUPPORT_GET: u32 = 1;
@@ -59,12 +72,22 @@ struct Format {
 }
 
 impl Format {
-    const DEFAULT: Format = Format { pixels: Pixels::Yuy2, width: 1280, height: 720, interval: UNITS / 30 };
+    const DEFAULT: Format = Format {
+        pixels: Pixels::Yuy2,
+        width: 1280,
+        height: 720,
+        interval: UNITS / 30,
+    };
 
     /// Every pixel format at every size, YUY2 first so the first entries stay what they were.
     fn offered() -> impl Iterator<Item = Format> {
         Pixels::ALL.into_iter().flat_map(|pixels| {
-            SIZES.into_iter().map(move |(width, height)| Format { pixels, width, height, ..Format::DEFAULT })
+            SIZES.into_iter().map(move |(width, height)| Format {
+                pixels,
+                width,
+                height,
+                ..Format::DEFAULT
+            })
         })
     }
 
@@ -83,14 +106,17 @@ impl Format {
     }
 
     fn pixels(subtype: GUID) -> Option<Pixels> {
-        Pixels::ALL.into_iter().find(|&p| Self::subtype(p) == subtype)
+        Pixels::ALL
+            .into_iter()
+            .find(|&p| Self::subtype(p) == subtype)
     }
 
     fn header(&self) -> VIDEOINFOHEADER {
         VIDEOINFOHEADER {
             rcSource: RECT::default(),
             rcTarget: RECT::default(),
-            dwBitRate: (self.sample_size() as i64 * 8 * UNITS / self.interval).min(u32::MAX as i64) as u32,
+            dwBitRate: (self.sample_size() as i64 * 8 * UNITS / self.interval).min(u32::MAX as i64)
+                as u32,
             dwBitErrorRate: 0,
             AvgTimePerFrame: self.interval,
             bmiHeader: BITMAPINFOHEADER {
@@ -108,7 +134,8 @@ impl Format {
 
     /// Fills `mt` with this format. The caller owns `mt.pbFormat` and frees it with `CoTaskMemFree`.
     fn write_to(&self, mt: &mut AM_MEDIA_TYPE) -> Result<()> {
-        let format = unsafe { CoTaskMemAlloc(size_of::<VIDEOINFOHEADER>()) } as *mut VIDEOINFOHEADER;
+        let format =
+            unsafe { CoTaskMemAlloc(size_of::<VIDEOINFOHEADER>()) } as *mut VIDEOINFOHEADER;
         if format.is_null() {
             return Err(E_OUTOFMEMORY.into());
         }
@@ -164,7 +191,12 @@ impl Format {
             0 => Format::DEFAULT.interval,
             t => t.clamp(FASTEST, SLOWEST),
         };
-        Some(Format { pixels, width: width as u32, height: height as u32, interval })
+        Some(Format {
+            pixels,
+            width: width as u32,
+            height: height as u32,
+            interval,
+        })
     }
 
     /// Whether `mt` names one exact format rather than a partial type with blanks to fill in.
@@ -178,7 +210,9 @@ impl Format {
     }
 
     fn fits(&self, mt: *const AM_MEDIA_TYPE) -> bool {
-        let Some(mt) = (unsafe { mt.as_ref() }) else { return true };
+        let Some(mt) = (unsafe { mt.as_ref() }) else {
+            return true;
+        };
         let any = |want: GUID, have: GUID| want == GUID::zeroed() || want == have;
         any(mt.majortype, MEDIATYPE_Video)
             && any(mt.subtype, Self::subtype(self.pixels))
@@ -186,8 +220,13 @@ impl Format {
     }
 
     fn caps(&self) -> VIDEO_STREAM_CONFIG_CAPS {
-        let size = SIZE { cx: self.width as i32, cy: self.height as i32 };
-        let bits = |interval: i64| (self.sample_size() as i64 * 8 * UNITS / interval).min(i32::MAX as i64) as i32;
+        let size = SIZE {
+            cx: self.width as i32,
+            cy: self.height as i32,
+        };
+        let bits = |interval: i64| {
+            (self.sample_size() as i64 * 8 * UNITS / interval).min(i32::MAX as i64) as i32
+        };
         VIDEO_STREAM_CONFIG_CAPS {
             guid: FORMAT_VideoInfo,
             InputSize: size,
@@ -237,7 +276,9 @@ impl Link {
         let input: IMemInputPin = peer.cast()?;
         let allocator = match unsafe { input.GetAllocator() } {
             Ok(a) => a,
-            Err(_) => unsafe { CoCreateInstance(&CLSID_MemoryAllocator, None, CLSCTX_INPROC_SERVER)? },
+            Err(_) => unsafe {
+                CoCreateInstance(&CLSID_MemoryAllocator, None, CLSCTX_INPROC_SERVER)?
+            },
         };
         let mut want = unsafe { input.GetAllocatorRequirements() }.unwrap_or_default();
         want.cBuffers = want.cBuffers.max(2);
@@ -248,10 +289,14 @@ impl Link {
             return Err(E_UNEXPECTED.into());
         }
         unsafe { input.NotifyAllocator(&allocator, false)? };
-        Ok(Link { peer: peer.clone(), input, allocator, format })
+        Ok(Link {
+            peer: peer.clone(),
+            input,
+            allocator,
+            format,
+        })
     }
 }
-
 
 /// What the filter tells its streaming thread. Pausing only closes `running`: a paused
 /// renderer holds the thread inside `Receive` until the graph runs or stops, so waiting
@@ -280,7 +325,12 @@ impl Stream {
             start: AtomicI64::new(start),
             ended: AtomicBool::new(false),
         });
-        let job = Agile((link.input.clone(), link.allocator.clone(), clock, gate.clone()));
+        let job = Agile((
+            link.input.clone(),
+            link.allocator.clone(),
+            clock,
+            gate.clone(),
+        ));
         let format = link.format;
         let thread = thread::Builder::new()
             .name("akuku-camera".into())
@@ -296,7 +346,11 @@ impl Stream {
                 unsafe { link.allocator.Decommit().ok() };
                 Error::from(E_OUTOFMEMORY)
             })?;
-        Ok(Stream { gate, allocator: link.allocator.clone(), thread })
+        Ok(Stream {
+            gate,
+            allocator: link.allocator.clone(),
+            thread,
+        })
     }
 
     fn activate(&self) {
@@ -318,8 +372,18 @@ impl Stream {
         usize::try_from(reported).ok().is_none_or(|n| n < needed)
     }
 
-    fn run(input: &IMemInputPin, allocator: &IMemAllocator, clock: Option<&IReferenceClock>, format: Format, gate: &Gate) {
-        let mut source = Reader::new(Channel::DirectShow, format.width as usize, format.height as usize);
+    fn run(
+        input: &IMemInputPin,
+        allocator: &IMemAllocator,
+        clock: Option<&IReferenceClock>,
+        format: Format,
+        gate: &Gate,
+    ) {
+        let mut source = Reader::new(
+            Channel::DirectShow,
+            format.width as usize,
+            format.height as usize,
+        );
         let interval = Duration::from_nanos(format.interval as u64 * 100);
         let mut due = Instant::now();
         let mut count = 0i64;
@@ -336,13 +400,18 @@ impl Stream {
             }
             let Some(sample) = sample else { return };
             let size = format.sample_size() as usize;
-            let Ok(data) = (unsafe { sample.GetPointer() }) else { return };
+            let Ok(data) = (unsafe { sample.GetPointer() }) else {
+                return;
+            };
             if data.is_null() || Self::sample_too_small(unsafe { sample.GetSize() }, size) {
                 return;
             }
-            format.pixels.convert(source.next(), format.width as usize, format.height as usize, unsafe {
-                std::slice::from_raw_parts_mut(data, size)
-            });
+            format.pixels.convert(
+                source.next(),
+                format.width as usize,
+                format.height as usize,
+                unsafe { std::slice::from_raw_parts_mut(data, size) },
+            );
             let begin = match clock.map(|c| unsafe { c.GetTime() }) {
                 Some(Ok(now)) => now - start,
                 _ => count * format.interval,
@@ -417,7 +486,11 @@ impl Core {
 
     fn current(&self) -> Format {
         let s = self.state();
-        s.link.as_ref().map(|l| l.format).or(s.preferred).unwrap_or(Format::DEFAULT)
+        s.link
+            .as_ref()
+            .map(|l| l.format)
+            .or(s.preferred)
+            .unwrap_or(Format::DEFAULT)
     }
 
     fn stop_stream(&self) {
@@ -456,7 +529,11 @@ impl Filter {
                 stream: None,
             }),
         });
-        let filter: IBaseFilter = Filter { core, pin: Mutex::new(Agile(Weak::new())) }.into();
+        let filter: IBaseFilter = Filter {
+            core,
+            pin: Mutex::new(Agile(Weak::new())),
+        }
+        .into();
         unsafe { LiveSource::install(&filter) };
         filter
     }
@@ -468,7 +545,11 @@ impl Filter_Impl {
         if let Some(pin) = slot.0.upgrade() {
             return pin;
         }
-        let pin: IPin = Pin { core: self.core.clone(), filter: Agile(self.to_interface()) }.into();
+        let pin: IPin = Pin {
+            core: self.core.clone(),
+            filter: Agile(self.to_interface()),
+        }
+        .into();
         slot.0 = pin.downgrade().unwrap_or_default();
         pin
     }
@@ -503,10 +584,20 @@ impl LiveSource {
         unsafe { *slot = patched };
     }
 
-    unsafe extern "system" fn get_state(this: *mut c_void, timeout: u32, state: *mut FILTER_STATE) -> HRESULT {
-        let Some(generated) = GENERATED.get() else { return E_UNEXPECTED };
+    unsafe extern "system" fn get_state(
+        this: *mut c_void,
+        timeout: u32,
+        state: *mut FILTER_STATE,
+    ) -> HRESULT {
+        let Some(generated) = GENERATED.get() else {
+            return E_UNEXPECTED;
+        };
         let hr = unsafe { generated(this, timeout, state) };
-        if hr == S_OK && unsafe { state.as_ref() } == Some(&State_Paused) { VFW_S_CANT_CUE } else { hr }
+        if hr == S_OK && unsafe { state.as_ref() } == Some(&State_Paused) {
+            VFW_S_CANT_CUE
+        } else {
+            hr
+        }
     }
 }
 
@@ -596,14 +687,22 @@ impl IMediaFilter_Impl for Filter_Impl {
 
 impl IBaseFilter_Impl for Filter_Impl {
     fn EnumPins(&self) -> Result<IEnumPins> {
-        Ok(Pins { pin: Agile(self.pin()), next: Mutex::new(0) }.into())
+        Ok(Pins {
+            pin: Agile(self.pin()),
+            next: Mutex::new(0),
+        }
+        .into())
     }
 
     fn FindPin(&self, id: &PCWSTR) -> Result<IPin> {
         if id.is_null() {
             return Err(E_POINTER.into());
         }
-        if unsafe { id.as_wide() }.iter().copied().eq(PIN_NAME.encode_utf16()) {
+        if unsafe { id.as_wide() }
+            .iter()
+            .copied()
+            .eq(PIN_NAME.encode_utf16())
+        {
             Ok(self.pin())
         } else {
             Err(VFW_E_NOT_FOUND.into())
@@ -665,7 +764,12 @@ impl IPin_Impl for Pin_Impl {
             Some(format) => vec![format],
             // A complete type the camera cannot send is refused, not swapped for another size.
             None if Format::is_complete(mt) => return Err(VFW_E_NO_ACCEPTABLE_TYPES.into()),
-            None => self.core.formats().into_iter().filter(|f| f.fits(mt)).collect(),
+            None => self
+                .core
+                .formats()
+                .into_iter()
+                .filter(|f| f.fits(mt))
+                .collect(),
         };
         let me: IPin = self.to_interface();
         for format in candidates {
@@ -720,7 +824,12 @@ impl IPin_Impl for Pin_Impl {
     }
 
     fn ConnectedTo(&self) -> Result<IPin> {
-        self.core.state().link.as_ref().map(|l| l.peer.clone()).ok_or(VFW_E_NOT_CONNECTED.into())
+        self.core
+            .state()
+            .link
+            .as_ref()
+            .map(|l| l.peer.clone())
+            .ok_or(VFW_E_NOT_CONNECTED.into())
     }
 
     fn ConnectionMediaType(&self, mt: *mut AM_MEDIA_TYPE) -> Result<()> {
@@ -737,7 +846,12 @@ impl IPin_Impl for Pin_Impl {
 
     fn QueryPinInfo(&self, info: *mut PIN_INFO) -> Result<()> {
         let info = unsafe { info.as_mut() }.ok_or(Error::from(E_POINTER))?;
-        unsafe { std::ptr::write(&mut info.pFilter, ManuallyDrop::new(Some(self.filter.0.clone()))) };
+        unsafe {
+            std::ptr::write(
+                &mut info.pFilter,
+                ManuallyDrop::new(Some(self.filter.0.clone())),
+            )
+        };
         info.dir = PINDIR_OUTPUT;
         info.achName = [0; 128];
         for (dst, src) in info.achName.iter_mut().zip(wide(PIN_NAME)) {
@@ -761,14 +875,26 @@ impl IPin_Impl for Pin_Impl {
     }
 
     fn QueryAccept(&self, mt: *const AM_MEDIA_TYPE) -> HRESULT {
-        if Format::parse(mt).is_some() { S_OK } else { S_FALSE }
+        if Format::parse(mt).is_some() {
+            S_OK
+        } else {
+            S_FALSE
+        }
     }
 
     fn EnumMediaTypes(&self) -> Result<IEnumMediaTypes> {
-        Ok(MediaTypes { formats: self.core.formats(), next: Mutex::new(0) }.into())
+        Ok(MediaTypes {
+            formats: self.core.formats(),
+            next: Mutex::new(0),
+        }
+        .into())
     }
 
-    fn QueryInternalConnections(&self, _pins: windows::core::OutRef<IPin>, _count: *mut u32) -> Result<()> {
+    fn QueryInternalConnections(
+        &self,
+        _pins: windows::core::OutRef<IPin>,
+        _count: *mut u32,
+    ) -> Result<()> {
         Err(E_NOTIMPL.into())
     }
 
@@ -829,7 +955,8 @@ impl IAMStreamConfig_Impl for Pin_Impl {
         if mt.is_null() || caps.is_null() {
             return Err(E_POINTER.into());
         }
-        let format = Format::offered().nth(usize::try_from(index).map_err(|_| Error::from(E_INVALIDARG))?);
+        let format =
+            Format::offered().nth(usize::try_from(index).map_err(|_| Error::from(E_INVALIDARG))?);
         let format = format.ok_or(Error::from(S_FALSE))?;
         unsafe {
             *mt = format.to_task_memory()?;
@@ -840,7 +967,15 @@ impl IAMStreamConfig_Impl for Pin_Impl {
 }
 
 impl IKsPropertySet_Impl for Pin_Impl {
-    fn Set(&self, _set: *const GUID, _id: u32, _: *const c_void, _: u32, _: *const c_void, _: u32) -> Result<()> {
+    fn Set(
+        &self,
+        _set: *const GUID,
+        _id: u32,
+        _: *const c_void,
+        _: u32,
+        _: *const c_void,
+        _: u32,
+    ) -> Result<()> {
         Err(E_NOTIMPL.into())
     }
 
@@ -912,7 +1047,11 @@ impl IEnumPins_Impl for Pins_Impl {
     fn Skip(&self, count: u32) -> Result<()> {
         let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
         *next = next.saturating_add(count as usize);
-        if *next <= 1 { Ok(()) } else { Err(S_FALSE.into()) }
+        if *next <= 1 {
+            Ok(())
+        } else {
+            Err(S_FALSE.into())
+        }
     }
 
     fn Reset(&self) -> Result<()> {
@@ -922,7 +1061,11 @@ impl IEnumPins_Impl for Pins_Impl {
 
     fn Clone(&self) -> Result<IEnumPins> {
         let next = *self.next.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(Pins { pin: self.pin.clone(), next: Mutex::new(next) }.into())
+        Ok(Pins {
+            pin: self.pin.clone(),
+            next: Mutex::new(next),
+        }
+        .into())
     }
 }
 
@@ -956,7 +1099,11 @@ impl IEnumMediaTypes_Impl for MediaTypes_Impl {
     fn Skip(&self, count: u32) -> Result<()> {
         let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
         *next = next.saturating_add(count as usize);
-        if *next <= self.formats.len() { Ok(()) } else { Err(S_FALSE.into()) }
+        if *next <= self.formats.len() {
+            Ok(())
+        } else {
+            Err(S_FALSE.into())
+        }
     }
 
     fn Reset(&self) -> Result<()> {
@@ -966,7 +1113,11 @@ impl IEnumMediaTypes_Impl for MediaTypes_Impl {
 
     fn Clone(&self) -> Result<IEnumMediaTypes> {
         let next = *self.next.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(MediaTypes { formats: self.formats.clone(), next: Mutex::new(next) }.into())
+        Ok(MediaTypes {
+            formats: self.formats.clone(),
+            next: Mutex::new(next),
+        }
+        .into())
     }
 }
 #[cfg(test)]

@@ -39,7 +39,12 @@ impl Sink {
         Sink {
             width,
             height,
-            outputs: Channel::ALL.map(|channel| Output { channel, mapping: None, next_open: now, warned: false }),
+            outputs: Channel::ALL.map(|channel| Output {
+                channel,
+                mapping: None,
+                next_open: now,
+                warned: false,
+            }),
             yuyv: vec![0u8; (width * height * 2) as usize],
         }
     }
@@ -55,14 +60,20 @@ impl Sink {
 
     pub fn poll(&mut self, shared: &Shared, notify: &dyn Fn()) {
         let now = Instant::now();
-        for output in self.outputs.iter_mut().filter(|o| o.mapping.is_none() && now >= o.next_open) {
+        for output in self
+            .outputs
+            .iter_mut()
+            .filter(|o| o.mapping.is_none() && now >= o.next_open)
+        {
             output.next_open = now + output.retry();
             match (Mapping::writer(output.channel), output.channel) {
                 (Ok(mapping), Channel::DirectShow) => {
                     output.mapping = Some(mapping);
                     let installed = Registration::dll().is_some();
                     if !installed {
-                        eprintln!("The Akuku camera is not installed. Install Akuku with AkukuSetup.exe from https://filiposki54.github.io/akuku/");
+                        eprintln!(
+                            "The Akuku camera is not installed. Install Akuku with AkukuSetup.exe from https://filiposki54.github.io/akuku/"
+                        );
                     }
                     shared.set_camera_device(installed.then(|| akuku_camera::NAME.to_string()));
                     notify();

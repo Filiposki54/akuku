@@ -83,7 +83,10 @@ impl OriginCheck {
     }
 
     fn is_localhost_origin(origin: &str) -> bool {
-        let Some(authority) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else {
+        let Some(authority) = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+        else {
             return false;
         };
         if !Self::is_clean_authority(authority) {
@@ -167,13 +170,21 @@ struct LimitedStream<I> {
 }
 
 impl<I: AsyncRead + Unpin> AsyncRead for LimitedStream<I> {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_read(cx, buf)
     }
 }
 
 impl<I: AsyncWrite + Unpin> AsyncWrite for LimitedStream<I> {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
         Pin::new(&mut self.inner).poll_write(cx, buf)
     }
 
@@ -220,7 +231,8 @@ impl LimitAcceptor {
 
     #[cfg(test)]
     fn active(&self) -> usize {
-        self.total_limit.saturating_sub(self.permits.available_permits())
+        self.total_limit
+            .saturating_sub(self.permits.available_permits())
     }
 }
 
@@ -232,15 +244,16 @@ impl<S> Accept<TcpStream, S> for LimitAcceptor {
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
         let res = (|| {
             let ip = stream.peer_addr()?.ip();
-            let permit = self
-                .permits
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| io::Error::new(io::ErrorKind::ConnectionRefused, "too many connections"))?;
+            let permit = self.permits.clone().try_acquire_owned().map_err(|_| {
+                io::Error::new(io::ErrorKind::ConnectionRefused, "too many connections")
+            })?;
             let mut counts = self.per_ip.lock().unwrap();
             let entry = counts.entry(ip).or_insert(0);
             if *entry >= self.per_ip_limit {
-                return Err(io::Error::new(io::ErrorKind::ConnectionRefused, "too many connections from peer"));
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionRefused,
+                    "too many connections from peer",
+                ));
             }
             *entry += 1;
             drop(counts);
@@ -248,7 +261,10 @@ impl<S> Accept<TcpStream, S> for LimitAcceptor {
                 LimitedStream {
                     inner: stream,
                     _permit: permit,
-                    _ip_permit: IpPermit { counts: self.per_ip.clone(), ip },
+                    _ip_permit: IpPermit {
+                        counts: self.per_ip.clone(),
+                        ip,
+                    },
                 },
                 service,
             ))
@@ -265,7 +281,10 @@ struct App {
 }
 
 fn router(app: App) -> Router {
-    Router::new().route("/", get(page)).route("/ws", get(ws)).with_state(app)
+    Router::new()
+        .route("/", get(page))
+        .route("/ws", get(ws))
+        .with_state(app)
 }
 
 async fn page(State(app): State<App>) -> Response {
@@ -296,7 +315,9 @@ async fn ws(
 ) -> Response {
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    if !OriginCheck::allowed(origin, host, app.link) || !Token::verify(app.shared.token.as_bytes(), q.t.as_bytes()) {
+    if !OriginCheck::allowed(origin, host, app.link)
+        || !Token::verify(app.shared.token.as_bytes(), q.t.as_bytes())
+    {
         return StatusCode::FORBIDDEN.into_response();
     }
     upgrade
@@ -316,7 +337,12 @@ fn lenses_message(shared: &Shared) -> String {
                 Kind::Usb => 'u',
             };
             let label = l.label.replace(['|', ';'], " ");
-            format!("{}|{kind}|{}|{label}|{}", l.id, cameras::sixty(l).is_some() as u8, l.uhd as u8)
+            format!(
+                "{}|{kind}|{}|{label}|{}",
+                l.id,
+                cameras::sixty(l).is_some() as u8,
+                l.uhd as u8
+            )
         })
         .collect();
     format!("lenses:{}", list.join(";"))
@@ -331,16 +357,24 @@ fn start_direct(shared: &Shared, request: &str) {
             }
             cameras::plain(l)
         }),
-        None => lenses.iter().find(|l| l.kind == Kind::Main).and_then(cameras::sixty).inspect(|_| {
-            if shared.size() == UHD {
-                shared.set_size(SIZES[1]);
-            }
-        }),
+        None => lenses
+            .iter()
+            .find(|l| l.kind == Kind::Main)
+            .and_then(cameras::sixty)
+            .inspect(|_| {
+                if shared.size() == UHD {
+                    shared.set_size(SIZES[1]);
+                }
+            }),
     };
     match direct {
         Some(direct) => shared.start_direct(direct),
-        None if lenses.is_empty() => shared.set_fast(Fast::Failed("The phone cameras are still loading, try again in a moment".into())),
-        None if request.starts_with("lens:") => shared.set_fast(Fast::Failed("Camera not found, try again in a moment".into())),
+        None if lenses.is_empty() => shared.set_fast(Fast::Failed(
+            "The phone cameras are still loading, try again in a moment".into(),
+        )),
+        None if request.starts_with("lens:") => shared.set_fast(Fast::Failed(
+            "Camera not found, try again in a moment".into(),
+        )),
         None => shared.set_fast(Fast::Failed("This camera does not support 60 fps".into())),
     }
 }
@@ -358,13 +392,21 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
             .and_then(|d| lenses.iter().find(|l| l.id == d.camera_id && l.uhd))
             .or_else(|| lenses.iter().find(|l| l.kind == Kind::Main && l.uhd));
         match lens {
-            Some(lens) if shared.size() == UHD && direct.as_ref().is_some_and(|d| d.camera_id == lens.id && !d.high_speed) => {}
+            Some(lens)
+                if shared.size() == UHD
+                    && direct
+                        .as_ref()
+                        .is_some_and(|d| d.camera_id == lens.id && !d.high_speed) => {}
             Some(lens) => {
                 shared.set_size(UHD);
                 shared.start_direct(cameras::plain(lens));
             }
-            None if shared.usb_serial().is_none() => shared.set_fast(Fast::Failed("4K works only over a USB cable".into())),
-            None if lenses.is_empty() => shared.set_fast(Fast::Failed("The phone cameras are still loading, try again in a moment".into())),
+            None if shared.usb_serial().is_none() => {
+                shared.set_fast(Fast::Failed("4K works only over a USB cable".into()))
+            }
+            None if lenses.is_empty() => shared.set_fast(Fast::Failed(
+                "The phone cameras are still loading, try again in a moment".into(),
+            )),
             None => shared.set_fast(Fast::Failed("This phone does not offer 4K".into())),
         }
         return;
@@ -415,7 +457,18 @@ impl Session {
         if link != Link::Cable && shared.size() == UHD && !shared.fast_wanted() {
             shared.set_size(shared.base_size());
         }
-        Session { shared, id, link, cable_sent: false, fast: None, usb: None, fps: None, size: None, lenses: None, direct: None }
+        Session {
+            shared,
+            id,
+            link,
+            cable_sent: false,
+            fast: None,
+            usb: None,
+            fps: None,
+            size: None,
+            lenses: None,
+            direct: None,
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -434,7 +487,10 @@ impl Session {
         match data.first() {
             _ if busy => {}
             Some(0) => shared.push(Packet::Jpeg(data[1..].to_vec())),
-            Some(kind @ (1 | 2)) => shared.push(Packet::H264 { data: data[1..].to_vec(), key: *kind == 1 }),
+            Some(kind @ (1 | 2)) => shared.push(Packet::H264 {
+                data: data[1..].to_vec(),
+                key: *kind == 1,
+            }),
             _ => {}
         }
         true
@@ -453,7 +509,10 @@ impl Session {
                 shared.set_size(SIZES[1]);
             }
             shared.want_fast(false);
-        } else if let Some(angle) = text.strip_prefix("angle:").and_then(|a| a.parse::<u32>().ok()) {
+        } else if let Some(angle) = text
+            .strip_prefix("angle:")
+            .and_then(|a| a.parse::<u32>().ok())
+        {
             shared.set_screen_angle(angle % 360 / 90 * 90);
         } else if let Some(on) = text.strip_prefix("mic:") {
             shared.set_mic(on == "1");
@@ -465,7 +524,11 @@ impl Session {
     pub fn updates(&mut self) -> Vec<String> {
         let shared = &self.shared;
         let cable = self.link == Link::Cable;
-        let mut fast = if cable { "fast:off".into() } else { fast_message(&shared.fast()) };
+        let mut fast = if cable {
+            "fast:off".into()
+        } else {
+            fast_message(&shared.fast())
+        };
         if self.fast.is_none() && fast.starts_with("fast:err:") {
             fast = "fast:off".into();
         }
@@ -493,7 +556,11 @@ impl Session {
             out.push(format!("fps:{fps}"));
             self.fps = Some(fps);
         }
-        let lenses = if cable { "lenses:".into() } else { lenses_message(shared) };
+        let lenses = if cable {
+            "lenses:".into()
+        } else {
+            lenses_message(shared)
+        };
         if self.lenses.as_ref() != Some(&lenses) {
             out.push(lenses.clone());
             self.lenses = Some(lenses);
@@ -525,7 +592,11 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if self.link == Link::Cable && self.active() && self.shared.size() == UHD && !self.shared.fast_wanted() {
+        if self.link == Link::Cable
+            && self.active()
+            && self.shared.size() == UHD
+            && !self.shared.fast_wanted()
+        {
             self.shared.set_size(self.shared.base_size());
         }
         self.shared.disconnect(self.id);
@@ -556,7 +627,10 @@ async fn session(mut socket: WebSocket, app: App) {
             }
         }
         if !session.active() {
-            let close = CloseFrame { code: REPLACED, reason: "replaced".into() };
+            let close = CloseFrame {
+                code: REPLACED,
+                reason: "replaced".into(),
+            };
             let _ = socket.send(Message::Close(Some(close))).await;
             return;
         }
@@ -564,18 +638,33 @@ async fn session(mut socket: WebSocket, app: App) {
 }
 
 pub fn run(shared: Arc<Shared>, tls: Option<Arc<rustls::ServerConfig>>) {
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     rt.block_on(async move {
         let page = Arc::new(include_str!("phone.html").to_string());
-        let usb = router(App { shared: shared.clone(), link: Link::Usb, page: page.clone() });
-        let wifi = router(App { shared, link: Link::Wifi, page });
+        let usb = router(App {
+            shared: shared.clone(),
+            link: Link::Usb,
+            page: page.clone(),
+        });
+        let wifi = router(App {
+            shared,
+            link: Link::Wifi,
+            page,
+        });
 
         let usb_server = async {
             let addr = SocketAddr::from(([127, 0, 0, 1], crate::USB_PORT));
             let mut server = axum_server::bind(addr)
                 .acceptor(LimitAcceptor::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP))
                 .first_request_timeout(HTTP_TIMEOUT);
-            server.http_builder().http1().header_read_timeout(HTTP_TIMEOUT);
+            server
+                .http_builder()
+                .http1()
+                .header_read_timeout(HTTP_TIMEOUT);
             server
                 .http_builder()
                 .http2()
@@ -594,14 +683,20 @@ pub fn run(shared: Arc<Shared>, tls: Option<Arc<rustls::ServerConfig>>) {
             let mut server = axum_server::bind(addr)
                 .acceptor(acceptor)
                 .first_request_timeout(HTTP_TIMEOUT);
-            server.http_builder().http1().header_read_timeout(HTTP_TIMEOUT);
+            server
+                .http_builder()
+                .http1()
+                .header_read_timeout(HTTP_TIMEOUT);
             server
                 .http_builder()
                 .http2()
                 .keep_alive_interval(Some(HTTP_TIMEOUT))
                 .keep_alive_timeout(HTTP_TIMEOUT);
             if let Err(e) = server.serve(wifi.into_make_service()).await {
-                eprintln!("Wi-Fi fallback disabled, port {} is busy: {e}", crate::WIFI_PORT);
+                eprintln!(
+                    "Wi-Fi fallback disabled, port {} is busy: {e}",
+                    crate::WIFI_PORT
+                );
             }
         };
         tokio::join!(usb_server, wifi_server);
@@ -627,29 +722,117 @@ mod tests {
 
     #[test]
     fn origin_check() {
-        assert!(OriginCheck::allowed(Some("https://filiposki54.github.io"), Some("192.0.2.10:8443"), Link::Wifi));
-        assert!(OriginCheck::allowed(Some("http://localhost"), Some("localhost:8765"), Link::Usb));
-        assert!(OriginCheck::allowed(Some("http://localhost:8765"), Some("localhost:8765"), Link::Usb));
-        assert!(OriginCheck::allowed(Some("https://127.0.0.1:8443"), Some("127.0.0.1:8443"), Link::Wifi));
-        assert!(OriginCheck::allowed(Some("http://[::1]:8765"), Some("[::1]:8765"), Link::Usb));
-        assert!(OriginCheck::allowed(Some("https://192.0.2.10:8443"), Some("192.0.2.10:8443"), Link::Wifi));
+        assert!(OriginCheck::allowed(
+            Some("https://filiposki54.github.io"),
+            Some("192.0.2.10:8443"),
+            Link::Wifi
+        ));
+        assert!(OriginCheck::allowed(
+            Some("http://localhost"),
+            Some("localhost:8765"),
+            Link::Usb
+        ));
+        assert!(OriginCheck::allowed(
+            Some("http://localhost:8765"),
+            Some("localhost:8765"),
+            Link::Usb
+        ));
+        assert!(OriginCheck::allowed(
+            Some("https://127.0.0.1:8443"),
+            Some("127.0.0.1:8443"),
+            Link::Wifi
+        ));
+        assert!(OriginCheck::allowed(
+            Some("http://[::1]:8765"),
+            Some("[::1]:8765"),
+            Link::Usb
+        ));
+        assert!(OriginCheck::allowed(
+            Some("https://192.0.2.10:8443"),
+            Some("192.0.2.10:8443"),
+            Link::Wifi
+        ));
 
-        assert!(!OriginCheck::allowed(None, Some("127.0.0.1:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("null"), Some("127.0.0.1:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some(""), Some("127.0.0.1:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("https://evil.example"), Some("127.0.0.1:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("http://evil.example:8765"), Some("evil.example:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("https://evil.example:8443"), Some("evil.example:8443"), Link::Wifi));
-        assert!(!OriginCheck::allowed(Some("http://192.0.2.10:8765"), Some("192.0.2.10:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("https://filiposki54.github.io.evil.example"), Some("192.0.2.10:8443"), Link::Wifi));
-        assert!(!OriginCheck::allowed(Some("http://filiposki54.github.io"), Some("192.0.2.10:8443"), Link::Wifi));
-        assert!(!OriginCheck::allowed(Some("https://filiposki54.github.io:8443"), Some("192.0.2.10:8443"), Link::Wifi));
-        assert!(!OriginCheck::allowed(Some("http://localhost.evil.example"), Some("localhost:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("http://localhost:8765/path"), Some("localhost:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("http://user@localhost:8765"), Some("localhost:8765"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("http://192.0.2.10:8443"), Some("192.0.2.10:8443"), Link::Wifi));
-        assert!(!OriginCheck::allowed(Some("https://192.0.2.10:8443"), Some("192.0.2.10:8443"), Link::Usb));
-        assert!(!OriginCheck::allowed(Some("https://192.0.2.10:8443"), Some("192.0.2.10:8443"), Link::None));
+        assert!(!OriginCheck::allowed(
+            None,
+            Some("127.0.0.1:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("null"),
+            Some("127.0.0.1:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some(""),
+            Some("127.0.0.1:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("https://evil.example"),
+            Some("127.0.0.1:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("http://evil.example:8765"),
+            Some("evil.example:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("https://evil.example:8443"),
+            Some("evil.example:8443"),
+            Link::Wifi
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("http://192.0.2.10:8765"),
+            Some("192.0.2.10:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("https://filiposki54.github.io.evil.example"),
+            Some("192.0.2.10:8443"),
+            Link::Wifi
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("http://filiposki54.github.io"),
+            Some("192.0.2.10:8443"),
+            Link::Wifi
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("https://filiposki54.github.io:8443"),
+            Some("192.0.2.10:8443"),
+            Link::Wifi
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("http://localhost.evil.example"),
+            Some("localhost:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("http://localhost:8765/path"),
+            Some("localhost:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("http://user@localhost:8765"),
+            Some("localhost:8765"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("http://192.0.2.10:8443"),
+            Some("192.0.2.10:8443"),
+            Link::Wifi
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("https://192.0.2.10:8443"),
+            Some("192.0.2.10:8443"),
+            Link::Usb
+        ));
+        assert!(!OriginCheck::allowed(
+            Some("https://192.0.2.10:8443"),
+            Some("192.0.2.10:8443"),
+            Link::None
+        ));
     }
 
     #[test]
@@ -744,7 +927,10 @@ mod tests {
 
     #[test]
     fn http_headers_ws_auth_and_limits() {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         rt.block_on(async {
             let token = "0123456789abcdef0123456789abcdef";
             let shared = Arc::new(Shared::new(token.into(), None));
