@@ -2,10 +2,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ffmpeg_next as ffmpeg;
 use ffmpeg::format::Pixel;
 use ffmpeg::frame::Video;
 use ffmpeg::software::scaling;
+use ffmpeg_next as ffmpeg;
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
@@ -23,8 +23,15 @@ const MIN_INTERVAL: Duration = Duration::from_millis(12);
 const MAX_FRAME_DIM: usize = 4096;
 
 enum Picture {
-    Rgb { rgb: Vec<u8>, width: usize, height: usize },
-    Yuv { frame: Video, blend: Option<Video> },
+    Rgb {
+        rgb: Vec<u8>,
+        width: usize,
+        height: usize,
+    },
+    Yuv {
+        frame: Video,
+        blend: Option<Video>,
+    },
 }
 
 #[derive(Default)]
@@ -41,7 +48,10 @@ impl Slot {
 
     fn take(&self, timeout: Duration) -> Option<Picture> {
         let guard = self.picture.lock().unwrap();
-        let (mut guard, _) = self.ready.wait_timeout_while(guard, timeout, |p| p.is_none()).unwrap();
+        let (mut guard, _) = self
+            .ready
+            .wait_timeout_while(guard, timeout, |p| p.is_none())
+            .unwrap();
         guard.take()
     }
 }
@@ -54,8 +64,16 @@ fn decode_jpeg(jpeg: &[u8]) -> Result<Picture, String> {
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
     let rgb = decoder.decode().map_err(|e| format!("{e:?}"))?;
     let (width, height) = decoder.dimensions().ok_or("no dimensions")?;
-    let expected = width.checked_mul(height).and_then(|n| n.checked_mul(3)).ok_or("dimensions overflow")?;
-    if width == 0 || height == 0 || width > MAX_FRAME_DIM || height > MAX_FRAME_DIM || rgb.len() < expected {
+    let expected = width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or("dimensions overflow")?;
+    if width == 0
+        || height == 0
+        || width > MAX_FRAME_DIM
+        || height > MAX_FRAME_DIM
+        || rgb.len() < expected
+    {
         return Err("incomplete frame".into());
     }
     Ok(Picture::Rgb { rgb, width, height })
@@ -68,15 +86,21 @@ struct H264 {
 impl H264 {
     fn new(large: bool) -> Result<Self, ffmpeg::Error> {
         use ffmpeg::codec::threading::{Config, Type};
-        let codec = ffmpeg::decoder::find(ffmpeg::codec::Id::H264).ok_or(ffmpeg::Error::DecoderNotFound)?;
+        let codec =
+            ffmpeg::decoder::find(ffmpeg::codec::Id::H264).ok_or(ffmpeg::Error::DecoderNotFound)?;
         let mut context = ffmpeg::codec::context::Context::new_with_codec(codec);
         if large {
-            context.set_threading(Config { kind: Type::Frame, count: 2 });
+            context.set_threading(Config {
+                kind: Type::Frame,
+                count: 2,
+            });
         } else {
             context.set_flags(ffmpeg::codec::Flags::LOW_DELAY);
             context.set_threading(Config::kind(Type::Slice));
         }
-        Ok(H264 { decoder: context.decoder().video()? })
+        Ok(H264 {
+            decoder: context.decoder().video()?,
+        })
     }
 
     fn decode(&mut self, data: &[u8]) -> Result<Option<Video>, ffmpeg::Error> {
@@ -145,7 +169,10 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                         let now = Instant::now();
                         if now.duration_since(last_out) >= MIN_INTERVAL {
                             last_out = now;
-                            slot.put(Picture::Yuv { frame, blend: skipped.take() });
+                            slot.put(Picture::Yuv {
+                                frame,
+                                blend: skipped.take(),
+                            });
                         } else {
                             skipped = Some(frame);
                         }
@@ -168,14 +195,19 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
 }
 
 fn fit_rect(sw: usize, sh: usize, dw: usize, dh: usize) -> (usize, usize, usize, usize) {
-    let (tw, th) = if sw * dh > sh * dw { (dw, (sh * dw / sw).max(1)) } else { ((sw * dh / sh).max(1), dh) };
+    let (tw, th) = if sw * dh > sh * dw {
+        (dw, (sh * dw / sw).max(1))
+    } else {
+        ((sw * dh / sh).max(1), dh)
+    };
     let (tw, th) = (tw.min(dw), th.min(dh));
     ((dw - tw) / 2, (dh - th) / 2, tw, th)
 }
 
 fn fit_rgb(rgb: &[u8], sw: usize, sh: usize, out: &mut Frame) {
     let (dw, dh) = (out.width as usize, out.height as usize);
-    let pixel = |i: usize| (rgb[i * 3] as u32) << 16 | (rgb[i * 3 + 1] as u32) << 8 | rgb[i * 3 + 2] as u32;
+    let pixel =
+        |i: usize| (rgb[i * 3] as u32) << 16 | (rgb[i * 3 + 1] as u32) << 8 | rgb[i * 3 + 2] as u32;
     if sw == dw && sh == dh {
         for (i, p) in out.pixels.iter_mut().enumerate() {
             *p = pixel(i);
@@ -206,15 +238,28 @@ struct Renderer {
 impl Renderer {
     fn mix(&mut self, cur: &Video, prev: &Video) -> bool {
         let planar = matches!(cur.format(), Pixel::YUV420P | Pixel::YUVJ420P);
-        if !planar || prev.format() != cur.format() || prev.width() != cur.width() || prev.height() != cur.height() {
+        if !planar
+            || prev.format() != cur.format()
+            || prev.width() != cur.width()
+            || prev.height() != cur.height()
+        {
             return false;
         }
         let mixed = match &mut self.mixed {
-            Some(m) if m.format() == cur.format() && m.width() == cur.width() && m.height() == cur.height() => m,
+            Some(m)
+                if m.format() == cur.format()
+                    && m.width() == cur.width()
+                    && m.height() == cur.height() =>
+            {
+                m
+            }
             slot => slot.insert(Video::new(cur.format(), cur.width(), cur.height())),
         };
         for plane in 0..cur.planes() {
-            let (w, h) = (cur.plane_width(plane) as usize, cur.plane_height(plane) as usize);
+            let (w, h) = (
+                cur.plane_width(plane) as usize,
+                cur.plane_height(plane) as usize,
+            );
             let (sa, sb, so) = (cur.stride(plane), prev.stride(plane), mixed.stride(plane));
             let (a, b) = (cur.data(plane), prev.data(plane));
             let out = mixed.data_mut(plane);
@@ -228,15 +273,32 @@ impl Renderer {
         true
     }
 
-    fn render(&mut self, frame: &Video, blend: Option<&Video>, out: &mut Frame) -> Result<(), ffmpeg::Error> {
+    fn render(
+        &mut self,
+        frame: &Video,
+        blend: Option<&Video>,
+        out: &mut Frame,
+    ) -> Result<(), ffmpeg::Error> {
         let mixed = blend.is_some_and(|prev| self.mix(frame, prev));
-        let source = if mixed { self.mixed.as_ref().unwrap() } else { frame };
+        let source = if mixed {
+            self.mixed.as_ref().unwrap()
+        } else {
+            frame
+        };
         let (sw, sh) = (source.width(), source.height());
         let (dw, dh) = (out.width as usize, out.height as usize);
         let (ox, oy, tw, th) = fit_rect(sw as usize, sh as usize, dw, dh);
         let key = (source.format(), sw, sh, tw as u32, th as u32);
         if self.scaler.as_ref().is_none_or(|(_, k)| *k != key) {
-            let ctx = scaling::Context::get(key.0, sw, sh, Pixel::BGRZ, key.3, key.4, scaling::Flags::BILINEAR)?;
+            let ctx = scaling::Context::get(
+                key.0,
+                sw,
+                sh,
+                Pixel::BGRZ,
+                key.3,
+                key.4,
+                scaling::Flags::BILINEAR,
+            )?;
             self.scaler = Some((ctx, key));
             self.scaled = None;
             out.pixels.fill(0);
@@ -284,7 +346,11 @@ impl VideoOut {
         VideoOut {
             width,
             height,
-            frame: Frame { width, height, pixels: vec![IDLE_COLOR; (width as usize) * (height as usize)] },
+            frame: Frame {
+                width,
+                height,
+                pixels: vec![IDLE_COLOR; (width as usize) * (height as usize)],
+            },
             renderer: Renderer::default(),
             sink: Sink::new(width, height, device),
         }
@@ -323,7 +389,10 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
     let slot = Arc::new(Slot::default());
     {
         let (shared, slot) = (shared.clone(), slot.clone());
-        thread::Builder::new().name("decoder".into()).spawn(move || decode_loop(shared, slot)).unwrap();
+        thread::Builder::new()
+            .name("decoder".into())
+            .spawn(move || decode_loop(shared, slot))
+            .unwrap();
     }
 
     let noop = || {};
@@ -341,12 +410,22 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sync_size(&shared);
 
         let changed = match slot.take(IDLE_TICK) {
-            Some(Picture::Rgb { rgb, width: w, height: h }) => {
+            Some(Picture::Rgb {
+                rgb,
+                width: w,
+                height: h,
+            }) => {
                 fit_rgb(&rgb, w, h, &mut out.frame);
                 true
             }
-            Some(Picture::Yuv { frame: decoded, blend }) => {
-                match out.renderer.render(&decoded, blend.as_ref(), &mut out.frame) {
+            Some(Picture::Yuv {
+                frame: decoded,
+                blend,
+            }) => {
+                match out
+                    .renderer
+                    .render(&decoded, blend.as_ref(), &mut out.frame)
+                {
                     Ok(()) => true,
                     Err(e) => {
                         eprintln!("Could not scale the picture: {e}");
@@ -410,11 +489,19 @@ mod tests {
     #[test]
     fn fit_rgb_exact_and_scaled() {
         let rgb = vec![0x11, 0x22, 0x33, 0xaa, 0xbb, 0xcc];
-        let mut exact = Frame { width: 2, height: 1, pixels: vec![0; 2] };
+        let mut exact = Frame {
+            width: 2,
+            height: 1,
+            pixels: vec![0; 2],
+        };
         fit_rgb(&rgb, 2, 1, &mut exact);
         assert_eq!(exact.pixels, vec![0x0011_2233, 0x00aa_bbcc]);
 
-        let mut scaled = Frame { width: 2, height: 2, pixels: vec![0xffff_ffff; 4] };
+        let mut scaled = Frame {
+            width: 2,
+            height: 2,
+            pixels: vec![0xffff_ffff; 4],
+        };
         fit_rgb(&rgb, 2, 1, &mut scaled);
         assert_eq!(scaled.pixels, vec![0x0011_2233, 0x00aa_bbcc, 0, 0]);
     }
@@ -450,7 +537,10 @@ mod tests {
 
         // Same header with SOF0 dimensions set to 5000x5000 (0x1388 x 0x1388), exceeding MAX_JPEG_DIM (4096)
         let mut oversized = JPEG_1X1.to_vec();
-        let sof = oversized.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        let sof = oversized
+            .windows(2)
+            .position(|w| w == [0xff, 0xc0])
+            .unwrap();
         oversized[sof + 5..sof + 9].copy_from_slice(&[0x13, 0x88, 0x13, 0x88]);
         assert!(decode_jpeg(&oversized).is_err());
     }

@@ -16,7 +16,13 @@ pub enum Pixels {
 
 impl Pixels {
     /// In the order the camera lists them. YUY2 stays first, as before.
-    pub const ALL: [Pixels; 5] = [Pixels::Yuy2, Pixels::I420, Pixels::Nv12, Pixels::Rgb24, Pixels::Rgb32];
+    pub const ALL: [Pixels; 5] = [
+        Pixels::Yuy2,
+        Pixels::I420,
+        Pixels::Nv12,
+        Pixels::Rgb24,
+        Pixels::Rgb32,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -32,7 +38,9 @@ impl Pixels {
     pub fn compression(self) -> u32 {
         match self {
             Pixels::Rgb24 | Pixels::Rgb32 => 0,
-            other => u32::from_le_bytes(other.name().as_bytes()[..4].try_into().unwrap_or_default()),
+            other => {
+                u32::from_le_bytes(other.name().as_bytes()[..4].try_into().unwrap_or_default())
+            }
         }
     }
 
@@ -52,7 +60,8 @@ impl Pixels {
     /// Whether a picture of this size can be sent. Every format is made from a YUY2 picture,
     /// which needs whole pixel pairs, and 4:2:0 also needs whole pairs of rows.
     pub fn allows(self, width: u32, height: u32) -> bool {
-        width.is_multiple_of(2) && (height.is_multiple_of(2) || !matches!(self, Pixels::I420 | Pixels::Nv12))
+        width.is_multiple_of(2)
+            && (height.is_multiple_of(2) || !matches!(self, Pixels::I420 | Pixels::Nv12))
     }
 
     /// Bytes in one frame. RGB rows are padded to 4 bytes, as bitmaps are.
@@ -73,7 +82,8 @@ impl Pixels {
         match self {
             Pixels::Yuy2 => out[..width * height * 2].copy_from_slice(&yuy2[..width * height * 2]),
             Pixels::I420 | Pixels::Nv12 => {
-                let (luma, chroma) = out[..self.frame_size(width as u32, height as u32)].split_at_mut(width * height);
+                let (luma, chroma) = out[..self.frame_size(width as u32, height as u32)]
+                    .split_at_mut(width * height);
                 for (src, dst) in rows().zip(luma.chunks_exact_mut(width)) {
                     for (px, y) in src.as_chunks::<2>().0.iter().zip(dst) {
                         *y = px[0];
@@ -84,11 +94,17 @@ impl Pixels {
                 let averaged = chroma_rows.map(|pair| {
                     let (top, bottom) = pair.split_at(width * 2);
                     let mean = |a: u8, b: u8| (a as u16 + b as u16).div_ceil(2) as u8;
-                    top.as_chunks::<4>().0.iter().zip(bottom.as_chunks::<4>().0).map(move |(a, b)| (mean(a[1], b[1]), mean(a[3], b[3])))
+                    top.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(bottom.as_chunks::<4>().0)
+                        .map(move |(a, b)| (mean(a[1], b[1]), mean(a[3], b[3])))
                 });
                 if self == Pixels::I420 {
                     let (u_plane, v_plane) = chroma.split_at_mut(half * (height / 2));
-                    let planes = u_plane.chunks_exact_mut(half).zip(v_plane.chunks_exact_mut(half));
+                    let planes = u_plane
+                        .chunks_exact_mut(half)
+                        .zip(v_plane.chunks_exact_mut(half));
                     for (row, (us, vs)) in averaged.zip(planes) {
                         for ((u, v), (du, dv)) in row.zip(us.iter_mut().zip(vs.iter_mut())) {
                             (*du, *dv) = (u, v);
@@ -105,8 +121,14 @@ impl Pixels {
             Pixels::Rgb24 | Pixels::Rgb32 => {
                 let bpp = if self == Pixels::Rgb24 { 3 } else { 4 };
                 let stride = self.frame_size(width as u32, 1);
-                for (src, dst) in rows().zip(out[..stride * height].chunks_exact_mut(stride).rev()) {
-                    for (yuyv, rgb) in src.as_chunks::<4>().0.iter().zip(dst.chunks_exact_mut(bpp * 2)) {
+                for (src, dst) in rows().zip(out[..stride * height].chunks_exact_mut(stride).rev())
+                {
+                    for (yuyv, rgb) in src
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(dst.chunks_exact_mut(bpp * 2))
+                    {
                         let (u, v) = (yuyv[1], yuyv[3]);
                         Rgb::from_yuv(yuyv[0], u, v).write(&mut rgb[..bpp]);
                         Rgb::from_yuv(yuyv[2], u, v).write(&mut rgb[bpp..]);
@@ -133,7 +155,11 @@ impl Pixels {
             }
             Pixels::I420 => {
                 let c = (y / 2) * (w / 2) + x / 2;
-                (frame[y * w + x], frame[w * h + c], frame[w * h + (w / 2) * (h / 2) + c])
+                (
+                    frame[y * w + x],
+                    frame[w * h + c],
+                    frame[w * h + (w / 2) * (h / 2) + c],
+                )
             }
             Pixels::Nv12 => {
                 let c = w * h + (y / 2) * w + (x & !1);
@@ -152,7 +178,11 @@ impl Rgb {
         let c = 298 * (y as i32 - 16);
         let (d, e) = (u as i32 - 128, v as i32 - 128);
         let clip = |x: i32| ((x + 128) >> 8).clamp(0, 255) as u8;
-        Rgb([clip(c + 409 * e), clip(c - 100 * d - 208 * e), clip(c + 516 * d)])
+        Rgb([
+            clip(c + 409 * e),
+            clip(c - 100 * d - 208 * e),
+            clip(c + 516 * d),
+        ])
     }
 
     /// Bitmap byte order: blue, green, red, then 255 for RGB32's unused byte.
@@ -270,19 +300,45 @@ struct Font;
 impl Font {
     fn glyph(ch: u8) -> [u8; 7] {
         match ch {
-            b'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-            b'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
-            b'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-            b'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
-            b'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
-            b'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-            b'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
-            b'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-            b'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
-            b'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-            b'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-            b'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010],
-            b'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+            b'A' => [
+                0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+            ],
+            b'E' => [
+                0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+            ],
+            b'H' => [
+                0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+            ],
+            b'K' => [
+                0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
+            ],
+            b'N' => [
+                0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+            ],
+            b'O' => [
+                0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+            b'P' => [
+                0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
+            ],
+            b'R' => [
+                0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+            ],
+            b'S' => [
+                0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+            ],
+            b'T' => [
+                0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+            ],
+            b'U' => [
+                0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+            b'W' => [
+                0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010,
+            ],
+            b'Y' => [
+                0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
+            ],
             _ => [0; 7],
         }
     }
@@ -295,14 +351,23 @@ pub struct Bars;
 
 impl Bars {
     /// Y, U, V of white, red, green, blue and the grey strip.
-    pub const COLORS: [[u8; 3]; 5] =
-        [[235, 128, 128], [81, 90, 240], [145, 54, 34], [41, 240, 110], [126, 128, 128]];
+    pub const COLORS: [[u8; 3]; 5] = [
+        [235, 128, 128],
+        [81, 90, 240],
+        [145, 54, 34],
+        [41, 240, 110],
+        [126, 128, 128],
+    ];
 
     pub fn draw(width: usize, height: usize) -> Vec<u8> {
         let mut out = vec![0u8; width * height * 2];
         for (row, line) in out.chunks_exact_mut(width * 2).enumerate() {
             for (pair, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let bar = if row >= height * 3 / 4 { 4 } else { pair * 2 * 4 / width };
+                let bar = if row >= height * 3 / 4 {
+                    4
+                } else {
+                    pair * 2 * 4 / width
+                };
                 let [y, u, v] = Self::COLORS[bar];
                 *px = [y, u, y, v];
             }
@@ -321,9 +386,22 @@ impl Bars {
     pub fn check(frame: &[u8], pixels: Pixels, width: usize, height: usize) -> Result<(), String> {
         let (sw, sh) = Self::SOURCE;
         let (ax, ay, aw, ah) = Fit::area(sw, sh, width, height);
-        let expect = [[255, 255, 255], [255, 0, 0], [0, 255, 0], [0, 0, 255], [128, 128, 128]];
+        let expect = [
+            [255, 255, 255],
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [128, 128, 128],
+        ];
         let mut spots: Vec<(usize, usize, [u8; 3], &str)> = (0..4)
-            .map(|bar| (ax + aw * (2 * bar + 1) / 8, ay + ah * 3 / 8, expect[bar], ["white", "red", "green", "blue"][bar]))
+            .map(|bar| {
+                (
+                    ax + aw * (2 * bar + 1) / 8,
+                    ay + ah * 3 / 8,
+                    expect[bar],
+                    ["white", "red", "green", "blue"][bar],
+                )
+            })
             .collect();
         spots.push((ax + aw / 2, ay + ah * 7 / 8, expect[4], "grey strip"));
         if ay > 0 {
@@ -359,7 +437,9 @@ impl Placeholder {
             }
         }
         if dark * 10 < total * 7 || light * 200 < total {
-            return Err(format!("{dark} dark and {light} light of {total} pixels, not the placeholder"));
+            return Err(format!(
+                "{dark} dark and {light} light of {total} pixels, not the placeholder"
+            ));
         }
         Ok(())
     }
@@ -389,15 +469,29 @@ mod tests {
     fn bars_convert_to_every_format_with_the_right_colours_and_orientation() {
         let (w, h) = (64, 32);
         let bars = Bars::draw(w, h);
-        let expect = [[255, 255, 255], [255, 0, 0], [0, 255, 0], [0, 0, 255], [128, 128, 128]];
+        let expect = [
+            [255, 255, 255],
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [128, 128, 128],
+        ];
         for p in Pixels::ALL {
             let mut out = vec![0u8; p.frame_size(w as u32, h as u32)];
             p.convert(&bars, w, h, &mut out);
             for (bar, want) in expect.iter().enumerate() {
-                let (x, y) = if bar == 4 { (w / 2, h - 2) } else { (bar * w / 4 + 4, 4) };
+                let (x, y) = if bar == 4 {
+                    (w / 2, h - 2)
+                } else {
+                    (bar * w / 4 + 4, 4)
+                };
                 let got = p.rgb_at(&out, w, h, x, y);
                 for (g, e) in got.iter().zip(want) {
-                    assert!(g.abs_diff(*e) <= 3, "{} bar {bar}: got {got:?}, want {want:?}", p.name());
+                    assert!(
+                        g.abs_diff(*e) <= 3,
+                        "{} bar {bar}: got {got:?}, want {want:?}",
+                        p.name()
+                    );
                 }
             }
         }
@@ -405,7 +499,9 @@ mod tests {
 
     #[test]
     fn nv12_keeps_luma_and_averages_chroma_of_two_rows() {
-        let yuy2 = [10, 100, 11, 200, 12, 102, 13, 202, 20, 110, 21, 210, 22, 112, 23, 212];
+        let yuy2 = [
+            10, 100, 11, 200, 12, 102, 13, 202, 20, 110, 21, 210, 22, 112, 23, 212,
+        ];
         let mut nv12 = [0u8; 12];
         Pixels::Nv12.convert(&yuy2, 4, 2, &mut nv12);
         assert_eq!(&nv12[..8], &[10, 11, 12, 13, 20, 21, 22, 23]);
@@ -431,8 +527,16 @@ mod tests {
         let mut out = vec![0u8; 640 * 480 * 2];
         Fit::scale(&src, 1280, 720, &mut out, 640, 480);
         assert_eq!(&out[..4], &Yuy2::BLACK, "top bar is black");
-        assert_eq!(out[(100 * 640 + 8) * 2], 235, "the picture starts below the bar, white on the left");
-        assert_eq!(out[(410 * 640 + 8) * 2], 126, "the grey strip ends above the bottom bar");
+        assert_eq!(
+            out[(100 * 640 + 8) * 2],
+            235,
+            "the picture starts below the bar, white on the left"
+        );
+        assert_eq!(
+            out[(410 * 640 + 8) * 2],
+            126,
+            "the grey strip ends above the bottom bar"
+        );
         assert_eq!(&out[(470 * 640) * 2..][..4], &Yuy2::BLACK);
     }
 
@@ -453,7 +557,10 @@ mod tests {
             let bright = luma.iter().filter(|&&y| y == Placeholder::TEXT).count();
             assert!(luma.iter().all(|&y| y == 40 || y == Placeholder::TEXT));
             if w >= 160 {
-                assert!(bright > luma.len() / 100 && bright < luma.len() / 4, "{w}x{h}: {bright} text pixels");
+                assert!(
+                    bright > luma.len() / 100 && bright < luma.len() / 4,
+                    "{w}x{h}: {bright} text pixels"
+                );
             }
         }
     }
@@ -462,7 +569,13 @@ mod tests {
     fn bars_check_passes_in_every_format_and_shape_and_catches_a_flip() {
         let (sw, sh) = Bars::SOURCE;
         let src = Bars::draw(sw, sh);
-        for (w, h) in [(1280, 720), (640, 480), (320, 240), (1920, 1080), (640, 360)] {
+        for (w, h) in [
+            (1280, 720),
+            (640, 480),
+            (320, 240),
+            (1920, 1080),
+            (640, 360),
+        ] {
             let mut yuy2 = vec![0u8; w * h * 2];
             Fit::scale(&src, sw, sh, &mut yuy2, w, h);
             for p in Pixels::ALL {
@@ -485,7 +598,12 @@ mod tests {
             for p in Pixels::ALL {
                 let mut out = vec![0u8; p.frame_size(w as u32, h as u32)];
                 p.convert(&yuy2, w, h, &mut out);
-                assert_eq!(Placeholder::check(&out, p, w, h), Ok(()), "{} {w}x{h}", p.name());
+                assert_eq!(
+                    Placeholder::check(&out, p, w, h),
+                    Ok(()),
+                    "{} {w}x{h}",
+                    p.name()
+                );
                 assert!(Bars::check(&out, p, w, h).is_err());
             }
         }

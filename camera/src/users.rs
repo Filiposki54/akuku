@@ -5,11 +5,19 @@ pub struct Users(Vec<String>);
 
 impl Users {
     pub fn parse(text: &str) -> Users {
-        Users(text.split(';').filter(|s| Users::is_sid(s)).map(str::to_string).collect())
+        Users(
+            text.split(';')
+                .filter(|s| Users::is_sid(s))
+                .map(str::to_string)
+                .collect(),
+        )
     }
 
     pub fn is_sid(text: &str) -> bool {
-        text.strip_prefix("S-1-").is_some_and(|rest| rest.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        text.strip_prefix("S-1-").is_some_and(|rest| {
+            rest.split('-')
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
     }
 
     pub fn contains(&self, sid: &str) -> bool {
@@ -68,7 +76,10 @@ mod tests {
     #[test]
     fn grants_read_and_write_only_to_the_listed_users() {
         let sddl = Users::parse(A).sddl();
-        assert_eq!(sddl, format!("D:P(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;BA)(A;;GRGW;;;{A})"));
+        assert_eq!(
+            sddl,
+            format!("D:P(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;BA)(A;;GRGW;;;{A})")
+        );
         assert!(!sddl.contains(";IU)") && !sddl.contains(";WD)"));
     }
 }

@@ -48,7 +48,14 @@ struct Qr {
 impl Qr {
     fn new(url: &str) -> Option<Qr> {
         let code = qrcode::QrCode::new(url).ok()?;
-        Some(Qr { size: code.width(), dark: code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect() })
+        Some(Qr {
+            size: code.width(),
+            dark: code
+                .to_colors()
+                .into_iter()
+                .map(|c| c == qrcode::Color::Dark)
+                .collect(),
+        })
     }
 
     /// The card side at most `side` pixels that still holds whole modules.
@@ -66,7 +73,8 @@ impl AppIcon {
     const RGBA: &'static [u8] = include_bytes!("../assets/brand/icon-64.rgba");
 
     fn window() -> Icon {
-        Icon::from_rgba(Self::RGBA.to_vec(), Self::SIDE, Self::SIDE).expect("the app icon is 64x64 RGBA")
+        Icon::from_rgba(Self::RGBA.to_vec(), Self::SIDE, Self::SIDE)
+            .expect("the app icon is 64x64 RGBA")
     }
 }
 
@@ -106,12 +114,16 @@ struct App {
 }
 
 pub fn event_loop() -> EventLoop<UserEvent> {
-    EventLoop::with_user_event().build().expect("could not create the window")
+    EventLoop::with_user_event()
+        .build()
+        .expect("could not create the window")
 }
 
 pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
     let tray = Tray::start(event_loop.create_proxy());
-    event_loop.run_app(&mut App::new(shared, Some(tray))).expect("window error");
+    event_loop
+        .run_app(&mut App::new(shared, Some(tray)))
+        .expect("window error");
 }
 
 /// Scales a camera frame into the window buffer.
@@ -123,7 +135,15 @@ impl Blit {
         if (sw, sh) != (dw, dh) {
             dst.fill(INK);
         }
-        Blit::into(src, sw, sh, dst, dw, dh, &Rect::new(0.0, 0.0, dw as f32, dh as f32));
+        Blit::into(
+            src,
+            sw,
+            sh,
+            dst,
+            dw,
+            dh,
+            &Rect::new(0.0, 0.0, dw as f32, dh as f32),
+        );
     }
 
     /// The frame scaled to fit `area`, centred in it, leaving the rest of the buffer as it was.
@@ -135,7 +155,11 @@ impl Blit {
         if (sw, sh) == (dw, dh) && (ax, ay, aw, ah) == (0, 0, dw, dh) {
             return dst.copy_from_slice(src);
         }
-        let (tw, th) = if sw * ah > sh * aw { (aw, (sh * aw / sw).max(1)) } else { ((sw * ah / sh).max(1), ah) };
+        let (tw, th) = if sw * ah > sh * aw {
+            (aw, (sh * aw / sw).max(1))
+        } else {
+            ((sw * ah / sh).max(1), ah)
+        };
         let (ox, oy) = (ax + (aw - tw) / 2, ay + (ah - th) / 2);
         let xmap: Vec<usize> = (0..tw).map(|x| (x * sw / tw).min(sw - 1)).collect();
         for y in 0..th {
@@ -151,7 +175,14 @@ impl Blit {
 fn draw_qr(qr: &Qr, c: &mut Canvas, x: usize, y: usize, side: usize) {
     let side = qr.fitted(side);
     let module = side / (qr.size + 8);
-    c.round_rect(x as f32, y as f32, side as f32, side as f32, (module * 2) as f32, (WHITE, 1.0));
+    c.round_rect(
+        x as f32,
+        y as f32,
+        side as f32,
+        side as f32,
+        (module * 2) as f32,
+        (WHITE, 1.0),
+    );
     for my in 0..qr.size {
         for mx in 0..qr.size {
             if !qr.dark[my * qr.size + mx] {
@@ -194,7 +225,12 @@ impl Rect {
         let snap = |v: f32, edge: usize| v.round().clamp(0.0, edge as f32) as usize;
         let x = snap(self.x, w);
         let y = snap(self.y, h);
-        (x, y, snap(self.right(), w).saturating_sub(x), snap(self.bottom(), h).saturating_sub(y))
+        (
+            x,
+            y,
+            snap(self.right(), w).saturating_sub(x),
+            snap(self.bottom(), h).saturating_sub(y),
+        )
     }
 }
 
@@ -218,8 +254,18 @@ impl Shell {
     const WIDE_ENOUGH: f32 = 720.0;
 
     fn new(width: f32, height: f32, scale: f32) -> Shell {
-        let sidebar = if width >= Self::WIDE_ENOUGH * scale { Self::SIDEBAR * scale } else { 0.0 };
-        Shell { scale, width, height, top: (Self::HEADER + Self::STRIP) * scale, sidebar }
+        let sidebar = if width >= Self::WIDE_ENOUGH * scale {
+            Self::SIDEBAR * scale
+        } else {
+            0.0
+        };
+        Shell {
+            scale,
+            width,
+            height,
+            top: (Self::HEADER + Self::STRIP) * scale,
+            sidebar,
+        }
     }
 
     fn wide(&self) -> bool {
@@ -228,13 +274,23 @@ impl Shell {
 
     /// The dark area that holds the code card, or the picture.
     fn preview(&self) -> Rect {
-        Rect::new(0.0, self.top, self.width - self.sidebar, self.height - self.top)
+        Rect::new(
+            0.0,
+            self.top,
+            self.width - self.sidebar,
+            self.height - self.top,
+        )
     }
 
     /// The white column on the right, inside its margins.
     fn panel(&self) -> Rect {
         let pad = 24.0 * self.scale;
-        Rect::new(self.width - self.sidebar + pad, self.top + pad, self.sidebar - 2.0 * pad, self.height - self.top - 2.0 * pad)
+        Rect::new(
+            self.width - self.sidebar + pad,
+            self.top + pad,
+            self.sidebar - 2.0 * pad,
+            self.height - self.top - 2.0 * pad,
+        )
     }
 
     fn draw(&self, c: &mut Canvas) {
@@ -250,9 +306,25 @@ impl Shell {
         let jp = 18.0 * s;
         // The horizontal lockup: アクク, then AKUKU on the same baseline.
         let baseline = header / 2.0 + jp * 0.36;
-        let wide = c.text_spaced(&fonts.display, jp, text_x, baseline, (WHITE, 1.0), "アクク", 0.04 * jp);
+        let wide = c.text_spaced(
+            &fonts.display,
+            jp,
+            text_x,
+            baseline,
+            (WHITE, 1.0),
+            "アクク",
+            0.04 * jp,
+        );
         let latin = 12.0 * s;
-        c.text_spaced(&fonts.extra_bold, latin, text_x + wide + 10.0 * s, baseline, (YELLOW, 1.0), "AKUKU", 0.25 * latin);
+        c.text_spaced(
+            &fonts.extra_bold,
+            latin,
+            text_x + wide + 10.0 * s,
+            baseline,
+            (YELLOW, 1.0),
+            "AKUKU",
+            0.25 * latin,
+        );
 
         let strip = Self::STRIP * s;
         c.round_rect(0.0, header, self.width, strip, 0.0, (YELLOW, 1.0));
@@ -264,7 +336,14 @@ impl Shell {
         }
 
         if self.wide() {
-            c.round_rect(self.width - self.sidebar, self.top, self.sidebar, self.height - self.top, 0.0, (WHITE, 1.0));
+            c.round_rect(
+                self.width - self.sidebar,
+                self.top,
+                self.sidebar,
+                self.height - self.top,
+                0.0,
+                (WHITE, 1.0),
+            );
         }
     }
 
@@ -274,7 +353,13 @@ impl Shell {
         let u = size / 1024.0;
         c.round_rect(x, y, size, size, 232.0 * u, (YELLOW, 1.0));
         c.circle(x + 512.0 * u, y + 590.0 * u, 340.0 * u, (INK, 1.0));
-        c.ellipse(x + 512.0 * u, y + 300.0 * u, 480.0 * u, 150.0 * u, (YELLOW, 1.0));
+        c.ellipse(
+            x + 512.0 * u,
+            y + 300.0 * u,
+            480.0 * u,
+            150.0 * u,
+            (YELLOW, 1.0),
+        );
     }
 }
 
@@ -313,22 +398,57 @@ enum Align {
 /// Something the waiting screen draws. Everything is placed before it is drawn, so the layout
 /// can be measured first and nothing runs off a small window.
 enum Op {
-    Text { font: Font, size: f32, x: f32, y: f32, tracking: f32, color: Paint, text: String },
-    Rect { x: f32, y: f32, w: f32, h: f32, r: f32, paint: Paint },
-    Disc { x: f32, y: f32, r: f32, paint: Paint },
+    Text {
+        font: Font,
+        size: f32,
+        x: f32,
+        y: f32,
+        tracking: f32,
+        color: Paint,
+        text: String,
+    },
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        paint: Paint,
+    },
+    Disc {
+        x: f32,
+        y: f32,
+        r: f32,
+        paint: Paint,
+    },
 }
 
 impl Op {
     fn draw(&self, c: &mut Canvas, dx: f32, dy: f32) {
         match self {
-            Op::Text { font, size, x, y, tracking, color, text } => {
+            Op::Text {
+                font,
+                size,
+                x,
+                y,
+                tracking,
+                color,
+                text,
+            } => {
                 if *tracking == 0.0 {
                     c.text(font.get(), *size, x + dx, y + dy, *color, text);
                 } else {
                     c.text_spaced(font.get(), *size, x + dx, y + dy, *color, text, *tracking);
                 }
             }
-            Op::Rect { x, y, w, h, r, paint } => c.round_rect(x + dx, y + dy, *w, *h, *r, *paint),
+            Op::Rect {
+                x,
+                y,
+                w,
+                h,
+                r,
+                paint,
+            } => c.round_rect(x + dx, y + dy, *w, *h, *r, *paint),
             Op::Disc { x, y, r, paint } => c.circle(x + dx, y + dy, *r, *paint),
         }
     }
@@ -346,7 +466,13 @@ struct Board {
 
 impl Board {
     fn new(scale: f32, width: f32, dark: bool) -> Board {
-        Board { ops: Vec::new(), scale, width, dark, y: 0.0 }
+        Board {
+            ops: Vec::new(),
+            scale,
+            width,
+            dark,
+            y: 0.0,
+        }
     }
 
     fn height(&self) -> f32 {
@@ -364,11 +490,19 @@ impl Board {
     }
 
     fn muted(&self) -> Paint {
-        if self.dark { (CONCRETE, 0.66) } else { (GRAPHITE, 1.0) }
+        if self.dark {
+            (CONCRETE, 0.66)
+        } else {
+            (GRAPHITE, 1.0)
+        }
     }
 
     fn faint(&self) -> Paint {
-        if self.dark { (CONCRETE, 0.55) } else { (GRAPHITE, 1.0) }
+        if self.dark {
+            (CONCRETE, 0.55)
+        } else {
+            (GRAPHITE, 1.0)
+        }
     }
 
     fn gap(&mut self, height: f32) {
@@ -385,7 +519,15 @@ impl Board {
                 Align::Left => indent,
                 Align::Center => indent + (width - w).max(0.0) / 2.0,
             };
-            self.ops.push(Op::Text { font, size, x, y: self.y + size, tracking: 0.0, color, text });
+            self.ops.push(Op::Text {
+                font,
+                size,
+                x,
+                y: self.y + size,
+                tracking: 0.0,
+                color,
+                text,
+            });
             self.y += line;
         }
     }
@@ -411,8 +553,17 @@ impl Board {
         let s = self.scale;
         let (radius, size, note_size) = (11.0 * s, 15.0 * s, 13.0 * s);
         let center = self.y + size * 0.66;
-        let paint = if index == 0 { (YELLOW, 1.0) } else { (CONCRETE, 1.0) };
-        self.ops.push(Op::Disc { x: radius, y: center, r: radius, paint });
+        let paint = if index == 0 {
+            (YELLOW, 1.0)
+        } else {
+            (CONCRETE, 1.0)
+        };
+        self.ops.push(Op::Disc {
+            x: radius,
+            y: center,
+            r: radius,
+            paint,
+        });
         let number = (index + 1).to_string();
         let number_size = 11.5 * s;
         let number_width = Font::ExtraBold.measure(number_size, 0.0, &number);
@@ -428,7 +579,14 @@ impl Board {
         let (title_color, note_color) = (self.title(), self.muted());
         let indent = radius * 2.0 + 12.0 * s;
         self.text(Font::Bold, size, title_color, Align::Left, indent, title);
-        self.text(Font::Regular, note_size, note_color, Align::Left, indent, note);
+        self.text(
+            Font::Regular,
+            note_size,
+            note_color,
+            Align::Left,
+            indent,
+            note,
+        );
     }
 
     /// A line of the status list: a tick on a concrete disc for what works, the one red mark for
@@ -441,7 +599,12 @@ impl Board {
             Mark::Works => ((CONCRETE, 1.0), "✓", 11.0 * s, (INK, 1.0)),
             Mark::Fails => ((RED, 1.0), "!", 12.0 * s, (WHITE, 1.0)),
         };
-        self.ops.push(Op::Disc { x: radius, y: center, r: radius, paint: disc });
+        self.ops.push(Op::Disc {
+            x: radius,
+            y: center,
+            r: radius,
+            paint: disc,
+        });
         let width = Font::ExtraBold.measure(glyph_size, 0.0, glyph);
         self.ops.push(Op::Text {
             font: Font::ExtraBold,
@@ -453,7 +616,14 @@ impl Board {
             text: glyph.to_string(),
         });
         let color = self.title();
-        self.text(Font::Regular, size, color, Align::Left, 2.0 * radius + 10.0 * s, text);
+        self.text(
+            Font::Regular,
+            size,
+            color,
+            Align::Left,
+            2.0 * radius + 10.0 * s,
+            text,
+        );
     }
 
     /// A short row: a label in the left column and its text after it.
@@ -508,10 +678,28 @@ impl Board {
             // The one red of the window marks the failure itself in the list; the chip stays ink.
             Tone::Alarm => (INK, 1.0),
         };
-        let text = draw::ellipsize(Font::Bold.get(), size, text, (self.width - 2.0 * (pad + dot) - gap).max(size * 4.0));
-        let width = (2.0 * pad + 2.0 * dot + gap + Font::Bold.measure(size, 0.0, &text)).min(self.width);
-        self.ops.push(Op::Rect { x: 0.0, y: self.y, w: width, h: height, r: height / 2.0, paint: background });
-        self.ops.push(Op::Disc { x: pad + dot, y: self.y + height / 2.0, r: dot, paint: dot_paint });
+        let text = draw::ellipsize(
+            Font::Bold.get(),
+            size,
+            text,
+            (self.width - 2.0 * (pad + dot) - gap).max(size * 4.0),
+        );
+        let width =
+            (2.0 * pad + 2.0 * dot + gap + Font::Bold.measure(size, 0.0, &text)).min(self.width);
+        self.ops.push(Op::Rect {
+            x: 0.0,
+            y: self.y,
+            w: width,
+            h: height,
+            r: height / 2.0,
+            paint: background,
+        });
+        self.ops.push(Op::Disc {
+            x: pad + dot,
+            y: self.y + height / 2.0,
+            r: dot,
+            paint: dot_paint,
+        });
         self.ops.push(Op::Text {
             font: Font::Bold,
             size,
@@ -530,9 +718,21 @@ impl Board {
         let size = 13.0 * s;
         let (pad_x, pad_y) = (10.0 * s, 8.0 * s);
         let line = (size * 1.35).round();
-        let lines = draw::wrap(Font::Regular.get(), size, text, (self.width - 2.0 * pad_x).max(size * 4.0));
+        let lines = draw::wrap(
+            Font::Regular.get(),
+            size,
+            text,
+            (self.width - 2.0 * pad_x).max(size * 4.0),
+        );
         let height = lines.len() as f32 * line + 2.0 * pad_y;
-        self.ops.push(Op::Rect { x: 0.0, y: self.y, w: self.width, h: height, r: 10.0 * s, paint: (NOTICE, 1.0) });
+        self.ops.push(Op::Rect {
+            x: 0.0,
+            y: self.y,
+            w: self.width,
+            h: height,
+            r: 10.0 * s,
+            paint: (NOTICE, 1.0),
+        });
         for text in lines {
             self.ops.push(Op::Text {
                 font: Font::Regular,
@@ -574,11 +774,17 @@ struct Status {
 
 impl Status {
     fn works(text: String) -> Status {
-        Status { mark: Mark::Works, text }
+        Status {
+            mark: Mark::Works,
+            text,
+        }
     }
 
     fn fails(text: String) -> Status {
-        Status { mark: Mark::Fails, text }
+        Status {
+            mark: Mark::Fails,
+            text,
+        }
     }
 }
 
@@ -591,10 +797,26 @@ struct Detail {
 }
 
 impl Detail {
-    const FULL: Detail = Detail { captions: true, other: true, device: true };
-    const PLAIN: Detail = Detail { captions: true, other: false, device: true };
-    const SPARE: Detail = Detail { captions: true, other: false, device: false };
-    const LEAST: Detail = Detail { captions: false, other: false, device: false };
+    const FULL: Detail = Detail {
+        captions: true,
+        other: true,
+        device: true,
+    };
+    const PLAIN: Detail = Detail {
+        captions: true,
+        other: false,
+        device: true,
+    };
+    const SPARE: Detail = Detail {
+        captions: true,
+        other: false,
+        device: false,
+    };
+    const LEAST: Detail = Detail {
+        captions: false,
+        other: false,
+        device: false,
+    };
     const LADDER: [Detail; 4] = [Detail::FULL, Detail::PLAIN, Detail::SPARE, Detail::LEAST];
 }
 
@@ -619,7 +841,14 @@ impl Panel {
             }
         } else if idle.statuses.is_empty() {
             let color = top.title();
-            top.text(Font::Bold, 20.0 * scale, color, Align::Left, 0.0, &idle.title);
+            top.text(
+                Font::Bold,
+                20.0 * scale,
+                color,
+                Align::Left,
+                0.0,
+                &idle.title,
+            );
             if let Some(note) = &idle.note {
                 top.gap(10.0 * scale);
                 if idle.warn {
@@ -657,11 +886,17 @@ impl Panel {
             foot.chip(chip, tone);
             foot.gap(10.0 * scale);
         }
-        if detail.device && let Some(device) = &idle.device {
+        if detail.device
+            && let Some(device) = &idle.device
+        {
             let color = foot.muted();
             foot.text(Font::Regular, 11.5 * scale, color, Align::Left, 0.0, device);
         }
-        Panel { top, foot, gap: 24.0 * scale }
+        Panel {
+            top,
+            foot,
+            gap: 24.0 * scale,
+        }
     }
 
     fn height(&self) -> f32 {
@@ -702,20 +937,50 @@ struct Code<'a> {
 }
 
 impl<'a> Code<'a> {
-    fn new(qr: &'a Qr, scale: f32, want: f32, width: f32, captions: Option<(&str, &str)>) -> Code<'a> {
+    fn new(
+        qr: &'a Qr,
+        scale: f32,
+        want: f32,
+        width: f32,
+        captions: Option<(&str, &str)>,
+    ) -> Code<'a> {
         let caption = captions.map(|(title, note)| {
             let mut board = Board::new(scale, width, true);
             board.gap(18.0 * scale);
-            board.text(Font::Bold, 16.0 * scale, (WHITE, 1.0), Align::Center, 0.0, title);
+            board.text(
+                Font::Bold,
+                16.0 * scale,
+                (WHITE, 1.0),
+                Align::Center,
+                0.0,
+                title,
+            );
             board.gap(6.0 * scale);
-            board.text(Font::Regular, 13.0 * scale, (CONCRETE, 0.66), Align::Center, 0.0, note);
+            board.text(
+                Font::Regular,
+                13.0 * scale,
+                (CONCRETE, 0.66),
+                Align::Center,
+                0.0,
+                note,
+            );
             board
         });
-        Code { qr, side: qr.fitted(want.max(1.0) as usize) as f32, caption }
+        Code {
+            qr,
+            side: qr.fitted(want.max(1.0) as usize) as f32,
+            caption,
+        }
     }
 
     /// Fits the card and its lines into `room` pixels of height.
-    fn fitted(qr: &'a Qr, scale: f32, width: f32, room: f32, captions: Option<(&str, &str)>) -> Code<'a> {
+    fn fitted(
+        qr: &'a Qr,
+        scale: f32,
+        width: f32,
+        room: f32,
+        captions: Option<(&str, &str)>,
+    ) -> Code<'a> {
         let want = (width * 0.62).min(300.0 * scale).min(room - 130.0 * scale);
         let mut code = Code::new(qr, scale, want, width, captions);
         for _ in 0..2 {
@@ -734,7 +999,13 @@ impl<'a> Code<'a> {
 
     fn draw(&self, c: &mut Canvas, area: &Rect, y: f32) {
         let x = area.x + (area.w - self.side) / 2.0;
-        draw_qr(self.qr, c, x.max(0.0) as usize, y.max(0.0) as usize, self.side as usize);
+        draw_qr(
+            self.qr,
+            c,
+            x.max(0.0) as usize,
+            y.max(0.0) as usize,
+            self.side as usize,
+        );
         if let Some(caption) = &self.caption {
             caption.draw(c, area.x, y + self.side);
         }
@@ -760,14 +1031,24 @@ impl Fault {
     const MAX_WIDTH: f32 = 440.0;
     const MARGIN: f32 = 20.0;
 
-    fn new(label: Option<&'static str>, headline: &'static str, detail: impl Into<String>) -> Fault {
-        Fault { label, headline, detail: detail.into() }
+    fn new(
+        label: Option<&'static str>,
+        headline: &'static str,
+        detail: impl Into<String>,
+    ) -> Fault {
+        Fault {
+            label,
+            headline,
+            detail: detail.into(),
+        }
     }
 
     /// The board's width in an area `area` pixels wide: a comfortable column, narrower in a small
     /// window.
     fn width(scale: f32, area: f32) -> f32 {
-        (area - 2.0 * Self::MARGIN * scale).min(Self::MAX_WIDTH * scale).max(120.0 * scale)
+        (area - 2.0 * Self::MARGIN * scale)
+            .min(Self::MAX_WIDTH * scale)
+            .max(120.0 * scale)
     }
 
     /// The largest scale at which the board still fits `room` pixels of height.
@@ -792,7 +1073,12 @@ impl Fault {
         let mut board = Board::new(s, width - pad, false);
         let radius = 13.0 * s;
         let center = pad + radius;
-        board.ops.push(Op::Disc { x: center, y: center, r: radius, paint: (WHITE, 1.0) });
+        board.ops.push(Op::Disc {
+            x: center,
+            y: center,
+            r: radius,
+            paint: (WHITE, 1.0),
+        });
         let bang = 17.0 * s;
         let bang_width = Font::ExtraBold.measure(bang, 0.0, "!");
         board.ops.push(Op::Text {
@@ -817,7 +1103,14 @@ impl Fault {
             });
         }
         board.y = center + radius + 14.0 * s;
-        board.text(Font::Bold, 20.0 * s, (INK, 1.0), Align::Left, pad, self.headline);
+        board.text(
+            Font::Bold,
+            20.0 * s,
+            (INK, 1.0),
+            Align::Left,
+            pad,
+            self.headline,
+        );
         board.gap(6.0 * s);
         let size = 13.0 * s;
         let detail = draw::ellipsize(Font::Regular.get(), size, &self.detail, width - 2.0 * pad);
@@ -831,7 +1124,17 @@ impl Fault {
             text: detail,
         });
         board.y += (size * 1.35).round() + pad;
-        board.ops.insert(0, Op::Rect { x: 0.0, y: 0.0, w: width, h: board.y, r: 16.0 * s, paint: (YELLOW, 1.0) });
+        board.ops.insert(
+            0,
+            Op::Rect {
+                x: 0.0,
+                y: 0.0,
+                w: width,
+                h: board.y,
+                r: 16.0 * s,
+                paint: (YELLOW, 1.0),
+            },
+        );
         board
     }
 }
@@ -844,7 +1147,10 @@ struct Alert {
 
 impl Alert {
     fn new(fault: &Fault, scale: f32, width: f32) -> Alert {
-        Alert { board: fault.board(scale, width), width }
+        Alert {
+            board: fault.board(scale, width),
+            width,
+        }
     }
 
     fn height(&self) -> f32 {
@@ -882,15 +1188,24 @@ impl Idle {
         ("Pick “Akuku” in Meet", "or any other video app."),
     ];
     const OTHER: [(&'static str, &'static str); 2] = [
-        ("USB", "plug in an Android phone, the camera page opens by itself"),
+        (
+            "USB",
+            "plug in an Android phone, the camera page opens by itself",
+        ),
         ("iPhone", "turn on Personal Hotspot, then plug in a cable"),
     ];
-    const WIFI: (&'static str, &'static str) =
-        ("Scan the code with your phone.", "Same Wi-Fi network · encrypted connection");
-    const WIFI_INSTEAD: (&'static str, &'static str) =
-        ("Scan the code with your phone.", "Wi-Fi instead of the USB camera · encrypted connection");
-    const HOTSPOT: (&'static str, &'static str) =
-        ("Scan the code with the iPhone.", "Personal Hotspot · encrypted connection");
+    const WIFI: (&'static str, &'static str) = (
+        "Scan the code with your phone.",
+        "Same Wi-Fi network · encrypted connection",
+    );
+    const WIFI_INSTEAD: (&'static str, &'static str) = (
+        "Scan the code with your phone.",
+        "Wi-Fi instead of the USB camera · encrypted connection",
+    );
+    const HOTSPOT: (&'static str, &'static str) = (
+        "Scan the code with the iPhone.",
+        "Personal Hotspot · encrypted connection",
+    );
     const WAITING: &'static str = "Waiting for the phone…";
     const USB_UNAVAILABLE: &'static str = "USB camera unavailable";
     const NO_CAMERA: &'static str = "No system camera";
@@ -939,20 +1254,43 @@ impl<'a> Stack<'a> {
         });
         // The code is what the person acts on, so it keeps its place and the board sits above it;
         // when the board has eaten the room, a code too small to scan is worse than none.
-        let left = room - alert.as_ref().map_or(0.0, |alert| alert.height() + Self::GAP * scale);
+        let left = room
+            - alert
+                .as_ref()
+                .map_or(0.0, |alert| alert.height() + Self::GAP * scale);
         let code = qr
             .filter(|_| left >= 200.0 * scale)
             .map(|qr| Code::fitted(qr, scale, area.w, left, idle.scan));
-        Stack { scale, alert, code, panel: None }
+        Stack {
+            scale,
+            alert,
+            code,
+            panel: None,
+        }
     }
 
     /// Everything on the dark area of a window too narrow for a sidebar.
-    fn narrow(idle: &Idle, qr: Option<&'a Qr>, scale: f32, width: f32, detail: Detail, room: f32) -> Stack<'a> {
-        let alert = idle.fault.as_ref().map(|fault| Alert::new(fault, scale, Fault::width(scale, width)));
+    fn narrow(
+        idle: &Idle,
+        qr: Option<&'a Qr>,
+        scale: f32,
+        width: f32,
+        detail: Detail,
+        room: f32,
+    ) -> Stack<'a> {
+        let alert = idle
+            .fault
+            .as_ref()
+            .map(|fault| Alert::new(fault, scale, Fault::width(scale, width)));
         let card = (width * 0.62).min(220.0 * scale);
         let scan = detail.captions.then_some(idle.scan).flatten();
         let code = qr.map(|qr| Code::new(qr, scale, card, width, scan));
-        let mut stack = Stack { scale, alert, code, panel: Some(Panel::new(idle, scale, true, width, detail)) };
+        let mut stack = Stack {
+            scale,
+            alert,
+            code,
+            panel: Some(Panel::new(idle, scale, true, width, detail)),
+        };
         // Beside a failure the board and the status keep the room: a code shrunk until it cannot
         // be scanned helps nobody, and the window can be made bigger.
         if idle.fault.is_some() && stack.height() > room {
@@ -1006,8 +1344,14 @@ impl Technical {
     fn resolution(info: &str) -> Option<String> {
         let chars: Vec<char> = info.chars().collect();
         for (cross, _) in chars.iter().enumerate().filter(|(_, c)| **c == '×') {
-            let left = chars[..cross].iter().rposition(|c| !c.is_ascii_digit()).map_or(0, |i| i + 1);
-            let right = chars[cross + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+            let left = chars[..cross]
+                .iter()
+                .rposition(|c| !c.is_ascii_digit())
+                .map_or(0, |i| i + 1);
+            let right = chars[cross + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
             if cross - left >= 2 && right >= 2 {
                 return Some(chars[left..cross + 1 + right].iter().collect());
             }
@@ -1029,7 +1373,15 @@ impl Live {
     /// The window with the picture in it: the cached chrome, the picture fitted into the preview
     /// area, then the two pills. The chrome is kept between frames, because rasterising the
     /// sidebar costs far more than copying it.
-    fn draw(&self, c: &mut Canvas, scale: f32, shell: &Shell, frame: &Frame, chrome: &mut Option<Chrome>, technical: &str) {
+    fn draw(
+        &self,
+        c: &mut Canvas,
+        scale: f32,
+        shell: &Shell,
+        frame: &Frame,
+        chrome: &mut Option<Chrome>,
+        technical: &str,
+    ) {
         let key = Chrome::key(shell, scale, self);
         if chrome.as_ref().is_none_or(|cached| !cached.matches(&key)) {
             *chrome = Some(Chrome::new(shell, scale, self, &key));
@@ -1038,7 +1390,15 @@ impl Live {
             c.buf.copy_from_slice(&cached.pixels);
         }
         let preview = shell.preview();
-        Blit::into(&frame.pixels, frame.width as usize, frame.height as usize, c.buf, c.w, c.h, &preview);
+        Blit::into(
+            &frame.pixels,
+            frame.width as usize,
+            frame.height as usize,
+            c.buf,
+            c.w,
+            c.h,
+            &preview,
+        );
         Pills::draw(c, &preview, scale, technical, 1.0);
     }
 
@@ -1058,7 +1418,14 @@ impl Live {
     /// for all of it first drops the hint, then shrinks what is left.
     fn sidebar(&self, c: &mut Canvas, panel: &Rect, scale: f32) {
         let mut hint = Board::new(scale, panel.w, false);
-        hint.text(Font::Regular, 11.5 * scale, (GRAPHITE, 1.0), Align::Left, 0.0, Live::HINT);
+        hint.text(
+            Font::Regular,
+            11.5 * scale,
+            (GRAPHITE, 1.0),
+            Align::Left,
+            0.0,
+            Live::HINT,
+        );
         let top = self.board(scale, panel.w);
         if top.height() + hint.height() <= panel.h {
             top.draw(c, panel.x, panel.y);
@@ -1094,7 +1461,14 @@ impl Live {
         });
         board.y += (size * 1.12).round();
         board.gap(10.0 * scale);
-        board.text(Font::Bold, 19.0 * scale, (INK, 1.0), Align::Left, 0.0, Live::HEADLINE);
+        board.text(
+            Font::Bold,
+            19.0 * scale,
+            (INK, 1.0),
+            Align::Left,
+            0.0,
+            Live::HEADLINE,
+        );
         board.gap(30.0 * scale);
         for (i, (label, value)) in self.rows.iter().enumerate() {
             if i > 0 {
@@ -1122,10 +1496,17 @@ impl Chrome {
     fn new(shell: &Shell, scale: f32, live: &Live, key: &str) -> Chrome {
         let (w, h) = (shell.width as usize, shell.height as usize);
         let mut pixels = vec![INK; w * h];
-        let mut canvas = Canvas { buf: &mut pixels, w, h };
+        let mut canvas = Canvas {
+            buf: &mut pixels,
+            w,
+            h,
+        };
         shell.draw(&mut canvas);
         live.sidebar(&mut canvas, &shell.panel(), scale);
-        Chrome { key: key.to_string(), pixels }
+        Chrome {
+            key: key.to_string(),
+            pixels,
+        }
     }
 
     fn matches(&self, key: &str) -> bool {
@@ -1151,7 +1532,15 @@ impl Pills {
         let mid = y + height / 2.0;
         c.round_rect(x, y, width, height, height / 2.0, (RED, alpha));
         c.circle(x + pad + dot, mid, dot, (WHITE, alpha));
-        c.text_spaced(&fonts.extra_bold, size, x + pad + 2.0 * dot + gap, mid + size * 0.36, (WHITE, alpha), "LIVE", tracking);
+        c.text_spaced(
+            &fonts.extra_bold,
+            size,
+            x + pad + 2.0 * dot + gap,
+            mid + size * 0.36,
+            (WHITE, alpha),
+            "LIVE",
+            tracking,
+        );
 
         // Then the only numbers the app really knows, in DM Mono.
         if technical.is_empty() {
@@ -1166,7 +1555,14 @@ impl Pills {
         let text = draw::ellipsize(&fonts.mono, size, technical, room);
         let pill = 2.0 * pad + draw::measure(&fonts.mono, size, &text);
         c.round_rect(text_x, y, pill, height, height / 2.0, (PILL, 0.78 * alpha));
-        c.text(&fonts.mono, size, text_x + pad, mid + size * 0.36, (WHITE, alpha), &text);
+        c.text(
+            &fonts.mono,
+            size,
+            text_x + pad,
+            mid + size * 0.36,
+            (WHITE, alpha),
+            &text,
+        );
     }
 }
 
@@ -1199,7 +1595,10 @@ impl App {
     }
 
     fn sync_iphone(&mut self) {
-        let url = self.shared.iphone_url().filter(|_| self.shared.usb() != UsbState::Ready);
+        let url = self
+            .shared
+            .iphone_url()
+            .filter(|_| self.shared.usb() != UsbState::Ready);
         if url.as_deref() != self.iphone.as_ref().map(|(u, _)| u.as_str()) {
             self.iphone = url.and_then(|u| Qr::new(&u).map(|qr| (u, qr)));
         }
@@ -1218,7 +1617,9 @@ impl App {
 
     fn open(&mut self, event_loop: &ActiveEventLoop) {
         let p = &self.placement;
-        let mut attrs = Window::default_attributes().with_title("Akuku").with_window_icon(Some(AppIcon::window()));
+        let mut attrs = Window::default_attributes()
+            .with_title("Akuku")
+            .with_window_icon(Some(AppIcon::window()));
         attrs = match p.size {
             Some(size) => attrs.with_inner_size(size),
             None => attrs.with_inner_size(LogicalSize::new(960.0, 540.0)),
@@ -1231,7 +1632,11 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         let attrs = attrs.with_name("akuku", "akuku");
-        let window = Rc::new(event_loop.create_window(attrs).expect("could not open the window"));
+        let window = Rc::new(
+            event_loop
+                .create_window(attrs)
+                .expect("could not open the window"),
+        );
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer");
         self.window = Some((window, surface));
@@ -1280,7 +1685,9 @@ impl App {
             (_, Link::Usb, true) => "Akuku — USB".to_string(),
             (_, Link::Wifi, true) => "Akuku — Wi-Fi".to_string(),
             (_, Link::Cable, true) => "Akuku — iPhone cable".to_string(),
-            _ if self.iphone.is_some() => "Akuku — iPhone hotspot: scan the code with the iPhone".into(),
+            _ if self.iphone.is_some() => {
+                "Akuku — iPhone hotspot: scan the code with the iPhone".into()
+            }
             _ => match s.usb() {
                 UsbState::NoDebugging => {
                     "Akuku — phone plugged in: enable USB debugging in Developer options".into()
@@ -1320,7 +1727,11 @@ impl App {
                     Status::works(format!("Phone connected · {}", Idle::path(s.link()))),
                     Status::fails(format!("USB camera unavailable: {e}")),
                 ];
-                idle.fault = Some(Fault::new(Some(Fault::OTHER_PLATFORM), Fault::USB_HEADLINE, e.clone()));
+                idle.fault = Some(Fault::new(
+                    Some(Fault::OTHER_PLATFORM),
+                    Fault::USB_HEADLINE,
+                    e.clone(),
+                ));
                 idle.scan = Some(Idle::WIFI_INSTEAD);
                 idle.chip = Some((Idle::USB_UNAVAILABLE, Tone::Alarm));
             }
@@ -1377,8 +1788,15 @@ impl App {
     #[cfg(target_os = "linux")]
     fn camera_title(&self) -> Option<String> {
         let dev = self.shared.camera_device()?;
-        let sys = format!("/sys/class/video4linux/{}/name", dev.trim_start_matches("/dev/"));
-        Some(std::fs::read_to_string(sys).map(|n| n.trim().to_string()).unwrap_or_else(|_| "Akuku".into()))
+        let sys = format!(
+            "/sys/class/video4linux/{}/name",
+            dev.trim_start_matches("/dev/")
+        );
+        Some(
+            std::fs::read_to_string(sys)
+                .map(|n| n.trim().to_string())
+                .unwrap_or_else(|_| "Akuku".into()),
+        )
     }
 
     #[cfg(windows)]
@@ -1399,7 +1817,9 @@ impl App {
             _ => None,
         };
         #[cfg(windows)]
-        return self.camera_title().map(|name| format!("Camera “{name}” · F for full screen"));
+        return self
+            .camera_title()
+            .map(|name| format!("Camera “{name}” · F for full screen"));
         #[cfg(not(any(target_os = "linux", windows)))]
         Some("F for full screen".into())
     }
@@ -1445,7 +1865,12 @@ impl App {
     /// phone names one, and the frame rate. Nothing measures latency, so nothing draws it.
     fn technical_line(&self) -> String {
         let fps = self.shared.fps();
-        match self.shared.camera().as_deref().and_then(Technical::resolution) {
+        match self
+            .shared
+            .camera()
+            .as_deref()
+            .and_then(Technical::resolution)
+        {
             Some(size) => format!("{size} · {fps} fps"),
             None => format!("{fps} fps"),
         }
@@ -1457,29 +1882,48 @@ impl App {
         let banner = self.shared.update().map(|v| UpdateCheck::banner(&v));
         let live = frame.is_some().then(|| self.live());
         let technical = live.as_ref().map(|_| self.technical_line());
-        let Some((window, surface)) = self.window.as_mut() else { return };
+        let Some((window, surface)) = self.window.as_mut() else {
+            return;
+        };
         let size = window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
+            return;
+        };
         let scale = window.scale_factor() as f32;
         let fullscreen = window.fullscreen().is_some();
         if surface.resize(w, h).is_err() {
             return;
         }
-        let Ok(mut buffer) = surface.buffer_mut() else { return };
+        let Ok(mut buffer) = surface.buffer_mut() else {
+            return;
+        };
         let (dw, dh) = (size.width as usize, size.height as usize);
-        let mut canvas = Canvas { buf: &mut buffer, w: dw, h: dh };
+        let mut canvas = Canvas {
+            buf: &mut buffer,
+            w: dw,
+            h: dh,
+        };
         let shell = Shell::new(dw as f32, dh as f32, scale);
         let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
         match (&frame, &live, &technical) {
             // Full screen, or a window too narrow for a sidebar: the picture takes everything it
             // can and the pills fade away once the mouse and the keys rest.
             (Some(f), _, Some(technical)) if fullscreen || !shell.wide() => {
-                Blit::fill(&f.pixels, f.width as usize, f.height as usize, canvas.buf, dw, dh);
+                Blit::fill(
+                    &f.pixels,
+                    f.width as usize,
+                    f.height as usize,
+                    canvas.buf,
+                    dw,
+                    dh,
+                );
                 if *technical != self.overlay_key {
                     self.overlay_key.clone_from(technical);
                     self.activity = Instant::now();
                 }
-                let fade = 1.0 - (self.activity.elapsed().as_secs_f32() - OVERLAY_TIME.as_secs_f32()) / OVERLAY_FADE;
+                let fade = 1.0
+                    - (self.activity.elapsed().as_secs_f32() - OVERLAY_TIME.as_secs_f32())
+                        / OVERLAY_FADE;
                 Pills::draw(&mut canvas, &whole, scale, technical, fade.clamp(0.0, 1.0));
             }
             (Some(f), Some(live), Some(technical)) => {
@@ -1530,7 +1974,14 @@ fn draw_banner(c: &mut Canvas, area: &Rect, scale: f32, text: &str) -> f32 {
     c.round_rect(x, y, width, height, height / 2.0, (CONCRETE, 1.0));
     c.circle(x + pad + dot, y + height / 2.0, dot, (YELLOW, 1.0));
     let baseline = y + height / 2.0 + size * 0.36;
-    c.text(&fonts.regular, size, x + pad + 2.0 * dot + 10.0 * scale, baseline, (INK, 1.0), &text);
+    c.text(
+        &fonts.regular,
+        size,
+        x + pad + 2.0 * dot + 10.0 * scale,
+        baseline,
+        (INK, 1.0),
+        &text,
+    );
     height + 2.0 * edge
 }
 
@@ -1544,9 +1995,18 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
     if shell.wide() {
         let panel = shell.panel();
         let fitting = Panel::fitted(idle, scale, false, panel.w, panel.h, Detail::FULL);
-        Panel::new(idle, fitting, false, panel.w, Detail::FULL).draw_pinned(c, panel.x, panel.y, panel.bottom());
+        Panel::new(idle, fitting, false, panel.w, Detail::FULL).draw_pinned(
+            c,
+            panel.x,
+            panel.y,
+            panel.bottom(),
+        );
         let stack = Stack::preview(idle, qr, scale, &preview, room);
-        stack.draw(c, &preview, preview.y + ((room - stack.height()) / 2.0).max(0.0));
+        stack.draw(
+            c,
+            &preview,
+            preview.y + ((room - stack.height()) / 2.0).max(0.0),
+        );
         return;
     }
 
@@ -1554,7 +2014,9 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
     // that still fits when shrunk to a readable size wins; only below that does it shrink more.
     const FLOOR: f32 = 0.65;
     let margin = 20.0 * scale;
-    let width = (shell.width - 2.0 * margin).min(520.0 * scale).max(160.0 * scale);
+    let width = (shell.width - 2.0 * margin)
+        .min(520.0 * scale)
+        .max(160.0 * scale);
     let column = Rect::new((shell.width - width) / 2.0, preview.y, width, room);
     let mut detail = Detail::LEAST;
     for step in Detail::LADDER {
@@ -1572,7 +2034,11 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
         fitting *= (room / needed).min(0.99);
     }
     let stack = Stack::narrow(idle, qr, fitting, width, detail, room);
-    stack.draw(c, &column, preview.y + ((room - stack.height()) / 2.0).max(0.0));
+    stack.draw(
+        c,
+        &column,
+        preview.y + ((room - stack.height()) / 2.0).max(0.0),
+    );
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -1590,7 +2056,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(1)));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(
+            Instant::now() + Duration::from_secs(1),
+        ));
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: winit::event::StartCause) {
@@ -1611,11 +2079,23 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::KeyboardInput {
-                event: KeyEvent { logical_key, state: ElementState::Pressed, repeat: false, .. },
+                event:
+                    KeyEvent {
+                        logical_key,
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
                 ..
             } => {
-                if let (true, Some((window, _))) = (App::toggles_full_screen(&logical_key), &self.window) {
-                    let next = if window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) };
+                if let (true, Some((window, _))) =
+                    (App::toggles_full_screen(&logical_key), &self.window)
+                {
+                    let next = if window.fullscreen().is_some() {
+                        None
+                    } else {
+                        Some(Fullscreen::Borderless(None))
+                    };
                     window.set_fullscreen(next);
                 }
             }
@@ -1631,7 +2111,10 @@ mod tests {
     /// Whether the system has a name for this camera, which is what the device line would show.
     #[cfg(target_os = "linux")]
     fn named(device: &str) -> bool {
-        let sys = format!("/sys/class/video4linux/{}/name", device.trim_start_matches("/dev/"));
+        let sys = format!(
+            "/sys/class/video4linux/{}/name",
+            device.trim_start_matches("/dev/")
+        );
         std::path::Path::new(&sys).exists()
     }
 
@@ -1646,7 +2129,10 @@ mod tests {
 
     #[test]
     fn app_icon_is_64_square_rgba_with_transparent_corners() {
-        assert_eq!(AppIcon::RGBA.len(), (AppIcon::SIDE * AppIcon::SIDE * 4) as usize);
+        assert_eq!(
+            AppIcon::RGBA.len(),
+            (AppIcon::SIDE * AppIcon::SIDE * 4) as usize
+        );
         AppIcon::window();
         let side = AppIcon::SIDE as usize;
         for i in [0, side - 1, (side - 1) * side, side * side - 1] {
@@ -1657,7 +2143,9 @@ mod tests {
     #[test]
     #[ignore]
     fn screenshots() {
-        let Ok(dir) = std::env::var("AKUKU_SCREENSHOTS") else { return };
+        let Ok(dir) = std::env::var("AKUKU_SCREENSHOTS") else {
+            return;
+        };
         let save = |name: &str, buf: &[u32], w: usize, h: usize| {
             let mut ppm = format!("P6 {w} {h} 255\n").into_bytes();
             for p in buf {
@@ -1665,7 +2153,10 @@ mod tests {
             }
             std::fs::write(format!("{dir}/{name}.ppm"), ppm).unwrap();
         };
-        let shared = Arc::new(Shared::new("code".into(), Some("https://192.168.1.20:8443/#t=0123456789abcdef".into())));
+        let shared = Arc::new(Shared::new(
+            "code".into(),
+            Some("https://192.0.2.20:8443/#t=example-token".into()),
+        ));
         // A camera path the system has no name for, so the line under the code reads “Akuku” and
         // no machine's camera name reaches a screenshot.
         #[cfg(target_os = "linux")]
@@ -1679,7 +2170,17 @@ mod tests {
         let shot = |app: &App, banner: Option<&str>, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
             let qr = app.iphone.as_ref().map(|(_, qr)| qr).or(app.qr.as_ref());
-            draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, qr, &app.idle(), banner);
+            draw_idle(
+                &mut Canvas {
+                    buf: &mut buf,
+                    w,
+                    h,
+                },
+                1.0,
+                qr,
+                &app.idle(),
+                banner,
+            );
             buf
         };
         for (name, usb, w, h) in [
@@ -1696,13 +2197,19 @@ mod tests {
         }
         shared.set_usb(UsbState::Absent, None);
         let banner = UpdateCheck::banner("0.6.0");
-        for (name, w, h) in [("update-wide", 960, 540), ("update-tall", 917, 1032), ("update-small", 480, 360)] {
+        for (name, w, h) in [
+            ("update-wide", 960, 540),
+            ("update-tall", 917, 1032),
+            ("update-small", 480, 360),
+        ] {
             save(name, &shot(&app, Some(&banner), w, h), w, h);
         }
         // The two failures the window really sees: the USB camera not starting, and no system
         // camera to hand the picture to.
         let session = shared.connect(Link::Usb);
-        shared.set_fast(Fast::Failed("scrcpy: could not start the server on the phone".into()));
+        shared.set_fast(Fast::Failed(
+            "scrcpy: could not start the server on the phone".into(),
+        ));
         for (name, w, h) in [("error-fast", 960, 540), ("error-fast-small", 480, 360)] {
             save(name, &shot(&app, None, w, h), w, h);
         }
@@ -1711,13 +2218,18 @@ mod tests {
         #[cfg(target_os = "linux")]
         {
             shared.set_camera_device(None);
-            for (name, w, h) in [("error-no-camera", 960, 540), ("error-no-camera-small", 480, 360)] {
+            for (name, w, h) in [
+                ("error-no-camera", 960, 540),
+                ("error-no-camera-small", 480, 360),
+            ] {
                 save(name, &shot(&app, None, w, h), w, h);
             }
             shared.set_camera_device(Some(device));
         }
         shared.set_usb(UsbState::Absent, None);
-        shared.set_iphone_url(Some("https://filiposki54.github.io/akuku/cam/#t=code&d=hotspot".into()));
+        shared.set_iphone_url(Some(
+            "https://filiposki54.github.io/akuku/cam/#t=code&d=hotspot".into(),
+        ));
         app.sync_iphone();
         let (w, h) = (960, 540);
         save("iphone-hotspot", &shot(&app, None, w, h), w, h);
@@ -1742,31 +2254,90 @@ mod tests {
         let mut buf = vec![INK; w * h];
         let shell = Shell::new(w as f32, h as f32, 1.0);
         let live = app.live();
-        live.draw(&mut Canvas { buf: &mut buf, w, h }, 1.0, &shell, &frame, &mut app.chrome, &technical);
+        live.draw(
+            &mut Canvas {
+                buf: &mut buf,
+                w,
+                h,
+            },
+            1.0,
+            &shell,
+            &frame,
+            &mut app.chrome,
+            &technical,
+        );
         save("live-wide", &buf, w, h);
 
         let mut buf = vec![INK; w * h];
-        Blit::fill(&frame.pixels, frame.width as usize, frame.height as usize, &mut buf, w, h);
-        Pills::draw(&mut Canvas { buf: &mut buf, w, h }, &Rect::new(0.0, 0.0, w as f32, h as f32), 1.0, &technical, 1.0);
+        Blit::fill(
+            &frame.pixels,
+            frame.width as usize,
+            frame.height as usize,
+            &mut buf,
+            w,
+            h,
+        );
+        Pills::draw(
+            &mut Canvas {
+                buf: &mut buf,
+                w,
+                h,
+            },
+            &Rect::new(0.0, 0.0, w as f32, h as f32),
+            1.0,
+            &technical,
+            1.0,
+        );
         save("live-full", &buf, w, h);
 
         let (w, h) = (760, 300);
         let mut buf = vec![INK; w * h];
         let shell = Shell::new(w as f32, h as f32, 1.0);
-        live.draw(&mut Canvas { buf: &mut buf, w, h }, 1.0, &shell, &frame, &mut app.chrome, &technical);
+        live.draw(
+            &mut Canvas {
+                buf: &mut buf,
+                w,
+                h,
+            },
+            1.0,
+            &shell,
+            &frame,
+            &mut app.chrome,
+            &technical,
+        );
         save("live-short", &buf, w, h);
 
         let (w, h) = (480, 360);
         let mut buf = vec![INK; w * h];
-        Blit::fill(&frame.pixels, frame.width as usize, frame.height as usize, &mut buf, w, h);
-        Pills::draw(&mut Canvas { buf: &mut buf, w, h }, &Rect::new(0.0, 0.0, w as f32, h as f32), 1.0, &technical, 1.0);
+        Blit::fill(
+            &frame.pixels,
+            frame.width as usize,
+            frame.height as usize,
+            &mut buf,
+            w,
+            h,
+        );
+        Pills::draw(
+            &mut Canvas {
+                buf: &mut buf,
+                w,
+                h,
+            },
+            &Rect::new(0.0, 0.0, w as f32, h as f32),
+            1.0,
+            &technical,
+            1.0,
+        );
         save("live-narrow", &buf, w, h);
     }
 
     #[test]
     fn idle_screens_draw_the_code_at_every_size() {
         // The same window without a pairing link draws no code, so the difference is the code.
-        let shared = Arc::new(Shared::new("code".into(), Some("https://akuku.test/#t=code".into())));
+        let shared = Arc::new(Shared::new(
+            "code".into(),
+            Some("https://akuku.test/#t=code".into()),
+        ));
         let bare = Arc::new(Shared::new("code".into(), None));
         // With a virtual camera; without one the window shows that failure, which narrow windows draw instead of the code.
         #[cfg(any(target_os = "linux", windows))]
@@ -1776,24 +2347,54 @@ mod tests {
         let (app, no_link) = (App::new(shared.clone(), None), App::new(bare.clone(), None));
         let banner = UpdateCheck::banner("0.6.0");
         // A QR code is rows of white and ink modules: count white-to-ink edges. A blank card adds two per row.
-        let edges = |buf: &[u32]| buf.windows(2).filter(|p| p[0] == WHITE && p[1] == INK).count();
-        for usb in [UsbState::Absent, UsbState::Ready, UsbState::NoDebugging, UsbState::Unauthorized] {
+        let edges = |buf: &[u32]| {
+            buf.windows(2)
+                .filter(|p| p[0] == WHITE && p[1] == INK)
+                .count()
+        };
+        for usb in [
+            UsbState::Absent,
+            UsbState::Ready,
+            UsbState::NoDebugging,
+            UsbState::Unauthorized,
+        ] {
             shared.set_usb(usb, None);
             bare.set_usb(usb, None);
             for (w, h) in [(960, 540), (917, 1032), (700, 620), (480, 360), (320, 240)] {
                 // Known gap: at 320 x 240 the update banner leaves no room for the code.
-                let banners: &[Option<&str>] = if w < 480 { &[None] } else { &[None, Some(banner.as_str())] };
+                let banners: &[Option<&str>] = if w < 480 {
+                    &[None]
+                } else {
+                    &[None, Some(banner.as_str())]
+                };
                 for &banner in banners {
                     let draw = |app: &App| {
                         let mut buf = vec![INK; w * h];
-                        draw_idle(&mut Canvas { buf: &mut buf, w, h }, 1.0, app.qr.as_ref(), &app.idle(), banner);
+                        draw_idle(
+                            &mut Canvas {
+                                buf: &mut buf,
+                                w,
+                                h,
+                            },
+                            1.0,
+                            app.qr.as_ref(),
+                            &app.idle(),
+                            banner,
+                        );
                         buf
                     };
                     let with = draw(&app);
                     // Measured: the smallest real code adds 372 edges, a card with no modules at most 261.
                     let code = edges(&with).saturating_sub(edges(&draw(&no_link)));
-                    assert!(code > 320, "{usb:?} {w}x{h} banner {}: no QR code drawn ({code} module edges)", banner.is_some());
-                    assert!(with.contains(&YELLOW), "{usb:?} {w}x{h}: no platform-tile strip");
+                    assert!(
+                        code > 320,
+                        "{usb:?} {w}x{h} banner {}: no QR code drawn ({code} module edges)",
+                        banner.is_some()
+                    );
+                    assert!(
+                        with.contains(&YELLOW),
+                        "{usb:?} {w}x{h}: no platform-tile strip"
+                    );
                 }
             }
         }
@@ -1801,7 +2402,10 @@ mod tests {
 
     #[test]
     fn shows_only_the_failures_it_can_see() {
-        let shared = Arc::new(Shared::new("code".into(), Some("https://akuku.test/#t=code".into())));
+        let shared = Arc::new(Shared::new(
+            "code".into(),
+            Some("https://akuku.test/#t=code".into()),
+        ));
         #[cfg(any(target_os = "linux", windows))]
         shared.set_camera_device(Some("/dev/video10".into()));
         let app = App::new(shared.clone(), None);
@@ -1845,7 +2449,11 @@ mod tests {
         Blit::into(&src, 8, 4, &mut buf, dw, dh, &Rect::new(4.0, 2.0, 8.0, 6.0));
         assert_eq!(buf[3 * dw + 4], 0xff_00_00);
         assert_eq!(buf[6 * dw + 11], 0xff_00_00);
-        assert_eq!(buf[2 * dw + 4], 0, "the bar above the picture stays untouched");
+        assert_eq!(
+            buf[2 * dw + 4],
+            0,
+            "the bar above the picture stays untouched"
+        );
         assert_eq!(buf[7 * dw + 4], 0, "and so does the bar below it");
         assert_eq!(buf[3 * dw + 3], 0, "nothing spills left of the area");
         assert_eq!(buf[3 * dw + 12], 0, "nor right of it");
@@ -1854,8 +2462,14 @@ mod tests {
 
     #[test]
     fn reads_the_resolution_from_the_camera_text() {
-        assert_eq!(Technical::resolution("back camera 1920×1080 · H.264"), Some("1920×1080".into()));
-        assert_eq!(Technical::resolution("front camera 640×480"), Some("640×480".into()));
+        assert_eq!(
+            Technical::resolution("back camera 1920×1080 · H.264"),
+            Some("1920×1080".into())
+        );
+        assert_eq!(
+            Technical::resolution("front camera 640×480"),
+            Some("640×480".into())
+        );
         assert_eq!(Technical::resolution("camera × broken"), None);
         assert_eq!(Technical::resolution("Akuku"), None);
     }

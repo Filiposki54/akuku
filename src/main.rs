@@ -53,7 +53,9 @@ impl Config {
         {
             return None;
         }
-        w.checked_mul(h)?.checked_mul(4).and_then(|n| usize::try_from(n).ok())?;
+        w.checked_mul(h)?
+            .checked_mul(4)
+            .and_then(|n| usize::try_from(n).ok())?;
         Some((w, h))
     }
 }
@@ -116,7 +118,13 @@ fn parse_args() -> Config {
             }
             #[cfg(target_os = "linux")]
             "--device" => cfg.device = Some(args.next().unwrap_or_else(|| usage())),
-            "--ip" => cfg.ip = Some(args.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| usage())),
+            "--ip" => {
+                cfg.ip = Some(
+                    args.next()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or_else(|| usage()),
+                )
+            }
             #[cfg(target_os = "linux")]
             "--no-window" => cfg.window = false,
             "--no-usb" => cfg.usb = false,
@@ -173,8 +181,12 @@ fn camera_command() -> Option<i32> {
     let result = match args.as_slice() {
         ["--install-camera"] => VirtualCamera::install(&program),
         ["--remove-camera"] => VirtualCamera::remove(&program),
-        ["--camera-machine", "install", sid] if Users::is_sid(sid) => VirtualCamera::register_machine(&program, sid),
-        ["--camera-machine", "remove", sid] if Users::is_sid(sid) => VirtualCamera::unregister_machine(sid),
+        ["--camera-machine", "install", sid] if Users::is_sid(sid) => {
+            VirtualCamera::register_machine(&program, sid)
+        }
+        ["--camera-machine", "remove", sid] if Users::is_sid(sid) => {
+            VirtualCamera::unregister_machine(sid)
+        }
         _ => return None,
     };
     attach_console();
@@ -197,12 +209,21 @@ fn main() {
         eprintln!("Could not start: {e}");
         std::process::exit(1)
     });
-    let shared = Arc::new(shared::Shared::new(setup.token.clone(), setup.wifi_url.clone()));
-    shared.set_size(cfg.size.or_else(setup::saved_size).unwrap_or(setup::SIZES[0]));
+    let shared = Arc::new(shared::Shared::new(
+        setup.token.clone(),
+        setup.wifi_url.clone(),
+    ));
+    shared.set_size(
+        cfg.size
+            .or_else(setup::saved_size)
+            .unwrap_or(setup::SIZES[0]),
+    );
     handle_signals(shared.clone());
     audio::init();
 
-    println!("USB:   plug in an Android phone with USB debugging enabled, the page opens by itself");
+    println!(
+        "USB:   plug in an Android phone with USB debugging enabled, the page opens by itself"
+    );
     println!("       or turn on Personal Hotspot on an iPhone, plug it in and scan the code");
     match &setup.wifi_url {
         Some(url) => {
@@ -211,22 +232,34 @@ fn main() {
         None => println!("Wi-Fi: no local network address found (use --ip)"),
     }
 
-    if let Some(url) = setup.local_url.as_ref().filter(|u| Some(*u) != setup.wifi_url.as_ref()) {
-        println!("       without internet (the browser will warn about the certificate):\n       {url}");
+    if let Some(url) = setup
+        .local_url
+        .as_ref()
+        .filter(|u| Some(*u) != setup.wifi_url.as_ref())
+    {
+        println!(
+            "       without internet (the browser will warn about the certificate):\n       {url}"
+        );
     }
     if cfg.update_check {
         update::UpdateCheck::spawn(shared.clone());
     }
     if let Some(rtc) = setup.rtc.map(Arc::new) {
         let watch = (shared.clone(), rtc.clone());
-        thread::Builder::new().name("iphone".into()).spawn(move || iphone::Hotspot::watch(watch.0, watch.1)).unwrap();
+        thread::Builder::new()
+            .name("iphone".into())
+            .spawn(move || iphone::Hotspot::watch(watch.0, watch.1))
+            .unwrap();
         let shared = shared.clone();
         let run = move || {
             if let Err(e) = rtc.run(shared, WIFI_PORT) {
                 eprintln!("Direct Wi-Fi disabled, port {WIFI_PORT}/udp: {e}");
             }
         };
-        thread::Builder::new().name("webrtc".into()).spawn(run).unwrap();
+        thread::Builder::new()
+            .name("webrtc".into())
+            .spawn(run)
+            .unwrap();
     }
     {
         let shared = shared.clone();
@@ -238,11 +271,17 @@ fn main() {
     }
     if cfg.usb {
         let shared = shared.clone();
-        thread::Builder::new().name("usb".into()).spawn(move || adb::watch(shared)).unwrap();
+        thread::Builder::new()
+            .name("usb".into())
+            .spawn(move || adb::watch(shared))
+            .unwrap();
     }
     if cfg.usb {
         let shared = shared.clone();
-        thread::Builder::new().name("60fps".into()).spawn(move || fast::controller(shared)).unwrap();
+        thread::Builder::new()
+            .name("60fps".into())
+            .spawn(move || fast::controller(shared))
+            .unwrap();
     }
 
     if cfg.window {

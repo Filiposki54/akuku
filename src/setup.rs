@@ -58,7 +58,12 @@ impl StateDir {
         {
             dirs::data_local_dir()
                 .filter(|p| !p.as_os_str().is_empty())
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "could not determine local data directory"))
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "could not determine local data directory",
+                    )
+                })
                 .map(|p| p.join("akuku"))
         }
     }
@@ -109,7 +114,9 @@ impl CertStore {
         subject_alt_names: Vec<String>,
         now: SystemTime,
     ) -> Result<rcgen::CertifiedKey<rcgen::KeyPair>, Box<dyn std::error::Error>> {
-        let before_time = now.checked_sub(Duration::from_secs(DAY_SECS)).unwrap_or(UNIX_EPOCH);
+        let before_time = now
+            .checked_sub(Duration::from_secs(DAY_SECS))
+            .unwrap_or(UNIX_EPOCH);
         let after_time = now + Duration::from_secs(DAY_SECS * VALID_DAYS);
         let (by, bm, bd) = Self::civil_ymd(before_time).ok_or("invalid certificate start date")?;
         let (ay, am, ad) = Self::civil_ymd(after_time).ok_or("invalid certificate expiry date")?;
@@ -249,14 +256,22 @@ impl CertStore {
     }
 
     fn is_unexpired(der: &[u8], now: SystemTime) -> bool {
-        let Some(now_secs) = Self::unix_secs(now) else { return false };
-        let Some((not_before, not_after)) = Self::parse_validity(der) else { return false };
+        let Some(now_secs) = Self::unix_secs(now) else {
+            return false;
+        };
+        let Some((not_before, not_after)) = Self::parse_validity(der) else {
+            return false;
+        };
         not_before <= now_secs && now_secs < not_after
     }
 
     fn is_valid_managed(der: &[u8], now: SystemTime) -> bool {
-        let Some(now_secs) = Self::unix_secs(now) else { return false };
-        let Some((not_before, not_after)) = Self::parse_validity(der) else { return false };
+        let Some(now_secs) = Self::unix_secs(now) else {
+            return false;
+        };
+        let Some((not_before, not_after)) = Self::parse_validity(der) else {
+            return false;
+        };
         not_before <= now_secs
             && now_secs.saturating_add(RENEW_MARGIN_SECS) < not_after
             && not_after.saturating_sub(not_before) <= MAX_LIFETIME_SECS
@@ -286,7 +301,9 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
         .map_err(|_| io::Error::other("no system randomness"))?;
     let suffix: String = rand.iter().map(|b| format!("{b:02x}")).collect();
     let tmp = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join(format!(".{name}.{suffix}.tmp")),
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            parent.join(format!(".{name}.{suffix}.tmp"))
+        }
         _ => PathBuf::from(format!(".{name}.{suffix}.tmp")),
     };
     let mut options = fs::OpenOptions::new();
@@ -294,7 +311,10 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     options.mode(0o600);
     let mut f = options.open(&tmp)?;
-    let mut guard = TempGuard { path: &tmp, active: true };
+    let mut guard = TempGuard {
+        path: &tmp,
+        active: true,
+    };
     #[cfg(unix)]
     f.set_permissions(fs::Permissions::from_mode(0o600))?;
     f.write_all(data)?;
@@ -309,7 +329,10 @@ fn token(dir: &Path) -> io::Result<String> {
     let path = dir.join("pairing");
     if let Ok(t) = fs::read_to_string(&path) {
         let t = t.trim();
-        if t.len() >= 16 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        if t.len() >= 16
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
             return Ok(t.to_string());
         }
     }
@@ -336,19 +359,28 @@ fn build_server_config(
     certs: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
 ) -> Result<Arc<ServerConfig>, Box<dyn std::error::Error>> {
-    let mut config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(certs, key)?;
+    let mut config =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(certs, key)?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
 
-fn try_load_tls(cert_path: &Path, key_path: &Path, check_managed: bool, now: SystemTime) -> Option<Arc<ServerConfig>> {
+fn try_load_tls(
+    cert_path: &Path,
+    key_path: &Path,
+    check_managed: bool,
+    now: SystemTime,
+) -> Option<Arc<ServerConfig>> {
     if !cert_path.exists() || !key_path.exists() {
         return None;
     }
-    let certs = CertificateDer::pem_file_iter(cert_path).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    let certs = CertificateDer::pem_file_iter(cert_path)
+        .ok()?
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
     let first = certs.first()?;
     let valid = if check_managed {
         CertStore::is_valid_managed(first.as_ref(), now)
@@ -389,10 +421,16 @@ fn rtc_cert(dir: &Path) -> Result<crate::rtc::Cert, Box<dyn std::error::Error>> 
         && !private_key.is_empty()
         && CertStore::is_valid_managed(&certificate, now)
     {
-        return Ok(crate::rtc::Cert { certificate, private_key });
+        return Ok(crate::rtc::Cert {
+            certificate,
+            private_key,
+        });
     }
     let pair = CertStore::generate(vec!["akuku".into()], now)?;
-    let cert = crate::rtc::Cert { certificate: pair.cert.der().to_vec(), private_key: pair.signing_key.serialize_der() };
+    let cert = crate::rtc::Cert {
+        certificate: pair.cert.der().to_vec(),
+        private_key: pair.signing_key.serialize_der(),
+    };
     write_private(&k, &cert.private_key)?;
     write_private(&c, &cert.certificate)?;
     Ok(cert)
@@ -412,7 +450,10 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
     let ip = ip.or_else(lan_ip);
     let (local_url, tls) = match ip {
         Some(ip) => match tls_config(&dir, ip) {
-            Ok(tls) => (Some(format!("https://{ip}:{}/#t={token}", crate::WIFI_PORT)), Some(tls)),
+            Ok(tls) => (
+                Some(format!("https://{ip}:{}/#t={token}", crate::WIFI_PORT)),
+                Some(tls),
+            ),
             Err(e) => {
                 eprintln!("Wi-Fi fallback disabled, certificate problem: {e}");
                 (None, None)
@@ -421,14 +462,27 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
         None => (None, None),
     };
     let rtc = match rtc_cert(&dir) {
-        Ok(cert) => Some(crate::rtc::Server::new(cert, ip.unwrap_or(Ipv4Addr::LOCALHOST), token.clone())),
+        Ok(cert) => Some(crate::rtc::Server::new(
+            cert,
+            ip.unwrap_or(Ipv4Addr::LOCALHOST),
+            token.clone(),
+        )),
         Err(e) => {
             eprintln!("Direct Wi-Fi disabled, certificate problem: {e}");
             None
         }
     };
-    let wifi_url = ip.zip(rtc.as_ref()).map(|(ip, r)| r.page_url(ip)).or_else(|| local_url.clone());
-    Ok(Setup { token, wifi_url, local_url, rtc, tls })
+    let wifi_url = ip
+        .zip(rtc.as_ref())
+        .map(|(ip, r)| r.page_url(ip))
+        .or_else(|| local_url.clone());
+    Ok(Setup {
+        token,
+        wifi_url,
+        local_url,
+        rtc,
+        tls,
+    })
 }
 
 pub const SIZES: [(u32, u32); 2] = [(1280, 720), (1920, 1080)];
@@ -461,7 +515,8 @@ mod tests {
         fn new(label: &str) -> Self {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let n = SEQ.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!("akuku-setup-test-{}-{n}", std::process::id()));
+            let path =
+                std::env::temp_dir().join(format!("akuku-setup-test-{}-{n}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).expect(label);
             Self { path }
@@ -482,16 +537,24 @@ mod tests {
         assert!(StateDir::resolve_linux(None, Some(OsStr::new("relative/home"))).is_err());
 
         assert_eq!(
-            StateDir::resolve_linux(Some(OsStr::new("")), Some(OsStr::new("/var/tmp/test-home"))).unwrap(),
-            PathBuf::from("/var/tmp/test-home/.local/state/akuku")
-        );
-        assert_eq!(
-            StateDir::resolve_linux(Some(OsStr::new("relative/xdg")), Some(OsStr::new("/var/tmp/test-home"))).unwrap(),
-            PathBuf::from("/var/tmp/test-home/.local/state/akuku")
-        );
-        assert_eq!(
-            StateDir::resolve_linux(Some(OsStr::new("/var/tmp/custom-xdg")), Some(OsStr::new("/var/tmp/test-home")))
+            StateDir::resolve_linux(Some(OsStr::new("")), Some(OsStr::new("/var/tmp/test-home")))
                 .unwrap(),
+            PathBuf::from("/var/tmp/test-home/.local/state/akuku")
+        );
+        assert_eq!(
+            StateDir::resolve_linux(
+                Some(OsStr::new("relative/xdg")),
+                Some(OsStr::new("/var/tmp/test-home"))
+            )
+            .unwrap(),
+            PathBuf::from("/var/tmp/test-home/.local/state/akuku")
+        );
+        assert_eq!(
+            StateDir::resolve_linux(
+                Some(OsStr::new("/var/tmp/custom-xdg")),
+                Some(OsStr::new("/var/tmp/test-home"))
+            )
+            .unwrap(),
             PathBuf::from("/var/tmp/custom-xdg/akuku")
         );
     }
@@ -551,9 +614,18 @@ mod tests {
         assert!(na - nb <= MAX_LIFETIME_SECS);
         assert!(CertStore::is_unexpired(der, now));
         assert!(CertStore::is_valid_managed(der, now));
-        assert!(!CertStore::is_valid_managed(der, now + Duration::from_secs(360 * DAY_SECS)));
-        assert!(CertStore::is_unexpired(der, now + Duration::from_secs(360 * DAY_SECS)));
-        assert!(!CertStore::is_unexpired(der, now + Duration::from_secs(366 * DAY_SECS)));
+        assert!(!CertStore::is_valid_managed(
+            der,
+            now + Duration::from_secs(360 * DAY_SECS)
+        ));
+        assert!(CertStore::is_unexpired(
+            der,
+            now + Duration::from_secs(360 * DAY_SECS)
+        ));
+        assert!(!CertStore::is_unexpired(
+            der,
+            now + Duration::from_secs(366 * DAY_SECS)
+        ));
 
         // Legacy rcgen defaults (1975..4096) parse both UTCTime and GeneralizedTime, and trigger renewal.
         let legacy = rcgen::generate_simple_self_signed(vec!["akuku".into()]).unwrap();
@@ -568,7 +640,10 @@ mod tests {
 
         let renewed = rtc_cert(&tmp.path).unwrap();
         assert_ne!(renewed.certificate, legacy_der);
-        assert!(CertStore::is_valid_managed(&renewed.certificate, SystemTime::now()));
+        assert!(CertStore::is_valid_managed(
+            &renewed.certificate,
+            SystemTime::now()
+        ));
         let reused = rtc_cert(&tmp.path).unwrap();
         assert_eq!(reused.certificate, renewed.certificate);
 
@@ -590,7 +665,10 @@ mod tests {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert!(CertStore::is_valid_managed(saved_certs[0].as_ref(), SystemTime::now()));
+        assert!(CertStore::is_valid_managed(
+            saved_certs[0].as_ref(),
+            SystemTime::now()
+        ));
 
         // Valid user-provided mobile.pem is preserved, while expired mobile.pem is skipped.
         let (m_cert, m_key) = (ip_dir.join("mobile.pem"), ip_dir.join("mobile.key"));

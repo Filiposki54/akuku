@@ -6,35 +6,43 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{
-    CloseHandle, E_FAIL, ERROR_FILE_NOT_FOUND, FALSE, HANDLE, HLOCAL, HMODULE, LocalFree, TRUE, WAIT_OBJECT_0,
+    CloseHandle, E_FAIL, ERROR_FILE_NOT_FOUND, FALSE, HANDLE, HLOCAL, HMODULE, LocalFree, TRUE,
+    WAIT_OBJECT_0,
 };
 use windows::Win32::Media::DirectShow::{
-    IFilterMapper2, MERIT_DO_NOT_USE, REGFILTER2, REGFILTER2_0, REGFILTER2_0_0, REGFILTERPINS, REGPINTYPES,
+    IFilterMapper2, MERIT_DO_NOT_USE, REGFILTER2, REGFILTER2_0, REGFILTER2_0_0, REGFILTERPINS,
+    REGPINTYPES,
 };
 use windows::Win32::Media::KernelStreaming::KSCATEGORY_VIDEO_CAMERA;
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_FilterMapper2, CLSID_VideoInputDeviceCategory, IMFVirtualCamera, MEDIATYPE_Video, MF_VERSION, MFStartup,
-    MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime, MFVirtualCameraLifetime_System,
-    MFVirtualCameraType, MFVirtualCameraType_SoftwareCameraSource,
+    CLSID_FilterMapper2, CLSID_VideoInputDeviceCategory, IMFVirtualCamera, MEDIATYPE_Video,
+    MF_VERSION, MFStartup, MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser,
+    MFVirtualCameraLifetime, MFVirtualCameraLifetime_System, MFVirtualCameraType,
+    MFVirtualCameraType_SoftwareCameraSource,
 };
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+};
 use windows::Win32::System::LibraryLoader::{
-    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
-    GetModuleHandleExW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    LoadLibraryExW,
 };
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_BINARY,
-    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW,
+    RegSetValueExW,
 };
 use windows::Win32::System::Threading::{
-    CREATE_NO_WINDOW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
+    CREATE_NO_WINDOW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken,
+    WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_ProgramFiles, FOLDERID_System, FOLDERID_SystemX86, KF_FLAG_DEFAULT, SEE_MASK_NOCLOSEPROCESS,
-    SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
+    FOLDERID_ProgramFiles, FOLDERID_System, FOLDERID_SystemX86, KF_FLAG_DEFAULT,
+    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Result, s, w};
@@ -68,8 +76,16 @@ impl DirectShow {
         let dll = Self::module_path()?;
         let key = Self::class_key();
         Registry::set(&key, None, crate::NAME)?;
-        Registry::set(&format!("{key}\\InprocServer32"), None, &dll.to_string_lossy())?;
-        Registry::set(&format!("{key}\\InprocServer32"), Some("ThreadingModel"), "Both")?;
+        Registry::set(
+            &format!("{key}\\InprocServer32"),
+            None,
+            &dll.to_string_lossy(),
+        )?;
+        Registry::set(
+            &format!("{key}\\InprocServer32"),
+            Some("ThreadingModel"),
+            "Both",
+        )?;
 
         // regsvr32 initializes STA COM; ComApartment ignores RPC_E_CHANGED_MODE and skips CoUninitialize.
         let _com = ComApartment::enter();
@@ -92,9 +108,15 @@ impl DirectShow {
         for view in ["CLSID", "WOW6432Node\\CLSID"] {
             let _ = Registry::delete_in(
                 HKEY_CURRENT_USER,
-                &format!("Software\\Classes\\{view}\\{VIDEO_INPUT_CATEGORY}\\Instance\\{}", crate::CLSID_TEXT),
+                &format!(
+                    "Software\\Classes\\{view}\\{VIDEO_INPUT_CATEGORY}\\Instance\\{}",
+                    crate::CLSID_TEXT
+                ),
             );
-            let _ = Registry::delete_in(HKEY_CURRENT_USER, &format!("Software\\Classes\\{view}\\{}", crate::CLSID_TEXT));
+            let _ = Registry::delete_in(
+                HKEY_CURRENT_USER,
+                &format!("Software\\Classes\\{view}\\{}", crate::CLSID_TEXT),
+            );
         }
     }
 
@@ -110,13 +132,17 @@ impl DirectShow {
 
     fn map_filter(register: bool) -> Result<()> {
         unsafe {
-            let mapper: IFilterMapper2 = CoCreateInstance(&CLSID_FilterMapper2, None, CLSCTX_INPROC_SERVER)?;
+            let mapper: IFilterMapper2 =
+                CoCreateInstance(&CLSID_FilterMapper2, None, CLSCTX_INPROC_SERVER)?;
             let clsid = GUID::from_u128(crate::CLSID);
             if register {
                 let name = HSTRING::from(crate::NAME);
                 let mut pin_name: Vec<u16> = "Capture".encode_utf16().chain(Some(0)).collect();
                 let null_subtype = GUID::zeroed();
-                let media_type = REGPINTYPES { clsMajorType: &MEDIATYPE_Video, clsMinorType: &null_subtype };
+                let media_type = REGPINTYPES {
+                    clsMajorType: &MEDIATYPE_Video,
+                    clsMinorType: &null_subtype,
+                };
                 let pin = REGFILTERPINS {
                     strName: PWSTR(pin_name.as_mut_ptr()),
                     bRendered: FALSE,
@@ -131,9 +157,21 @@ impl DirectShow {
                 let rf2 = REGFILTER2 {
                     dwVersion: 1,
                     dwMerit: MERIT_DO_NOT_USE.0 as u32,
-                    Anonymous: REGFILTER2_0 { Anonymous1: REGFILTER2_0_0 { cPins: 1, rgPins: &pin } },
+                    Anonymous: REGFILTER2_0 {
+                        Anonymous1: REGFILTER2_0_0 {
+                            cPins: 1,
+                            rgPins: &pin,
+                        },
+                    },
                 };
-                mapper.RegisterFilter(&clsid, &name, None, &CLSID_VideoInputDeviceCategory, PCWSTR::null(), &rf2)
+                mapper.RegisterFilter(
+                    &clsid,
+                    &name,
+                    None,
+                    &CLSID_VideoInputDeviceCategory,
+                    PCWSTR::null(),
+                    &rf2,
+                )
             } else {
                 mapper.UnregisterFilter(&CLSID_VideoInputDeviceCategory, PCWSTR::null(), &clsid)
             }
@@ -148,7 +186,8 @@ impl DirectShow {
         let mut module = HMODULE::default();
         unsafe {
             GetModuleHandleExW(
-                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                 PCWSTR(Self::register as *const () as *const u16),
                 &mut module,
             )?;
@@ -162,7 +201,10 @@ impl DirectShow {
     }
 
     fn has_filter_data(view: &str) -> bool {
-        let key = format!("Software\\Classes\\{view}\\{VIDEO_INPUT_CATEGORY}\\Instance\\{}", crate::CLSID_TEXT);
+        let key = format!(
+            "Software\\Classes\\{view}\\{VIDEO_INPUT_CATEGORY}\\Instance\\{}",
+            crate::CLSID_TEXT
+        );
         Registry::has_binary(&key, "FilterData")
     }
 }
@@ -205,8 +247,19 @@ impl VirtualCamera {
             let _ = Self::camera(create).and_then(|camera| unsafe { camera.Remove() });
         }
         let has_machine = Registry::get(&Self::class_key(), None).is_some()
-            || Registry::get(&format!("Software\\Classes\\CLSID\\{}", crate::CLSID_TEXT), None).is_some()
-            || Registry::get(&format!("Software\\Classes\\WOW6432Node\\CLSID\\{}", crate::CLSID_TEXT), None).is_some();
+            || Registry::get(
+                &format!("Software\\Classes\\CLSID\\{}", crate::CLSID_TEXT),
+                None,
+            )
+            .is_some()
+            || Registry::get(
+                &format!(
+                    "Software\\Classes\\WOW6432Node\\CLSID\\{}",
+                    crate::CLSID_TEXT
+                ),
+                None,
+            )
+            .is_some();
         if has_machine {
             Self::elevated(program, "remove", &Self::current_user()?)?;
         }
@@ -233,8 +286,16 @@ impl VirtualCamera {
         let key = Self::class_key();
         Registry::set(&key, None, crate::NAME)?;
         Registry::set(&key, Some(USERS), &Self::users().with(sid).text())?;
-        Registry::set(&format!("{key}\\InprocServer32"), None, &target.to_string_lossy())?;
-        Registry::set(&format!("{key}\\InprocServer32"), Some("ThreadingModel"), "Both")
+        Registry::set(
+            &format!("{key}\\InprocServer32"),
+            None,
+            &target.to_string_lossy(),
+        )?;
+        Registry::set(
+            &format!("{key}\\InprocServer32"),
+            Some("ThreadingModel"),
+            "Both",
+        )
     }
 
     /// The elevated half of removal. The sources stay registered while another user has them.
@@ -279,7 +340,11 @@ impl VirtualCamera {
     }
 
     fn regsvr32(wow64: bool, unregister: bool, dll: &Path) -> Result<()> {
-        let folder = if wow64 { &FOLDERID_SystemX86 } else { &FOLDERID_System };
+        let folder = if wow64 {
+            &FOLDERID_SystemX86
+        } else {
+            &FOLDERID_System
+        };
         let exe = Self::known_folder(folder)?.join("regsvr32.exe");
         let mut cmd = Command::new(&exe);
         cmd.creation_flags(CREATE_NO_WINDOW.0).arg("/s");
@@ -290,7 +355,11 @@ impl VirtualCamera {
         if !status.success() {
             return Err(Error::new(
                 E_FAIL,
-                format!("regsvr32 ({}) exited with {:?}", if wow64 { "32-bit" } else { "64-bit" }, status.code()),
+                format!(
+                    "regsvr32 ({}) exited with {:?}",
+                    if wow64 { "32-bit" } else { "64-bit" },
+                    status.code()
+                ),
             ));
         }
         Ok(())
@@ -302,7 +371,13 @@ impl VirtualCamera {
             OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
             let mut buf = [0u64; 64];
             let mut len = 0;
-            let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), (buf.len() * 8) as u32, &mut len);
+            let got = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr().cast()),
+                (buf.len() * 8) as u32,
+                &mut len,
+            );
             CloseHandle(token).ok();
             got?;
             let user = &*(buf.as_ptr() as *const TOKEN_USER);
@@ -316,9 +391,13 @@ impl VirtualCamera {
 
     fn api() -> Option<CreateVirtualCamera> {
         // System32 only: the install folder, next to akuku.exe, is writable by the user.
-        let module = unsafe { LoadLibraryExW(w!("mfsensorgroup.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
+        let module =
+            unsafe { LoadLibraryExW(w!("mfsensorgroup.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+                .ok()?;
         let proc = unsafe { GetProcAddress(module, s!("MFCreateVirtualCamera")) }?;
-        Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateVirtualCamera>(proc) })
+        Some(unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateVirtualCamera>(proc)
+        })
     }
 
     fn camera(create: CreateVirtualCamera) -> Result<IMFVirtualCamera> {
@@ -361,12 +440,16 @@ impl VirtualCamera {
     }
 
     fn machine_dll() -> Option<PathBuf> {
-        Registry::get(&format!("{}\\InprocServer32", Self::class_key()), None).map(PathBuf::from).filter(|p| p.is_file())
+        Registry::get(&format!("{}\\InprocServer32", Self::class_key()), None)
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
     }
 
     fn machine_copy_matches(source: &Path, name: &str) -> bool {
         let read = |path: &Path| std::fs::read(path).ok();
-        let Ok(dir) = Self::machine_dir() else { return false };
+        let Ok(dir) = Self::machine_dir() else {
+            return false;
+        };
         let copy = dir.join(name);
         copy.is_file() && read(&copy).zip(read(source)).is_some_and(|(a, b)| a == b)
     }
@@ -391,7 +474,10 @@ impl VirtualCamera {
             GetExitCodeProcess(process, &mut code).ok();
             CloseHandle(process).ok();
             if waited != WAIT_OBJECT_0 || code != 0 {
-                return Err(Error::new(E_FAIL, format!("the elevated camera {action} failed ({code})")));
+                return Err(Error::new(
+                    E_FAIL,
+                    format!("the elevated camera {action} failed ({code})"),
+                ));
             }
         }
         Ok(())
@@ -407,8 +493,14 @@ struct Files;
 impl Files {
     /// A video app may hold the old DLL loaded. Windows lets a loaded DLL be renamed.
     fn set_aside(path: &Path) -> Result<()> {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("akuku-camera");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("akuku-camera");
         let aside = path.with_file_name(format!("{stem}-{stamp}.old"));
         std::fs::rename(path, &aside).map_err(io)?;
         Files::remove(&aside);
@@ -417,7 +509,10 @@ impl Files {
 
     fn sweep(dir: &Path) {
         if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "old")) {
+            for entry in entries
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "old"))
+            {
                 Files::remove(&entry.path());
             }
         }
@@ -426,14 +521,25 @@ impl Files {
     /// A file still in use is renamed first, so that the delete at the next restart never
     /// hits a newer copy installed at the same path.
     fn remove(path: &Path) {
-        let gone = if path.is_dir() { std::fs::remove_dir(path) } else { std::fs::remove_file(path) };
+        let gone = if path.is_dir() {
+            std::fs::remove_dir(path)
+        } else {
+            std::fs::remove_file(path)
+        };
         if gone.is_err() && path.is_file() && path.extension().is_none_or(|x| x != "old") {
             let _ = Files::set_aside(path);
             return;
         }
         if gone.is_err() && path.exists() {
             let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-            unsafe { MoveFileExW(PCWSTR(wide.as_ptr()), PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT).ok() };
+            unsafe {
+                MoveFileExW(
+                    PCWSTR(wide.as_ptr()),
+                    PCWSTR::null(),
+                    MOVEFILE_DELAY_UNTIL_REBOOT,
+                )
+                .ok()
+            };
         }
     }
 }
@@ -457,7 +563,8 @@ impl Registry {
                 Some(&mut len),
             )
         };
-        rc.is_ok().then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
+        rc.is_ok()
+            .then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
     }
 
     fn has_binary(key: &str, name: &str) -> bool {
@@ -465,7 +572,15 @@ impl Registry {
         let name = HSTRING::from(name);
         let mut len = 0u32;
         let rc = unsafe {
-            RegGetValueW(HKEY_LOCAL_MACHINE, &key, &name, RRF_RT_REG_BINARY, None, None, Some(&mut len))
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                &key,
+                &name,
+                RRF_RT_REG_BINARY,
+                None,
+                None,
+                Some(&mut len),
+            )
         };
         rc.is_ok() && len > 0
     }
@@ -473,11 +588,32 @@ impl Registry {
     fn set(key: &str, name: Option<&str>, value: &str) -> Result<()> {
         let key = HSTRING::from(key);
         let name = name.map(HSTRING::from);
-        let data: Vec<u8> = value.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes).collect();
+        let data: Vec<u8> = value
+            .encode_utf16()
+            .chain(Some(0))
+            .flat_map(u16::to_le_bytes)
+            .collect();
         let mut handle = HKEY::default();
         unsafe {
-            RegCreateKeyExW(HKEY_LOCAL_MACHINE, &key, None, None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut handle, None).ok()?;
-            let rc = RegSetValueExW(handle, name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())), None, REG_SZ, Some(&data));
+            RegCreateKeyExW(
+                HKEY_LOCAL_MACHINE,
+                &key,
+                None,
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut handle,
+                None,
+            )
+            .ok()?;
+            let rc = RegSetValueExW(
+                handle,
+                name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())),
+                None,
+                REG_SZ,
+                Some(&data),
+            );
             RegCloseKey(handle).ok().ok();
             rc.ok()
         }
@@ -489,6 +625,10 @@ impl Registry {
 
     fn delete_in(root: HKEY, key: &str) -> Result<()> {
         let rc = unsafe { RegDeleteTreeW(root, &HSTRING::from(key)) };
-        if rc == ERROR_FILE_NOT_FOUND { Ok(()) } else { rc.ok() }
+        if rc == ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            rc.ok()
+        }
     }
 }

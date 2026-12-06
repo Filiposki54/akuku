@@ -12,7 +12,9 @@ fn adb(args: &[&str]) -> Option<String> {
     let mut cmd = tools::command("adb");
     cmd.args(args);
     let out = tools::run_output(&mut cmd, ADB_TIMEOUT).ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn devices() -> Option<Vec<(String, String)>> {
@@ -28,14 +30,18 @@ fn devices() -> Option<Vec<(String, String)>> {
 
 #[cfg(target_os = "linux")]
 const ANDROID_VENDORS: &[&str] = &[
-    "18d1", "2a70", "05c6", "04e8", "2717", "22b8", "12d1", "0bb4", "1004", "0fce", "2d95", "22d9", "1949", "0e8d",
+    "18d1", "2a70", "05c6", "04e8", "2717", "22b8", "12d1", "0bb4", "1004", "0fce", "2d95", "22d9",
+    "1949", "0e8d",
 ];
 
 #[cfg(target_os = "linux")]
 fn android_on_usb() -> bool {
-    let Ok(entries) = std::fs::read_dir("/sys/bus/usb/devices") else { return false };
+    let Ok(entries) = std::fs::read_dir("/sys/bus/usb/devices") else {
+        return false;
+    };
     entries.flatten().any(|e| {
-        std::fs::read_to_string(e.path().join("idVendor")).is_ok_and(|v| ANDROID_VENDORS.contains(&v.trim()))
+        std::fs::read_to_string(e.path().join("idVendor"))
+            .is_ok_and(|v| ANDROID_VENDORS.contains(&v.trim()))
     })
 }
 
@@ -53,8 +59,18 @@ fn connect(shared: &Shared, serial: &str) -> bool {
     if shared.link() != Link::Usb {
         let url = format!("'http://localhost:{}/#t={}'", crate::USB_PORT, shared.token);
         let opened = adb(&[
-            "-s", serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", &url,
-            "--es", "com.android.browser.application_id", "akuku",
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "start",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            &url,
+            "--es",
+            "com.android.browser.application_id",
+            "akuku",
         ]);
         if opened.is_none() {
             eprintln!("USB: could not open the browser on the phone");
@@ -72,7 +88,10 @@ pub fn watch(shared: Arc<Shared>) {
     let mut hinted: HashSet<String> = HashSet::new();
     loop {
         let list = devices().unwrap_or_default();
-        ready.retain(|s| list.iter().any(|(serial, state)| serial == s && state == "device"));
+        ready.retain(|s| {
+            list.iter()
+                .any(|(serial, state)| serial == s && state == "device")
+        });
         let mut unauthorized = false;
         for (serial, state) in &list {
             match state.as_str() {

@@ -133,10 +133,17 @@ impl ReaderSlot {
         if seq & 1 == 1 {
             return Read::Torn;
         }
-        let (sw, sh) = (h.width.load(Ordering::Relaxed), h.height.load(Ordering::Relaxed));
+        let (sw, sh) = (
+            h.width.load(Ordering::Relaxed),
+            h.height.load(Ordering::Relaxed),
+        );
         if sw < 2 || sh < 1 || sw > MAX_WIDTH || sh > MAX_HEIGHT || !sw.is_multiple_of(2) {
             fence(Ordering::Acquire);
-            return if h.seq.load(Ordering::Relaxed) != seq { Read::Torn } else { Read::Empty };
+            return if h.seq.load(Ordering::Relaxed) != seq {
+                Read::Torn
+            } else {
+                Read::Empty
+            };
         }
         let (sw, sh) = (sw as usize, sh as usize);
         let src = self.payload((sw / 2) * sh);
@@ -192,7 +199,10 @@ pub struct Liveness {
 
 impl Liveness {
     pub fn new(now: Instant) -> Self {
-        Liveness { seq: None, changed: now }
+        Liveness {
+            seq: None,
+            changed: now,
+        }
     }
 
     pub fn is_live(&mut self, seq: u32, now: Instant) -> bool {
@@ -212,12 +222,16 @@ mod tests {
     use super::*;
 
     fn memory() -> Vec<AtomicU64> {
-        (0..WriterSlot::SIZE / 8 + 1).map(|_| AtomicU64::new(0)).collect()
+        (0..WriterSlot::SIZE / 8 + 1)
+            .map(|_| AtomicU64::new(0))
+            .collect()
     }
 
     fn slots(mem: &[AtomicU64]) -> (WriterSlot, ReaderSlot) {
         let ptr = mem.as_ptr().cast::<u8>();
-        (unsafe { WriterSlot::from_raw(ptr.cast_mut()) }, unsafe { ReaderSlot::from_raw(ptr) })
+        (unsafe { WriterSlot::from_raw(ptr.cast_mut()) }, unsafe {
+            ReaderSlot::from_raw(ptr)
+        })
     }
 
     fn picture(w: usize, h: usize) -> Vec<u8> {
@@ -263,7 +277,10 @@ mod tests {
         Yuy2::fill_black(&mut pic);
         writer.publish(1920, 1080, &pic);
         let mut out = vec![1u8; 1280 * 720 * 2];
-        assert!(matches!(reader.read(&mut out, 1280, 720), Read::Frame { .. }));
+        assert!(matches!(
+            reader.read(&mut out, 1280, 720),
+            Read::Frame { .. }
+        ));
         assert!(out.as_chunks::<4>().0.iter().all(|px| *px == Yuy2::BLACK));
     }
 
@@ -301,7 +318,15 @@ mod tests {
         let (mut writer, reader) = slots(&mem);
         writer.publish(4, 2, &picture(4, 2));
         let mut out = vec![0u8; 16];
-        for (w, h) in [(0, 2), (1, 2), (3, 2), (MAX_WIDTH + 2, 2), (u32::MAX, 2), (4, 0), (4, MAX_HEIGHT + 1)] {
+        for (w, h) in [
+            (0, 2),
+            (1, 2),
+            (3, 2),
+            (MAX_WIDTH + 2, 2),
+            (u32::MAX, 2),
+            (4, 0),
+            (4, MAX_HEIGHT + 1),
+        ] {
             writer.header().width.store(w, Ordering::Relaxed);
             writer.header().height.store(h, Ordering::Relaxed);
             assert_eq!(reader.read(&mut out, 4, 2), Read::Empty, "dims {w}x{h}");
@@ -383,7 +408,8 @@ mod tests {
             let mem_w = mem.clone();
             let done_w = done.clone();
             s.spawn(move || {
-                let mut writer = unsafe { WriterSlot::from_raw(mem_w.as_ptr().cast::<u8>().cast_mut()) };
+                let mut writer =
+                    unsafe { WriterSlot::from_raw(mem_w.as_ptr().cast::<u8>().cast_mut()) };
                 for i in 0..4000u32 {
                     if i % 2 == 0 {
                         writer.publish(64, 36, &frame_a);
@@ -409,7 +435,10 @@ mod tests {
                             last_seq = seq;
                             let first = out[0];
                             assert!(first == 0xAA || first == 0x55, "unexpected byte {first:#x}");
-                            assert!(out.iter().all(|&b| b == first), "torn frame detected at seq {seq}");
+                            assert!(
+                                out.iter().all(|&b| b == first),
+                                "torn frame detected at seq {seq}"
+                            );
                             seen += 1;
                         }
                     }

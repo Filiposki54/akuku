@@ -54,8 +54,6 @@ jobs:
           shellcheck --severity=warning .agents/skills/verify-akuku/*.sh scripts/*.sh packaging/*.sh
       - name: build Akuku from this commit
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 libclang-dev
           export LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' | sort -V | tail -1)")

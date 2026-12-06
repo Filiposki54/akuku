@@ -6,22 +6,28 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::E_POINTER;
-use windows::Win32::Media::KernelStreaming::{IKsControl, IKsControl_Impl, KSIDENTIFIER, PINNAME_VIDEO_CAPTURE};
+use windows::Win32::Media::KernelStreaming::{
+    IKsControl, IKsControl_Impl, KSIDENTIFIER, PINNAME_VIDEO_CAPTURE,
+};
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFActivate_Impl, IMFAsyncCallback, IMFAsyncResult, IMFAttributes, IMFAttributes_Impl, IMFGetService,
-    IMFGetService_Impl, IMFMediaEvent, IMFMediaEventGenerator_Impl, IMFMediaEventQueue, IMFMediaSource,
-    IMFMediaSource_Impl, IMFMediaSourceEx, IMFMediaSourceEx_Impl, IMFMediaStream, IMFMediaStream_Impl,
-    IMFMediaStream2, IMFMediaStream2_Impl, IMFMediaType, IMFPresentationDescriptor, IMFStreamDescriptor,
-    MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MEMediaSample, MENewStream, MESourceStarted, MESourceStopped,
-    MEStreamStarted, MEStreamStopped, MEUpdatedStream, MF_ATTRIBUTE_TYPE, MF_ATTRIBUTES_MATCH_TYPE,
-    MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES, MF_DEVICESTREAM_FRAMESERVER_SHARED, MF_DEVICESTREAM_STREAM_CATEGORY,
-    MF_DEVICESTREAM_STREAM_ID, MF_E_INVALID_STATE_TRANSITION, MF_E_SHUTDOWN, MF_E_UNSUPPORTED_SERVICE,
-    MF_MT_ALL_SAMPLES_INDEPENDENT, MF_MT_DEFAULT_STRIDE, MF_MT_FIXED_SIZE_SAMPLES, MF_MT_FRAME_RATE,
-    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SAMPLE_SIZE,
-    MF_MT_SUBTYPE, MF_STREAM_STATE, MF_STREAM_STATE_RUNNING, MF_STREAM_STATE_STOPPED, MFCreateAttributes,
-    MFCreateEventQueue, MFCreateMediaType, MFCreateMemoryBuffer, MFCreatePresentationDescriptor, MFCreateSample,
-    MFCreateStreamDescriptor, MFFrameSourceTypes_Color, MFGetSystemTime, MFMEDIASOURCE_IS_LIVE, MFMediaType_Video,
-    MFSampleExtension_Token, MFVideoFormat_NV12, MFVideoFormat_YUY2, MFVideoInterlace_Progressive,
+    IMFActivate, IMFActivate_Impl, IMFAsyncCallback, IMFAsyncResult, IMFAttributes,
+    IMFAttributes_Impl, IMFGetService, IMFGetService_Impl, IMFMediaEvent,
+    IMFMediaEventGenerator_Impl, IMFMediaEventQueue, IMFMediaSource, IMFMediaSource_Impl,
+    IMFMediaSourceEx, IMFMediaSourceEx_Impl, IMFMediaStream, IMFMediaStream_Impl, IMFMediaStream2,
+    IMFMediaStream2_Impl, IMFMediaType, IMFPresentationDescriptor, IMFStreamDescriptor,
+    MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, MEMediaSample, MENewStream, MESourceStarted,
+    MESourceStopped, MEStreamStarted, MEStreamStopped, MEUpdatedStream, MF_ATTRIBUTE_TYPE,
+    MF_ATTRIBUTES_MATCH_TYPE, MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES,
+    MF_DEVICESTREAM_FRAMESERVER_SHARED, MF_DEVICESTREAM_STREAM_CATEGORY, MF_DEVICESTREAM_STREAM_ID,
+    MF_E_INVALID_STATE_TRANSITION, MF_E_SHUTDOWN, MF_E_UNSUPPORTED_SERVICE,
+    MF_MT_ALL_SAMPLES_INDEPENDENT, MF_MT_DEFAULT_STRIDE, MF_MT_FIXED_SIZE_SAMPLES,
+    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SAMPLE_SIZE, MF_MT_SUBTYPE, MF_STREAM_STATE,
+    MF_STREAM_STATE_RUNNING, MF_STREAM_STATE_STOPPED, MFCreateAttributes, MFCreateEventQueue,
+    MFCreateMediaType, MFCreateMemoryBuffer, MFCreatePresentationDescriptor, MFCreateSample,
+    MFCreateStreamDescriptor, MFFrameSourceTypes_Color, MFGetSystemTime, MFMEDIASOURCE_IS_LIVE,
+    MFMediaType_Video, MFSampleExtension_Token, MFVideoFormat_NV12, MFVideoFormat_YUY2,
+    MFVideoInterlace_Progressive,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::core::{
@@ -50,9 +56,13 @@ struct Format {
 
 impl Format {
     fn offered() -> impl Iterator<Item = Format> {
-        [Pixels::Nv12, Pixels::Yuy2]
-            .into_iter()
-            .flat_map(|pixels| SIZES.into_iter().map(move |(width, height)| Format { pixels, width, height }))
+        [Pixels::Nv12, Pixels::Yuy2].into_iter().flat_map(|pixels| {
+            SIZES.into_iter().map(move |(width, height)| Format {
+                pixels,
+                width,
+                height,
+            })
+        })
     }
 
     fn sample_size(&self) -> u32 {
@@ -71,7 +81,10 @@ impl Format {
             let mt = MFCreateMediaType()?;
             mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             mt.SetGUID(&MF_MT_SUBTYPE, &subtype)?;
-            mt.SetUINT64(&MF_MT_FRAME_SIZE, (self.width as u64) << 32 | self.height as u64)?;
+            mt.SetUINT64(
+                &MF_MT_FRAME_SIZE,
+                (self.width as u64) << 32 | self.height as u64,
+            )?;
             mt.SetUINT64(&MF_MT_FRAME_RATE, (FPS as u64) << 32 | 1)?;
             mt.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, 1 << 32 | 1)?;
             mt.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
@@ -92,10 +105,15 @@ impl Format {
             s if s == MFVideoFormat_YUY2 => Pixels::Yuy2,
             _ => return None,
         };
-        Format::offered().find(|f| *f == Format { pixels, width, height })
+        Format::offered().find(|f| {
+            *f == Format {
+                pixels,
+                width,
+                height,
+            }
+        })
     }
 }
-
 
 /// Answers the stream's sample requests at the frame rate. The frame server asks for the
 /// next sample as soon as it has one, so answering at once would spin.
@@ -117,10 +135,19 @@ impl Pump {
             Pump::run(&queue, format, &waiting, &stop);
             drop((queue, waiting));
         });
-        Pump { requests, stop, thread }
+        Pump {
+            requests,
+            stop,
+            thread,
+        }
     }
 
-    fn run(queue: &IMFMediaEventQueue, format: Format, waiting: &Receiver<Option<Agile<IUnknown>>>, stop: &AtomicBool) {
+    fn run(
+        queue: &IMFMediaEventQueue,
+        format: Format,
+        waiting: &Receiver<Option<Agile<IUnknown>>>,
+        stop: &AtomicBool,
+    ) {
         let (width, height) = (format.width as usize, format.height as usize);
         let interval = Duration::from_secs(1) / FPS;
         let mut reader = Reader::new(Channel::MediaFoundation, width, height);
@@ -140,14 +167,20 @@ impl Pump {
                 return;
             }
             let sample = Pump::sample(reader.next(), format, token.as_ref().map(|t| &t.0));
-            let delivered = sample.and_then(|s| unsafe { queue.QueueEventParamUnk(MEMediaSample.0 as u32, &GUID::zeroed(), HRESULT(0), &s) });
+            let delivered = sample.and_then(|s| unsafe {
+                queue.QueueEventParamUnk(MEMediaSample.0 as u32, &GUID::zeroed(), HRESULT(0), &s)
+            });
             if delivered.is_err() {
                 return;
             }
         }
     }
 
-    fn sample(yuy2: &[u8], format: Format, token: Option<&IUnknown>) -> Result<windows::Win32::Media::MediaFoundation::IMFSample> {
+    fn sample(
+        yuy2: &[u8],
+        format: Format,
+        token: Option<&IUnknown>,
+    ) -> Result<windows::Win32::Media::MediaFoundation::IMFSample> {
         let size = format.sample_size();
         unsafe {
             let buffer = MFCreateMemoryBuffer(size)?;
@@ -156,7 +189,12 @@ impl Pump {
             let out = std::slice::from_raw_parts_mut(data, size as usize);
             match format.pixels {
                 Pixels::Yuy2 => out.copy_from_slice(yuy2),
-                Pixels::Nv12 => crate::picture::Pixels::Nv12.convert(yuy2, format.width as usize, format.height as usize, out),
+                Pixels::Nv12 => crate::picture::Pixels::Nv12.convert(
+                    yuy2,
+                    format.width as usize,
+                    format.height as usize,
+                    out,
+                ),
             }
             buffer.Unlock()?;
             buffer.SetCurrentLength(size)?;
@@ -209,7 +247,11 @@ impl Core {
 
     fn live(&self) -> Result<MutexGuard<'_, State>> {
         let s = self.state();
-        if s.shut { Err(MF_E_SHUTDOWN.into()) } else { Ok(s) }
+        if s.shut {
+            Err(MF_E_SHUTDOWN.into())
+        } else {
+            Ok(s)
+        }
     }
 
     fn transition(&self) -> MutexGuard<'_, ()> {
@@ -249,20 +291,33 @@ pub struct Source {
 
 impl Source {
     fn create() -> Result<IMFMediaSource> {
-        let types: Vec<Option<IMFMediaType>> = Format::offered().map(|f| f.media_type().map(Some)).collect::<Result<_>>()?;
+        let types: Vec<Option<IMFMediaType>> = Format::offered()
+            .map(|f| f.media_type().map(Some))
+            .collect::<Result<_>>()?;
         unsafe {
             let stream_descriptor = MFCreateStreamDescriptor(0, &types)?;
-            stream_descriptor.GetMediaTypeHandler()?.SetCurrentMediaType(types[0].as_ref())?;
+            stream_descriptor
+                .GetMediaTypeHandler()?
+                .SetCurrentMediaType(types[0].as_ref())?;
             stream_descriptor.SetGUID(&MF_DEVICESTREAM_STREAM_CATEGORY, &PINNAME_VIDEO_CAPTURE)?;
             stream_descriptor.SetUINT32(&MF_DEVICESTREAM_STREAM_ID, 0)?;
             stream_descriptor.SetUINT32(&MF_DEVICESTREAM_FRAMESERVER_SHARED, 1)?;
-            stream_descriptor.SetUINT32(&MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES, MFFrameSourceTypes_Color.0 as u32)?;
-            let descriptor = MFCreatePresentationDescriptor(Some(&[Some(stream_descriptor.clone())]))?;
+            stream_descriptor.SetUINT32(
+                &MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES,
+                MFFrameSourceTypes_Color.0 as u32,
+            )?;
+            let descriptor =
+                MFCreatePresentationDescriptor(Some(&[Some(stream_descriptor.clone())]))?;
             descriptor.SelectStream(0)?;
             let mut attributes = None;
             MFCreateAttributes(&mut attributes, 1)?;
             let core = Arc::new(Core {
-                state: Mutex::new(State { shut: false, started: false, stream_state: MF_STREAM_STATE_STOPPED, pump: None }),
+                state: Mutex::new(State {
+                    shut: false,
+                    started: false,
+                    stream_state: MF_STREAM_STATE_STOPPED,
+                    pump: None,
+                }),
                 transition: Mutex::new(()),
                 source: Mutex::new(None),
                 descriptor,
@@ -271,9 +326,15 @@ impl Source {
                 stream_events: MFCreateEventQueue()?,
                 attributes: attributes.ok_or(Error::from(E_POINTER))?,
             });
-            let stream: IMFMediaStream = IMFMediaStream2::from(Stream { core: core.clone() }).cast()?;
-            let source: IMFMediaSource = IMFMediaSourceEx::from(Source { core: core.clone(), stream: Agile(stream) }).cast()?;
-            *core.source.lock().unwrap_or_else(|e| e.into_inner()) = Some(Agile(source.downgrade()?));
+            let stream: IMFMediaStream =
+                IMFMediaStream2::from(Stream { core: core.clone() }).cast()?;
+            let source: IMFMediaSource = IMFMediaSourceEx::from(Source {
+                core: core.clone(),
+                stream: Agile(stream),
+            })
+            .cast()?;
+            *core.source.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(Agile(source.downgrade()?));
             Ok(source)
         }
     }
@@ -301,7 +362,11 @@ impl IMFMediaEventGenerator_Impl for Source_Impl {
 
     fn BeginGetEvent(&self, callback: Ref<IMFAsyncCallback>, state: Ref<IUnknown>) -> Result<()> {
         drop(self.core.live()?);
-        unsafe { self.core.source_events.BeginGetEvent(callback.as_ref(), state.as_ref()) }
+        unsafe {
+            self.core
+                .source_events
+                .BeginGetEvent(callback.as_ref(), state.as_ref())
+        }
     }
 
     fn EndGetEvent(&self, result: Ref<IMFAsyncResult>) -> Result<IMFMediaEvent> {
@@ -309,9 +374,19 @@ impl IMFMediaEventGenerator_Impl for Source_Impl {
         unsafe { self.core.source_events.EndGetEvent(result.as_ref()) }
     }
 
-    fn QueueEvent(&self, met: u32, ext: *const GUID, status: HRESULT, value: *const PROPVARIANT) -> Result<()> {
+    fn QueueEvent(
+        &self,
+        met: u32,
+        ext: *const GUID,
+        status: HRESULT,
+        value: *const PROPVARIANT,
+    ) -> Result<()> {
         drop(self.core.live()?);
-        unsafe { self.core.source_events.QueueEventParamVar(met, ext, status, value) }
+        unsafe {
+            self.core
+                .source_events
+                .QueueEventParamVar(met, ext, status, value)
+        }
     }
 }
 
@@ -326,7 +401,12 @@ impl IMFMediaSource_Impl for Source_Impl {
         unsafe { self.core.descriptor.Clone() }
     }
 
-    fn Start(&self, descriptor: Ref<IMFPresentationDescriptor>, _format: *const GUID, start: *const PROPVARIANT) -> Result<()> {
+    fn Start(
+        &self,
+        descriptor: Ref<IMFPresentationDescriptor>,
+        _format: *const GUID,
+        start: *const PROPVARIANT,
+    ) -> Result<()> {
         descriptor.ok()?;
         let _transition = self.core.transition();
         let first = !self.core.live()?.started;
@@ -335,9 +415,24 @@ impl IMFMediaSource_Impl for Source_Impl {
         let none = GUID::zeroed();
         unsafe {
             let event = if first { MENewStream } else { MEUpdatedStream };
-            self.core.source_events.QueueEventParamUnk(event.0 as u32, &none, HRESULT(0), &self.stream.0)?;
-            self.core.stream_events.QueueEventParamVar(MEStreamStarted.0 as u32, &none, HRESULT(0), start)?;
-            self.core.source_events.QueueEventParamVar(MESourceStarted.0 as u32, &none, HRESULT(0), start)?;
+            self.core.source_events.QueueEventParamUnk(
+                event.0 as u32,
+                &none,
+                HRESULT(0),
+                &self.stream.0,
+            )?;
+            self.core.stream_events.QueueEventParamVar(
+                MEStreamStarted.0 as u32,
+                &none,
+                HRESULT(0),
+                start,
+            )?;
+            self.core.source_events.QueueEventParamVar(
+                MESourceStarted.0 as u32,
+                &none,
+                HRESULT(0),
+                start,
+            )?;
         }
         Ok(())
     }
@@ -348,8 +443,18 @@ impl IMFMediaSource_Impl for Source_Impl {
         self.core.stop_pump();
         let none = GUID::zeroed();
         unsafe {
-            self.core.stream_events.QueueEventParamVar(MEStreamStopped.0 as u32, &none, HRESULT(0), std::ptr::null())?;
-            self.core.source_events.QueueEventParamVar(MESourceStopped.0 as u32, &none, HRESULT(0), std::ptr::null())?;
+            self.core.stream_events.QueueEventParamVar(
+                MEStreamStopped.0 as u32,
+                &none,
+                HRESULT(0),
+                std::ptr::null(),
+            )?;
+            self.core.source_events.QueueEventParamVar(
+                MESourceStopped.0 as u32,
+                &none,
+                HRESULT(0),
+                std::ptr::null(),
+            )?;
         }
         Ok(())
     }
@@ -395,21 +500,47 @@ impl IMFMediaSourceEx_Impl for Source_Impl {
 }
 
 impl IMFGetService_Impl for Source_Impl {
-    fn GetService(&self, _service: *const GUID, _iid: *const GUID, _out: *mut *mut c_void) -> Result<()> {
+    fn GetService(
+        &self,
+        _service: *const GUID,
+        _iid: *const GUID,
+        _out: *mut *mut c_void,
+    ) -> Result<()> {
         Err(MF_E_UNSUPPORTED_SERVICE.into())
     }
 }
 
 impl IKsControl_Impl for Source_Impl {
-    fn KsProperty(&self, _: *const KSIDENTIFIER, _: u32, _: *mut c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsProperty(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         Err(ERROR_SET_NOT_FOUND.into())
     }
 
-    fn KsMethod(&self, _: *const KSIDENTIFIER, _: u32, _: *mut c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsMethod(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         Err(ERROR_SET_NOT_FOUND.into())
     }
 
-    fn KsEvent(&self, _: *const KSIDENTIFIER, _: u32, _: *mut c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsEvent(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         Err(ERROR_SET_NOT_FOUND.into())
     }
 }
@@ -427,7 +558,11 @@ impl IMFMediaEventGenerator_Impl for Stream_Impl {
 
     fn BeginGetEvent(&self, callback: Ref<IMFAsyncCallback>, state: Ref<IUnknown>) -> Result<()> {
         drop(self.core.live()?);
-        unsafe { self.core.stream_events.BeginGetEvent(callback.as_ref(), state.as_ref()) }
+        unsafe {
+            self.core
+                .stream_events
+                .BeginGetEvent(callback.as_ref(), state.as_ref())
+        }
     }
 
     fn EndGetEvent(&self, result: Ref<IMFAsyncResult>) -> Result<IMFMediaEvent> {
@@ -435,16 +570,32 @@ impl IMFMediaEventGenerator_Impl for Stream_Impl {
         unsafe { self.core.stream_events.EndGetEvent(result.as_ref()) }
     }
 
-    fn QueueEvent(&self, met: u32, ext: *const GUID, status: HRESULT, value: *const PROPVARIANT) -> Result<()> {
+    fn QueueEvent(
+        &self,
+        met: u32,
+        ext: *const GUID,
+        status: HRESULT,
+        value: *const PROPVARIANT,
+    ) -> Result<()> {
         drop(self.core.live()?);
-        unsafe { self.core.stream_events.QueueEventParamVar(met, ext, status, value) }
+        unsafe {
+            self.core
+                .stream_events
+                .QueueEventParamVar(met, ext, status, value)
+        }
     }
 }
 
 impl IMFMediaStream_Impl for Stream_Impl {
     fn GetMediaSource(&self) -> Result<IMFMediaSource> {
         drop(self.core.live()?);
-        let source = self.core.source.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|weak| weak.0.upgrade());
+        let source = self
+            .core
+            .source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|weak| weak.0.upgrade());
         source.ok_or(MF_E_SHUTDOWN.into())
     }
 
@@ -455,8 +606,12 @@ impl IMFMediaStream_Impl for Stream_Impl {
 
     fn RequestSample(&self, token: Ref<IUnknown>) -> Result<()> {
         let s = self.core.live()?;
-        let pump = s.pump.as_ref().ok_or(Error::from(windows::Win32::Media::MediaFoundation::MF_E_MEDIA_SOURCE_WRONGSTATE))?;
-        pump.requests.send(token.cloned().map(Agile)).map_err(|_| Error::from(MF_E_SHUTDOWN))
+        let pump = s.pump.as_ref().ok_or(Error::from(
+            windows::Win32::Media::MediaFoundation::MF_E_MEDIA_SOURCE_WRONGSTATE,
+        ))?;
+        pump.requests
+            .send(token.cloned().map(Agile))
+            .map_err(|_| Error::from(MF_E_SHUTDOWN))
     }
 }
 
@@ -480,15 +635,36 @@ impl IMFMediaStream2_Impl for Stream_Impl {
 }
 
 impl IKsControl_Impl for Stream_Impl {
-    fn KsProperty(&self, _: *const KSIDENTIFIER, _: u32, _: *mut c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsProperty(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         Err(ERROR_SET_NOT_FOUND.into())
     }
 
-    fn KsMethod(&self, _: *const KSIDENTIFIER, _: u32, _: *mut c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsMethod(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         Err(ERROR_SET_NOT_FOUND.into())
     }
 
-    fn KsEvent(&self, _: *const KSIDENTIFIER, _: u32, _: *mut c_void, _: u32, _: *mut u32) -> Result<()> {
+    fn KsEvent(
+        &self,
+        _: *const KSIDENTIFIER,
+        _: u32,
+        _: *mut c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> Result<()> {
         Err(ERROR_SET_NOT_FOUND.into())
     }
 }
@@ -504,8 +680,11 @@ impl Activate {
     pub fn create() -> Result<IUnknown> {
         let mut attributes = None;
         unsafe { MFCreateAttributes(&mut attributes, 1)? };
-        let activate: IMFActivate =
-            Activate { attributes: Agile(attributes.ok_or(Error::from(E_POINTER))?), source: Mutex::new(None) }.into();
+        let activate: IMFActivate = Activate {
+            attributes: Agile(attributes.ok_or(Error::from(E_POINTER))?),
+            source: Mutex::new(None),
+        }
+        .into();
         activate.cast()
     }
 
@@ -528,7 +707,10 @@ impl IMFActivate_Impl for Activate_Impl {
             }
             *slot = Some(Agile(source));
         }
-        let source = slot.as_ref().map(|s| s.0.clone()).ok_or(Error::from(E_POINTER))?;
+        let source = slot
+            .as_ref()
+            .map(|s| s.0.clone())
+            .ok_or(Error::from(E_POINTER))?;
         unsafe { source.query(iid, out).ok() }
     }
 
@@ -576,7 +758,9 @@ impl IMFAttributes_Impl for Activate_Impl {
     forward_out!(GetGUID(key: *const GUID) -> GUID);
     forward_out!(GetStringLength(key: *const GUID) -> u32);
     forward!(GetString(key: *const GUID, value: PWSTR, size: u32, length: *mut u32) -> Result<()>);
-    forward!(GetAllocatedString(key: *const GUID, value: *mut PWSTR, length: *mut u32) -> Result<()>);
+    forward!(
+        GetAllocatedString(key: *const GUID, value: *mut PWSTR, length: *mut u32) -> Result<()>
+    );
     forward_out!(GetBlobSize(key: *const GUID) -> u32);
     forward!(GetBlob(key: *const GUID, buf: *mut u8, size: u32, length: *mut u32) -> Result<()>);
     forward!(GetAllocatedBlob(key: *const GUID, buf: *mut *mut u8, size: *mut u32) -> Result<()>);
@@ -589,7 +773,14 @@ impl IMFAttributes_Impl for Activate_Impl {
     forward!(SetDouble(key: *const GUID, value: f64) -> Result<()>);
     forward!(SetGUID(key: *const GUID, value: *const GUID) -> Result<()>);
     fn SetString(&self, key: *const GUID, value: &PCWSTR) -> Result<()> {
-        unsafe { (Interface::vtable(&self.attributes.0).SetString)(self.attributes.0.as_raw(), key, *value).ok() }
+        unsafe {
+            (Interface::vtable(&self.attributes.0).SetString)(
+                self.attributes.0.as_raw(),
+                key,
+                *value,
+            )
+            .ok()
+        }
     }
     forward!(SetBlob(key: *const GUID, buf: *const u8, size: u32) -> Result<()>);
     forward!(SetUnknown(key: *const GUID, value: Ref<IUnknown>) -> Result<()>);

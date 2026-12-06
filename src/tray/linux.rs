@@ -41,7 +41,11 @@ impl ksni::Tray for Item {
 
     fn tool_tip(&self) -> ToolTip {
         let title = if self.live { LIVE_TITLE } else { TITLE };
-        ToolTip { title: title.into(), description: "Phone webcam".into(), ..Default::default() }
+        ToolTip {
+            title: title.into(),
+            description: "Phone webcam".into(),
+            ..Default::default()
+        }
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -85,7 +89,12 @@ impl Tray {
         let handle = Arc::new(Mutex::new(None));
         let slot = handle.clone();
         let register = move || {
-            if let Ok(h) = (Item { sender, live: false }).spawn() {
+            if let Ok(h) = (Item {
+                sender,
+                live: false,
+            })
+            .spawn()
+            {
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
             }
         };

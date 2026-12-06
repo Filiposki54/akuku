@@ -7,14 +7,16 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-    DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, MF_SEPARATOR, MF_STRING, PostMessageW,
-    RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, MF_SEPARATOR, MF_STRING,
+    PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow,
+    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
+    WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -54,14 +56,32 @@ impl Tray {
     unsafe fn create(sender: Sender) -> windows::core::Result<Self> {
         let instance: HINSTANCE = unsafe { GetModuleHandleW(PCWSTR::null()) }?.into();
         let class = w!("AkukuTray");
-        let wc = WNDCLASSW { lpfnWndProc: Some(Self::wndproc), hInstance: instance, lpszClassName: class, ..Default::default() };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(Self::wndproc),
+            hInstance: instance,
+            lpszClassName: class,
+            ..Default::default()
+        };
         if unsafe { RegisterClassW(&wc) } == 0 {
             return Err(windows::core::Error::from_thread());
         }
         // A hidden top-level window, never shown: the popup menu needs a window that can take the
         // foreground, which a message-only window cannot.
         let hwnd = unsafe {
-            CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("Akuku"), WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(instance), None)
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class,
+                w!("Akuku"),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
         }?;
         let icon = match unsafe { Self::icon(instance, false) } {
             Ok(icon) => icon,
@@ -84,7 +104,13 @@ impl Tray {
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         // Before Explorer is up (right after sign-in) this fails, and TaskbarCreated adds it later.
         let _ = unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
-        STATE.with_borrow_mut(|s| *s = Some(State { sender, data, taskbar_created }));
+        STATE.with_borrow_mut(|s| {
+            *s = Some(State {
+                sender,
+                data,
+                taskbar_created,
+            })
+        });
         Ok(Tray { hwnd, instance })
     }
 
@@ -113,7 +139,17 @@ impl Tray {
     unsafe fn icon(instance: HINSTANCE, live: bool) -> windows::core::Result<HICON> {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
         let (bgra, mask) = Icon::bgra_and_mask(size as u32, Self::tone(), live);
-        unsafe { CreateIcon(Some(instance), size, size, 1, 32, mask.as_ptr(), bgra.as_ptr()) }
+        unsafe {
+            CreateIcon(
+                Some(instance),
+                size,
+                size,
+                1,
+                32,
+                mask.as_ptr(),
+                bgra.as_ptr(),
+            )
+        }
     }
 
     /// The taskbar follows the system theme: a light theme wants the dark mark. Any trouble reading
@@ -134,7 +170,11 @@ impl Tray {
                 Some(&mut size),
             )
         };
-        if status.is_ok() && light == 1 { Tone::Dark } else { Tone::Light }
+        if status.is_ok() && light == 1 {
+            Tone::Dark
+        } else {
+            Tone::Light
+        }
     }
 
     fn set_tip(data: &mut NOTIFYICONDATAW, live: bool) {
@@ -174,11 +214,17 @@ impl Tray {
         }
     }
 
-    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe extern "system" fn wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
         // Clone what is needed and release the borrow: the menu's modal loop calls back in here.
-        let Some((sender, data, taskbar_created)) =
-            STATE.with_borrow(|s| s.as_ref().map(|s| (s.sender.clone(), s.data, s.taskbar_created)))
-        else {
+        let Some((sender, data, taskbar_created)) = STATE.with_borrow(|s| {
+            s.as_ref()
+                .map(|s| (s.sender.clone(), s.data, s.taskbar_created))
+        }) else {
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         };
         match msg {

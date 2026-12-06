@@ -34,12 +34,17 @@ fn server_version() -> Result<String, String> {
     let mut cmd = crate::tools::command("scrcpy");
     cmd.arg("--version");
     let out = crate::tools::run_output(&mut cmd, ADB_TIMEOUT).map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => "scrcpy not found in PATH, install the scrcpy package".to_string(),
+        io::ErrorKind::NotFound => {
+            "scrcpy not found in PATH, install the scrcpy package".to_string()
+        }
         io::ErrorKind::TimedOut => "scrcpy --version timed out".to_string(),
         _ => format!("scrcpy: {e}"),
     })?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let version = text.split_whitespace().nth(1).ok_or_else(|| "Unknown scrcpy version".to_string())?;
+    let version = text
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| "Unknown scrcpy version".to_string())?;
     if !crate::tools::is_safe_token(version) {
         return Err("Invalid scrcpy version".into());
     }
@@ -48,7 +53,9 @@ fn server_version() -> Result<String, String> {
 
 fn random_id() -> u32 {
     let mut b = [0u8; 4];
-    let _ = rustls::crypto::ring::default_provider().secure_random.fill(&mut b);
+    let _ = rustls::crypto::ring::default_provider()
+        .secure_random
+        .fill(&mut b);
     u32::from_le_bytes(b) & 0x7fff_ffff
 }
 
@@ -70,13 +77,20 @@ impl Forward {
     fn open(serial: &str, remote: &str) -> Result<Self, String> {
         let out = adb(serial, &["forward", "tcp:0", remote])?;
         let port = Self::parse_port(&out)?;
-        Ok(Forward { serial: serial.to_string(), port })
+        Ok(Forward {
+            serial: serial.to_string(),
+            port,
+        })
     }
 }
 
 impl Drop for Forward {
     fn drop(&mut self) {
-        let _ = adb_with_timeout(&self.serial, &["forward", "--remove", &format!("tcp:{}", self.port)], ADB_CLEANUP_TIMEOUT);
+        let _ = adb_with_timeout(
+            &self.serial,
+            &["forward", "--remove", &format!("tcp:{}", self.port)],
+            ADB_CLEANUP_TIMEOUT,
+        );
     }
 }
 
@@ -92,7 +106,11 @@ impl TailLog {
             self.bytes.extend(&chunk[chunk.len() - MAX_LOG_BYTES..]);
             return;
         }
-        let overflow = self.bytes.len().saturating_add(chunk.len()).saturating_sub(MAX_LOG_BYTES);
+        let overflow = self
+            .bytes
+            .len()
+            .saturating_add(chunk.len())
+            .saturating_sub(MAX_LOG_BYTES);
         if overflow > 0 {
             self.bytes.drain(..overflow);
         }
@@ -120,7 +138,12 @@ impl Drop for Session {
     }
 }
 
-fn fill(stream: &mut TcpStream, buf: &mut [u8], shared: &Shared, generation: u64) -> io::Result<bool> {
+fn fill(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    shared: &Shared,
+    generation: u64,
+) -> io::Result<bool> {
     let mut done = 0;
     while done < buf.len() {
         if !shared.fast_wanted() || shared.generation() != generation {
@@ -129,7 +152,11 @@ fn fill(stream: &mut TcpStream, buf: &mut [u8], shared: &Shared, generation: u64
         match stream.read(&mut buf[done..]) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(n) => done += n,
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
         }
@@ -142,7 +169,11 @@ fn explain(log: &str) -> String {
         "Another app on the phone is using the camera".into()
     } else if log.contains("CAMERA_DISABLED") {
         "Android blocked access to the camera".into()
-    } else if let Some(line) = log.lines().rev().find(|l| l.contains("ERROR") || l.contains("Exception")) {
+    } else if let Some(line) = log
+        .lines()
+        .rev()
+        .find(|l| l.contains("ERROR") || l.contains("Exception"))
+    {
         line.trim().chars().take(160).collect()
     } else {
         "The phone stopped the 60 fps mode".into()
@@ -181,9 +212,15 @@ fn connect(port: u16, dummy: bool) -> Option<TcpStream> {
 fn prepare(serial: &str) -> Result<String, String> {
     let version = server_version()?;
     let server = crate::tools::scrcpy_server()?;
-    adb_with_timeout(serial, &["push", &server.to_string_lossy(), REMOTE], ADB_PUSH_TIMEOUT)
-        .map_err(|e| format!("Could not push the server to the phone: {e}"))?;
-    Ok(format!("CLASSPATH={REMOTE} app_process / com.genymobile.scrcpy.Server {version}"))
+    adb_with_timeout(
+        serial,
+        &["push", &server.to_string_lossy(), REMOTE],
+        ADB_PUSH_TIMEOUT,
+    )
+    .map_err(|e| format!("Could not push the server to the phone: {e}"))?;
+    Ok(format!(
+        "CLASSPATH={REMOTE} app_process / com.genymobile.scrcpy.Server {version}"
+    ))
 }
 
 fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> {
@@ -196,8 +233,16 @@ fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> 
     let forward = Forward::open(serial, &format!("localabstract:scrcpy_{scid:08x}"))?;
     let port = forward.port;
 
-    let audio = if mic { "audio=true audio_source=mic audio_codec=raw" } else { "audio=false" };
-    let bit_rate = if u64::from(width) * u64::from(height) > 1920 * 1080 { 40_000_000 } else { 20_000_000 };
+    let audio = if mic {
+        "audio=true audio_source=mic audio_codec=raw"
+    } else {
+        "audio=false"
+    };
+    let bit_rate = if u64::from(width) * u64::from(height) > 1920 * 1080 {
+        40_000_000
+    } else {
+        20_000_000
+    };
     let command = format!(
         "{server} scid={scid:08x} log_level=warn video_source=camera {camera} {audio} control=false \
          tunnel_forward=true send_device_meta=false send_stream_meta=false \
@@ -211,9 +256,15 @@ fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> 
         .spawn()
         .map_err(|e| format!("adb: {e}"))?;
     let log = Arc::new(Mutex::new(TailLog::default()));
-    for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as _)]
-        .into_iter()
-        .flatten()
+    for pipe in [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child.stderr.take().map(|p| Box::new(p) as _),
+    ]
+    .into_iter()
+    .flatten()
     {
         let log = log.clone();
         thread::spawn(move || {
@@ -224,7 +275,10 @@ fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> 
             }
         });
     }
-    let mut session = Session { child, _forward: forward };
+    let mut session = Session {
+        child,
+        _forward: forward,
+    };
     let failed = |session: &mut Session| {
         let _ = session.child.kill();
         let _ = session.child.wait();
@@ -248,12 +302,17 @@ fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> 
     if mic {
         match connect(port, false) {
             Some(audio) => {
-                thread::Builder::new().name("audio".into()).spawn(move || read_audio(audio)).ok();
+                thread::Builder::new()
+                    .name("audio".into())
+                    .spawn(move || read_audio(audio))
+                    .ok();
             }
             None => eprintln!("USB: no phone audio in 60 fps mode"),
         }
     }
-    socket.set_read_timeout(Some(Duration::from_millis(300))).map_err(|e| e.to_string())?;
+    socket
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .map_err(|e| e.to_string())?;
     let _ = socket.set_nodelay(true);
     shared.set_camera(Some(direct.describe()));
 
@@ -312,9 +371,18 @@ pub fn controller(shared: Arc<Shared>) {
         if serial != probed {
             shared.set_lenses(Vec::new());
             if let Some(s) = &serial {
-                let lenses = prepare(s).map(|server| cameras::probe(s, &server)).unwrap_or_default();
+                let lenses = prepare(s)
+                    .map(|server| cameras::probe(s, &server))
+                    .unwrap_or_default();
                 let names: Vec<_> = lenses.iter().map(|l| l.label.as_str()).collect();
-                println!("USB: phone cameras: {}", if names.is_empty() { "none".into() } else { names.join(", ") });
+                println!(
+                    "USB: phone cameras: {}",
+                    if names.is_empty() {
+                        "none".into()
+                    } else {
+                        names.join(", ")
+                    }
+                );
                 shared.set_lenses(lenses);
             }
             probed = serial.clone();
