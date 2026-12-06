@@ -680,6 +680,25 @@ function onFast(state, error) {
 }
 
 const MAX_PART = 200000;
+// The computer acknowledges every frame as it arrives. Frames waiting this long for an answer, while
+// nothing more leaves the phone, mean it is gone; the WebRTC connection itself can take 5-10 s more to
+// notice, and the page would still say it is live.
+const SILENT_COMPUTER_MS = 2500;
+
+class Watchdog {
+  // Called every second. A shrinking send buffer counts as progress, so a big frame crawling over weak
+  // Wi-Fi does not look like a dead computer.
+  static check(sock) {
+    if (sock?.readyState !== 1) return;
+    const buffered = sock.bufferedAmount;
+    if (buffered < (sock.buffered ?? Infinity)) sock.heard = performance.now();
+    sock.buffered = buffered;
+    if (inflight < 4 || performance.now() - sock.heard <= SILENT_COMPUTER_MS) return;
+    sock.close();
+    // A WebSocket reports the close only after the closing handshake, which a hung computer never sends.
+    if (ws === sock) sock.onclose?.({code: 1006});
+  }
+}
 class DirectSocket {
   static broken = false;
   static sessionTrusted = new Set();
@@ -762,6 +781,7 @@ class DirectSocket {
       .catch(e => { console.warn('WebRTC', e); this.finish(1006); });
   }
   get bufferedAmount() { return this.dc?.bufferedAmount ?? 0; }
+  close() { this.finish(1006); }
   async send(data) {
     if (this.readyState !== 1) return;
     try {
@@ -815,9 +835,10 @@ function connect() {
     : new WebSocket(`${proto}//${location.host}/ws?t=${encodeURIComponent(token)}`);
   let opened = false;
   inflight = 0;
+  sock.heard = performance.now();
   sock.binaryType = 'arraybuffer';
   sock.onopen = () => {
-    opened = true; needKey = true;
+    opened = true; needKey = true; sock.heard = performance.now();
     if (stream) status('Live on your computer', 'ok');
     sendInfo();
     sendText('mic:' + (micWanted ? 1 : 0));
@@ -825,6 +846,7 @@ function connect() {
     if (leavingFast) sendText('mode:30');
   };
   sock.onmessage = ({data}) => {
+    sock.heard = performance.now();
     if (data === 'k') { inflight = Math.max(0, inflight - 1); return; }
     if (data === 'key') { needKey = true; return; }
     if (data.startsWith('usb:')) { usbReady = data === 'usb:1'; updateControls(); return; }
@@ -863,6 +885,7 @@ function connect() {
   sock.onclose = e => {
     if (ws !== sock) return;
     ws = null;
+    computerFps = 0;
     if (e.code === 4000) {
       stopCamera();
       stopMic();
@@ -878,6 +901,7 @@ function connect() {
 }
 
 setInterval(() => {
+  Watchdog.check(ws);
   const live = ws?.readyState === 1;
   if (fast === 'on') $('#stats').textContent = live ? `computer: ${computerFps} fps` : '';
   else $('#stats').textContent = live && stream
