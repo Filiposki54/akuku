@@ -13,13 +13,22 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container: archlinux:base-20261129.0.632636@sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel git rust clang ffmpeg
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo fmt --all -- --check
       - run: cargo test --release --locked
       # Arch's rust package ships cargo-clippy and clippy-driver in /usr/bin.
       - run: cargo clippy --release --locked --all-targets -- -D warnings
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
+        with:
+          command: check advisories licenses bans sources
 
   macos:
     runs-on: macos-latest
@@ -33,8 +42,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
           rustup target add x86_64-pc-windows-gnullvm i686-pc-windows-gnullvm
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev nsis
@@ -102,8 +109,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: shellcheck -s sh site/install.sh
       - run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev
           echo "LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' | sort -V | tail -1)")" >> "$GITHUB_ENV"
@@ -119,7 +124,7 @@ jobs:
         env:
           # The runner's own Ubuntu mirror. archive.ubuntu.com is slow or unreachable from runners.
           APT_MIRROR: http://azure.archive.ubuntu.com/ubuntu
-      - run: packaging/test-install.sh archlinux:latest dist/akuku-linux-x64.tar.gz
+      - run: packaging/test-install.sh archlinux:base-20261129.0.632636@sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7 dist/akuku-linux-x64.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux

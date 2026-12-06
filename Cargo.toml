@@ -9,7 +9,6 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-akuku-camera = { path = "camera" }
 ab_glyph = { version = "0.2.32", default-features = false, features = ["std"] }
 axum = { version = "0.8.9", features = ["ws"] }
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
@@ -43,6 +42,7 @@ libc = "0.2.191"
 ksni = { version = "0.3.8", default-features = false, features = ["blocking", "tokio"] }
 
 [target.'cfg(windows)'.dependencies]
+akuku-camera = { path = "camera" }
 windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

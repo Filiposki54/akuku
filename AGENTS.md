@@ -8,7 +8,7 @@ The maintainer asks for features through an engineering bot. GitHub issues are f
 
 ## Merging
 
-- For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `windows`, `GitGuardian Security Checks` and `public-check`. `macos` is informational.
+- For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `linux-camera`, `windows`, `phone-e2e`, `GitGuardian Security Checks` and `public-check`. `macos` is informational.
 - Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging, releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these.
 - Never use `--admin`. It bypasses the checks.
 - Publish a release only when the maintainer asks for one.
@@ -18,6 +18,7 @@ The maintainer asks for features through an engineering bot. GitHub issues are f
 Run these before you open or update a PR that touches `src/`, `Cargo.*` or `packaging/`:
 
 ```
+cargo fmt --all -- --check
 cargo build --release --locked
 cargo test --release --locked
 cargo clippy --release --locked --all-targets -- -D warnings
