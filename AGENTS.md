@@ -24,7 +24,9 @@ cargo clippy --release --locked --all-targets -- -D warnings
 .agents/skills/verify-akuku/verify.sh all
 ```
 
-The last command starts Akuku, pairs the phone page from your working tree with a fake camera, and passes when the computer receives frames. The `verify-akuku` skill describes it and the per-feature recipes. Put its `result.txt` and `phone.txt` lines and its screenshots in the PR.
+The last command starts Akuku, opens the phone page from your working tree on a web origin, trusts the computer, streams with a fake camera, then stops and restarts Akuku and checks every page state at 360 and 412 px. The `verify-akuku` skill describes it and the per-feature recipes. Put its `result.txt` and `phone.txt` lines and its screenshots in the PR. When the maintainer's Akuku owns port 8443, run it in a network namespace as the skill shows; never stop that Akuku.
+
+`.agents/skills/verify-akuku/features.json` lists every user-visible feature and its checks. A PR that adds a user-visible feature adds its entry and a scenario in the same PR. A fixed bug adds a check that fails before the fix, and removing a feature means deleting its entry. Every new check gets a mutation that turns it red (`verify.sh mutate`) and a row in `docs/testing.md`. A check that stays green under its mutation is fixed or deleted, never kept. A step that could not run is reported as `SKIP`, never as `PASS`. The `phone-e2e` workflow fails when a feature has no passing check. It runs this commit's phone page with this commit's Akuku and with the latest release, because Pages publishes the page to every user at once.
 
 GitHub Actions builds Linux, macOS and Windows on every PR. If a check fails for a reason unrelated to the change (for example the Arch image), rerun it once and note the flake in the PR.
 

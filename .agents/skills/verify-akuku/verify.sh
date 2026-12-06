@@ -1,44 +1,82 @@
 #!/usr/bin/env bash
 set -uo pipefail
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+HERE=$(cd "$(dirname "$0")" && pwd)
 RUNS=$ROOT/target/verify-akuku
 RUN=$(cat "$RUNS/current" 2>/dev/null)
 PORT=8443
 CDP=9334
+# The phone page is served from http://$WEB_HOST:<port>/cam/. Each port is a separate origin with its own
+# trusted-computer list, so the scenarios can show the trust screen more than once.
+WEB_HOST=127.0.0.2
+WEB_PORTS=(8780 8781 8782 8783)
 BIN=${AKUKU_VERIFY_BIN:-$ROOT/target/release/akuku}
 CHROMIUM=${AKUKU_VERIFY_CHROMIUM:-chromium}
+PAGE=${AKUKU_VERIFY_PAGE:-$ROOT/src/phone.html}
 
 fail() { echo "FAIL: $*" | tee -a "${RUN:-/dev/null}/result.txt" >&2; exit 1; }
 alive() {
   local pid
   pid=$(cat "$RUN/$1.pid" 2>/dev/null) || return 1
   case $1 in
-    akuku) [[ $(readlink "/proc/$pid/exe" 2>/dev/null) == "$BIN" ]] ;;
+    akuku) [[ $(readlink "/proc/$pid/exe" 2>/dev/null) == "$(readlink -f "$BIN")" ]] ;;
     chrome) tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF -- "--user-data-dir=$RUN/chrome" ;;
+    web) tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF -- "$HERE/serve.mjs" ;;
   esac
 }
 listeners() { ss -Hlntup "( sport = :$PORT )" 2>/dev/null; }
+cdp_busy() { [[ -n $(ss -Hltn "( sport = :$CDP )" 2>/dev/null) ]]; }
+# Kills a process group and waits until it is gone, so the next run can take its ports.
+reap() {
+  local pid; pid=$(cat "$RUN/$1.pid" 2>/dev/null) || return 0
+  kill -- -"$pid" 2>/dev/null
+  for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  kill -9 -- -"$pid" 2>/dev/null
+  rm -f "$RUN/$1.pid"
+}
+
+# Starts Akuku with this run's state, so a restart keeps the pairing token and the certificate.
+start() {
+  [[ -n $(listeners) ]] && fail "port $PORT is already in use; run doctor, then stop that Akuku yourself"
+  local args; read -ra args < "$RUN/args"
+  echo "--- start $(date +%T)" >> "$RUN/akuku.log"
+  XDG_STATE_HOME=$RUN/state AKUKU_NO_UPDATE_CHECK=1 setsid "$BIN" "${args[@]}" >> "$RUN/akuku.log" 2>&1 &
+  echo $! > "$RUN/akuku.pid"
+  local pid; pid=$(cat "$RUN/akuku.pid")
+  for _ in $(seq 40); do
+    grep -qE '#t=|^Wi-Fi: no local network' "$RUN/akuku.log" && [[ -n $(listeners | grep "pid=$pid") ]] && { echo "started: akuku pid $pid"; return; }
+    kill -0 "$pid" 2>/dev/null || fail "akuku exited: $(tail -3 "$RUN/akuku.log")"
+    sleep 0.25
+  done
+  fail "akuku printed no pairing link within 10 s"
+}
+
+# Kills Akuku the hard way, as a crash or a closed laptop lid would.
+stop() {
+  alive akuku || return 0
+  kill -9 -- -"$(cat "$RUN/akuku.pid")"
+  for _ in $(seq 40); do [[ -z $(listeners) ]] && { echo "stopped: akuku"; return; }; sleep 0.1; done
+  fail "akuku still owns port $PORT after kill"
+}
 
 launch() {
   [[ -n $(listeners) ]] && fail "port $PORT is already in use; run doctor, then stop that Akuku yourself"
   if [[ -z ${AKUKU_VERIFY_BIN:-} ]]; then
     cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
   fi
+  [[ -x $BIN ]] || fail "no akuku binary at $BIN"
   RUN=$RUNS/$(date +%Y%m%d-%H%M%S)
-  mkdir -p "$RUN/state" "$RUN/cam"
+  mkdir -p "$RUN/state" "$RUN/cam" "$RUN/shots"
   ln -sfn "$RUN" "$RUNS/latest"; echo "$RUN" > "$RUNS/current"
-  cp "$ROOT/src/phone.html" "$RUN/cam/index.html"
+  cp "$PAGE" "$RUN/cam/index.html"
   local args=(--no-usb)
   [[ -z ${WAYLAND_DISPLAY:-}${DISPLAY:-} || -n ${AKUKU_VERIFY_NO_WINDOW:-} ]] && args+=(--no-window)
   echo "${args[*]}" > "$RUN/args"
-  XDG_STATE_HOME=$RUN/state setsid "$BIN" "${args[@]}" > "$RUN/akuku.log" 2>&1 &
-  echo $! > "$RUN/akuku.pid"
-  for _ in $(seq 40); do
-    grep -qE '#t=|^Wi-Fi: no local network' "$RUN/akuku.log" && [[ -n $(listeners | grep "pid=$(cat "$RUN/akuku.pid")") ]] && { echo "launched: $RUN"; return; }
-    kill -0 "$(cat "$RUN/akuku.pid")" 2>/dev/null || fail "akuku exited: $(tail -3 "$RUN/akuku.log")"
-    sleep 0.25
-  done
-  fail "akuku printed no pairing link within 10 s"
+  setsid node "$HERE/serve.mjs" "$RUN/cam/index.html" "$WEB_HOST" "${WEB_PORTS[@]}" > "$RUN/web.log" 2>&1 &
+  echo $! > "$RUN/web.pid"
+  start > /dev/null || exit 1
+  for _ in $(seq 20); do curl -fs -o /dev/null "http://$WEB_HOST:${WEB_PORTS[0]}/cam/" && { echo "launched: $RUN"; return; }; sleep 0.25; done
+  fail "the phone page server did not start: $(tail -3 "$RUN/web.log")"
 }
 
 doctor() {
@@ -51,29 +89,57 @@ doctor() {
   echo "doctor: ok (pid $pid, run $RUN)"
 }
 
+# The pairing fragment (#t=…&d=…&f=…) from Akuku's own output.
+fragment() {
+  case ${AKUKU_VERIFY_LINK:-wifi} in
+    iphone) grep -A1 '^iPhone: Personal Hotspot found' "$RUN/akuku.log" | grep -o '#t=[^ ]*' | tail -1 ;;
+    *) grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1 ;;
+  esac
+}
+
 phone() {
   doctor >/dev/null || exit 1
-  local frag chrome_pid
-  case ${AKUKU_VERIFY_LINK:-wifi} in
-    iphone) frag=$(grep -A1 '^iPhone: Personal Hotspot found' "$RUN/akuku.log" | grep -o '#t=[^ ]*' | tail -1) ;;
-    *) frag=$(grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1) ;;
-  esac
+  local frag url
+  frag=$(fragment)
   [[ -n $frag ]] || fail "no ${AKUKU_VERIFY_LINK:-wifi} link in akuku.log"
+  echo "$frag" > "$RUN/fragment"
+  # AKUKU_VERIFY_ORIGIN=file keeps the old shortcut, which skips the trust screen.
+  if [[ ${AKUKU_VERIFY_ORIGIN:-http} == file ]]; then url="file://$RUN/cam/index.html$frag"
+  else url="http://$WEB_HOST:${WEB_PORTS[0]}/cam/index.html$frag"; fi
+  for _ in $(seq 50); do cdp_busy || break; sleep 0.1; done
+  cdp_busy && fail "port $CDP is already in use by another browser"
+  open_chrome "$url"
+  if ! node "$HERE/phone.mjs" $CDP "$RUN" "$(cat "$RUN/chrome.pid")"; then
+    # A cold headless Chrome sometimes never opens its DevTools port; start it once more and say so.
+    grep -q 'cdp port unreachable' "$RUN/phone.txt" 2>/dev/null || fail "phone page: $(tail -1 "$RUN/phone.txt" 2>/dev/null)"
+    echo "INFO: chrome opened no DevTools port within 30 s; restarted it once" | tee -a "$RUN/result.txt"
+    reap chrome; rm -rf "$RUN/chrome"
+    open_chrome "$url"
+    node "$HERE/phone.mjs" $CDP "$RUN" "$(cat "$RUN/chrome.pid")" || fail "phone page: $(tail -1 "$RUN/phone.txt" 2>/dev/null)"
+  fi
+  echo "PASS: phone live, computer receives frames" | tee -a "$RUN/result.txt"
+}
+
+open_chrome() {
   local sandbox=(); [[ $(id -u) == 0 ]] && sandbox=(--no-sandbox)
   setsid "$CHROMIUM" "${sandbox[@]}" --headless=new --user-data-dir="$RUN/chrome" --remote-debugging-port=$CDP --no-first-run --no-default-browser-check \
     --use-fake-device-for-media-stream${AKUKU_VERIFY_FAKE_CAMERA:+=$AKUKU_VERIFY_FAKE_CAMERA} \
     ${AKUKU_VERIFY_CAMERA_FILE:+--use-file-for-fake-video-capture=$AKUKU_VERIFY_CAMERA_FILE} --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required \
-    --disable-features=LocalNetworkAccessChecks --window-size=412,860 "file://$RUN/cam/index.html$frag" \
-    > "$RUN/chrome.log" 2>&1 &
-  chrome_pid=$!
-  echo "$chrome_pid" > "$RUN/chrome.pid"
-  node "$(dirname "$0")/phone.mjs" $CDP "$RUN" "$chrome_pid" || fail "phone page: $(tail -1 "$RUN/phone.txt" 2>/dev/null)"
-  echo "PASS: phone live, computer receives frames" | tee -a "$RUN/result.txt"
+    --disable-features=LocalNetworkAccessChecks --lang=pl-PL --accept-lang=pl-PL,pl --window-size=412,860 "$1" \
+    >> "$RUN/chrome.log" 2>&1 &
+  echo $! > "$RUN/chrome.pid"
+}
+
+scenarios() {
+  doctor >/dev/null || exit 1
+  alive chrome || fail "no phone page; run phone first"
+  AKUKU_VERIFY_WEB="http://$WEB_HOST" AKUKU_VERIFY_WEB_PORTS="${WEB_PORTS[*]}" \
+    node "$HERE/scenarios.mjs" $CDP "$RUN" "$0" "$BIN" "$ROOT"
 }
 
 window() {
-  grep -q -- --no-window "$RUN/args" && { echo "window: skip (launched with --no-window)"; return; }
-  command -v hyprctl >/dev/null && command -v grim >/dev/null || { echo "window: skip (needs hyprctl and grim)"; return; }
+  grep -q -- --no-window "$RUN/args" && { echo "SKIP: [window] launched with --no-window" | tee -a "$RUN/result.txt"; return; }
+  command -v hyprctl >/dev/null && command -v grim >/dev/null || { echo "SKIP: [window] needs hyprctl and grim" | tee -a "$RUN/result.txt"; return; }
   local pid at; pid=$(cat "$RUN/akuku.pid")
   at=$(hyprctl clients -j | jq -r --argjson p "$pid" '.[] | select(.pid == $p) | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -1)
   [[ -n $at ]] || fail "no Akuku window for pid $pid"
@@ -82,23 +148,158 @@ window() {
 
 cleanup() {
   [[ $RUN == "$RUNS"/2* && -d $RUN ]] || return 0
-  for p in chrome akuku; do
-    alive "$p" && kill -- -"$(cat "$RUN/$p.pid")"
-    rm -f "$RUN/$p.pid"
+  for p in chrome akuku web; do
+    if alive "$p"; then reap "$p"; else rm -f "$RUN/$p.pid"; fi
   done
-  sleep 1
+  for _ in $(seq 50); do cdp_busy || [[ -n $(listeners) ]] || break; sleep 0.1; done
   rm -rf "$RUN/state" "$RUN/chrome" "$RUNS/current"
   echo "evidence kept: $RUN"
+  if cdp_busy || [[ -n $(listeners) ]]; then
+    echo "cleanup: port $CDP or $PORT is still in use; the next run will refuse to start" >&2
+    return 1
+  fi
+}
+
+# Proves the checks can fail. Each line breaks one behaviour, runs the checks that guard it, and
+# expects every listed check to go red. On the phone page, "@<commit>" serves the page from a commit
+# that had the bug and "find ==> replace" edits this commit's page once; a check marked "+" runs first
+# as setup and must pass. "cargo:<test>" lines edit one Rust file ("<file>: find ==> replace"), run that
+# test in a separate target dir and restore the file. Each check must pass unmutated first (baseline),
+# so a red check is the mutation's doing. A mutation that leaves its checks green means a test that
+# cannot fail: fix it or delete it.
+MUTATIONS=$(cat <<'LIST'
+trust-skipped ;; trust-screen ;; return !DirectSocket.isTrusted(print); ==> return false;
+no-frames ;; live ;; inflight >= 4) return; ==> inflight >= 0) return;
+translated-page ;; notranslate ;; @a26945d
+stats-over-pills ;; layout/live ;; @068a312
+button-too-wide ;; +takeover layout/trust ;; </style> ==> #trust{min-width:420px}</style>
+stale-live ;; stale-live ;; @a9e202b
+no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 1500); ==> retry = 0;
+no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
+broken-link-silent ;; broken-link ;; status('This link is broken. Scan the QR code on your computer again.', 'warn'); ==> status('Connecting…');
+no-token-silent ;; no-token ;; if (!token) { ==> if (false) {
+dead-1080p ;; quality ;; $('#r1080').onclick = () => sendText('res:1920x1080'); ==> $('#r1080').onclick = () => {};
+dead-lens ;; lens-switch ;; if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id); ==> ;
+dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
+dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};
+before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7
+mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.state === 'ok') $('#sub').textContent = text; ==> if (false) $('#sub').textContent = text;
+jpeg-forever ;; contract/h264-after-restart ;; @c26016a
+cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
+qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {
+f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => true, ==> Key::Named(NamedKey::F11) => false,
+no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
+usb-60fps-flag ;; cargo:direct_updates_native_60fps ;; src/server.rs: (d.high_speed || d.fps >= 60) as u8 ==> d.high_speed as u8
+takeover-session ;; cargo:replaced_session_becomes_inactive ;; src/server.rs: self.shared.is_active(self.id) ==> { let _ = self.id; true }
+origin-any-host ;; cargo:origin_check ;; src/server.rs: Self::is_ip_authority(origin_authority) && origin_authority ==> origin_authority
+replay-guard ;; cargo:replay_guard_rejects_duplicate_trans_id ;; src/rtc.rs: self.seen.iter().any(|&(existing, _)| existing == id) || self.seen.len() >= MAX_REPLAY_IDS ==> self.seen.len() >= MAX_REPLAY_IDS
+hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10, 2..=14] ==> [172, 20, 10, 2..=15]
+semver-pre ;; cargo:compares_by_semver_precedence ;; src/update.rs: .then_with(|| Self::compare_pre(&self.pre, &other.pre)) ==> .then_with(|| Ordering::Equal)
+tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
+LIST
+)
+
+# Replaces the one occurrence of $2 in file $1 with $3; fails when $2 is not there exactly once.
+replace_once() {
+  node -e 'const fs = require("fs"); const [f, a, b] = process.argv.slice(1); const s = fs.readFileSync(f, "utf8");
+    if (s.split(a).length !== 2) process.exit(1); fs.writeFileSync(f, s.replace(a, () => b));' "$1" "$2" "$3"
+}
+
+# One cargo test under one mutation of its Rust file; the file is restored even on Ctrl-C.
+rust_mutant() {
+  local id=$1 test=${2#cargo:} file=${3%%: *} edit=${3#*: } out=$4 s
+  local path=$ROOT/$file target=${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}
+  git -C "$ROOT" diff --quiet -- "$file" || { echo "FAIL: [mutant/$id] $file has uncommitted changes; not touching it"; return 1; }
+  if [[ ! -f $target/baseline-ok ]]; then
+    CARGO_TARGET_DIR=$target cargo test --release --locked -q --manifest-path "$ROOT/Cargo.toml" > "$out/cargo-baseline.log" 2>&1 \
+      || { echo "FAIL: [mutant/$id] cargo test fails without any mutation (baseline)"; return 1; }
+    touch "$target/baseline-ok"
+  fi
+  cp "$path" "$out/$id.orig"
+  trap 'cp "$out/$id.orig" "$path"' EXIT INT TERM
+  replace_once "$path" "${edit%% ==> *}" "${edit#* ==> }" \
+    || { cp "$out/$id.orig" "$path"; trap - EXIT INT TERM; echo "FAIL: [mutant/$id] $file no longer has: ${edit%% ==> *}"; return 1; }
+  CARGO_TARGET_DIR=$target cargo test --release --locked -q --manifest-path "$ROOT/Cargo.toml" "$test" > "$out/$id.log" 2>&1; s=$?
+  cp "$out/$id.orig" "$path"; trap - EXIT INT TERM
+  if grep -q 'could not compile' "$out/$id.log"; then echo "FAIL: [mutant/$id] the mutated code does not compile"; return 1; fi
+  # Red counts only when the named test failed and no other test did.
+  local failed others
+  failed=$(sed -n 's/^---- \(.*\) stdout ----$/\1/p' "$out/$id.log")
+  others=$(grep -vE "(^|::)$test\$" <<<"$failed")
+  if (( s != 0 )) && [[ -n $failed && -z $others ]]; then echo "PASS: [mutant/$id] went red: $test"; return 0; fi
+  if [[ -n $others ]]; then echo "FAIL: [mutant/$id] other tests failed, nothing proven: $(paste -sd' ' <<<"$others")"; return 1; fi
+  if (( s != 0 )); then echo "FAIL: [mutant/$id] cargo test failed without a test failure; see $id.log"; return 1; fi
+  echo "FAIL: [mutant/$id] survived: $test stayed green"; return 1
+}
+
+mutate() {
+  [[ -x $BIN ]] || cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
+  local out line id expect src page only c notrust survived=0 red green setup errored
+  out=$RUNS/mutate-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
+  rm -f "${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}/baseline-ok"
+  while IFS= read -r line; do
+    id=${line%% ;; *}; line=${line#* ;; }; expect=${line%% ;; *}; src=${line#* ;; }
+    [[ -n ${AKUKU_VERIFY_MUTATION:-} && ! $id =~ ^($AKUKU_VERIFY_MUTATION)$ ]] && continue
+    if [[ $expect == cargo:* ]]; then
+      rust_mutant "$id" "$expect" "$src" "$out" | tee -a "$out/result.txt"; (( PIPESTATUS[0] )) && survived=1
+      continue
+    fi
+    # Baseline: every check this mutation expects to break passes on the unmutated page.
+    [[ -f $out/baseline/result.txt ]] || "$HERE/ci.sh" "$BIN" "$out/baseline" > "$out/baseline.log" 2>&1
+    for c in $expect; do
+      grep -qE "^PASS: \[${c#+}(-[0-9]+)?\] " "$out/baseline/result.txt" 2>/dev/null && continue
+      echo "FAIL: [mutant/$id] ${c#+} does not pass on the unmutated page, so its red proves nothing" | tee -a "$out/result.txt"
+      survived=1; continue 2
+    done
+    page=$out/$id.html
+    if [[ $src == @* ]]; then
+      git -C "$ROOT" show "${src#@}:src/phone.html" > "$page" || fail "no page at ${src#@}"
+    else
+      cp "$PAGE" "$page"
+      replace_once "$page" "${src%% ==> *}" "${src#* ==> }" \
+        || { echo "FAIL: [mutant/$id] the page no longer has: ${src%% ==> *}" | tee -a "$out/result.txt"; survived=1; continue; }
+      # A mutation that breaks the script kills every check at once and proves nothing about its own.
+      node "$HERE/lint-phone.mjs" "$page" > /dev/null \
+        || { echo "FAIL: [mutant/$id] the mutated page does not pass lint-phone" | tee -a "$out/result.txt"; survived=1; continue; }
+    fi
+    only=$(tr ' ' '\n' <<<"$expect" | sed 's/^+//' | paste -sd'|')
+    # Pages from before the trust screen (#27) go straight to live.
+    notrust=; grep -q requiresConfirmation "$page" || notrust=1
+    AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
+      "$HERE/ci.sh" "$BIN" "$out/$id" > "$out/$id.log" 2>&1
+    red=(); green=(); setup=(); errored=()
+    for c in $expect; do
+      # A setup check must still pass, so the checks after it ran on the state they expect.
+      if [[ $c == +* ]]; then grep -qE "^PASS: \[${c#+}(-[0-9]+)?\] " "$out/$id/result.txt" 2>/dev/null || setup+=("${c#+}"); continue; fi
+      # Only a failed assertion of this exact check (layout checks: any width) counts. A crash or
+      # timeout of the check ("error:"), such as Akuku failing to start or CDP timing out, does not.
+      if grep -qE "^FAIL: \[$c(-[0-9]+)?\] " "$out/$id/result.txt" 2>/dev/null \
+        && ! grep -qE "^FAIL: \[$c(-[0-9]+)?\] error: " "$out/$id/result.txt"; then red+=("$c")
+      elif grep -qE "^FAIL: \[$c(-[0-9]+)?\] error: " "$out/$id/result.txt" 2>/dev/null; then errored+=("$c")
+      else green+=("$c"); fi
+    done
+    if (( ${#setup[@]} )); then
+      survived=1; echo "FAIL: [mutant/$id] setup check ${setup[*]} did not pass; nothing proven" | tee -a "$out/result.txt"
+    elif (( ${#errored[@]} )); then
+      survived=1; echo "FAIL: [mutant/$id] ${errored[*]} crashed or timed out instead of failing its assertion; nothing proven" | tee -a "$out/result.txt"
+    elif (( ${#green[@]} )); then
+      survived=1; echo "FAIL: [mutant/$id] survived: ${green[*]} stayed green" | tee -a "$out/result.txt"
+    else
+      echo "PASS: [mutant/$id] went red: ${red[*]}" | tee -a "$out/result.txt"
+    fi
+  done <<<"$MUTATIONS"
+  echo "mutations: $out/result.txt"
+  return $survived
 }
 
 case ${1:-} in
-  launch|doctor|phone|window|cleanup) "$1" ;;
-  eval) node "$(dirname "$0")/cdp.mjs" $CDP eval "$2" ;;
-  shot) node "$(dirname "$0")/cdp.mjs" $CDP shot "$RUN/$2" && echo "shot: $RUN/$2" ;;
+  launch|doctor|phone|scenarios|start|stop|window|cleanup|mutate) "$1" ;;
+  eval) node "$HERE/cdp.mjs" $CDP eval "$2" ;;
+  shot) node "$HERE/cdp.mjs" $CDP shot "$RUN/$2" && echo "shot: $RUN/$2" ;;
   all)
     ("$0" launch) || { "$0" cleanup; exit 1; }
-    ("$0" phone) && sleep 2 && ("$0" window); s=$?
+    ("$0" phone) && ("$0" scenarios) && sleep 2 && ("$0" window); s=$?
     "$0" cleanup
     exit $s ;;
-  *) echo "usage: $0 launch|doctor|phone|window|eval JS|shot NAME|cleanup|all" >&2; exit 2 ;;
+  *) echo "usage: $0 launch|doctor|phone|scenarios|start|stop|window|eval JS|shot NAME|cleanup|all|mutate" >&2; exit 2 ;;
 esac
