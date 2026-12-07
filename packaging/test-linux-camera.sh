@@ -75,7 +75,7 @@ check "v4l2-ctl streams 5 YUYV frames from $DEV ($(stat -c %s "$WORK/frames.yuyv
   [ "$(stat -c %s "$WORK/frames.yuyv" 2>/dev/null || echo 0)" -eq $((1280 * 720 * 2 * 5)) ]
 
 echo "--- browsers"
-cp packaging/test-linux-camera.html "$WORK/camera.html"
+cp packaging/test-camera.html "$WORK/camera.html"
 python3 - "$WORK" "$OUT" > "$WORK/server.log" 2>&1 <<'EOF' &
 import http.server, sys, os, urllib.parse
 work, out = sys.argv[1], sys.argv[2]

@@ -27,7 +27,7 @@ fi
 SESSIONS=$(ssh "$HOST" 'quser') || { echo "RESULT: FAIL: VM unreachable over ssh ($HOST)"; exit 1; }
 grep -q ' Active ' <<<"$SESSIONS" || { echo "RESULT: FAIL: no active desktop session in the VM (log in once)"; exit 1; }
 
-cp "$TMP/AkukuSetup.exe" "$TMP/akuku-phone.html" packaging/test-windows.ps1 packaging/test-windows-camera.html "$SHARE/" 2>/dev/null || { echo "RESULT: FAIL: could not copy the build into the VM share"; exit 1; }
+cp "$TMP/AkukuSetup.exe" "$TMP/akuku-phone.html" packaging/test-windows.ps1 packaging/test-camera.html "$SHARE/" 2>/dev/null || { echo "RESULT: FAIL: could not copy the build into the VM share"; exit 1; }
 rm -f "$SHARE"/test-windows.txt "$SHARE"/test-windows-*.png 2>/dev/null || { echo "RESULT: FAIL: could not clear the old result in the VM share"; exit 1; }
 
 PS="\$ProgressPreference = 'SilentlyContinue'
