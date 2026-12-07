@@ -48,7 +48,7 @@
     {"id": "cli", "what": "--help and --version exit 0; --version prints the Cargo.toml version", "bugs": ["#15", "#16"],
      "checks": ["job/build/linux-package", "cargo/src/main.rs::parse_size_validates_bounds_parity_and_overflow"]},
     {"id": "vcam.linux", "what": "The Akuku v4l2loopback camera works in Chrome, Firefox and V4L2 readers", "bugs": ["#22"],
-     "checks": ["job/linux-camera/linux-camera", "cargo/src/sink/v4l2.rs::akuku_label_comes_first", "cargo/src/sink/v4l2.rs::exclusive_caps_off_is_detected", "cargo/src/sink/yuyv.rs::converts_primary_colors"]},
+     "checks": ["job/linux-camera/linux-camera", "cargo/src/sink/v4l2.rs::akuku_label_comes_first", "cargo/src/sink/v4l2.rs::exclusive_caps_off_is_detected", "cargo/src/output.rs::renders_letterboxed_primary_colors_to_yuyv"]},
     {"id": "vcam.windows", "what": "The Akuku DirectShow (64 and 32 bit) and Windows 11 Media Foundation cameras work in browsers and apps", "bugs": ["#17", "#19", "#20", "#23", "#25", "#28", "#31"],
      "checks": ["job/build/windows-camera", "job/build/windows-apps", "cargo/camera/src/frame.rs::concurrent_seqlock_never_returns_torn_frame", "cargo/camera/src/picture.rs::bars_convert_to_every_format_with_the_right_colours_and_orientation"]},
     {"id": "install.linux", "what": "install.sh installs, updates and uninstalls on Ubuntu and Arch", "bugs": ["#6", "#12"],

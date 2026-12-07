@@ -4,7 +4,7 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::yuyv::Yuyv;
+use super::{IDLE_YUYV, fill_yuyv};
 use crate::shared::Shared;
 
 const LABEL: &str = "Akuku";
@@ -262,12 +262,14 @@ pub struct Sink {
 
 impl Sink {
     pub fn new(width: u32, height: u32, device: Option<String>) -> Self {
+        let mut yuyv = vec![0u8; (width as usize) * (height as usize) * 2];
+        fill_yuyv(&mut yuyv, IDLE_YUYV);
         Sink {
             width,
             height,
             device,
             camera: None,
-            yuyv: vec![0u8; (width as usize) * (height as usize) * 2],
+            yuyv,
             next_open: Instant::now(),
             warned: false,
         }
@@ -280,9 +282,18 @@ impl Sink {
     pub fn resize(&mut self, (width, height): (u32, u32)) {
         (self.width, self.height) = (width, height);
         self.yuyv = vec![0u8; (width as usize) * (height as usize) * 2];
+        fill_yuyv(&mut self.yuyv, IDLE_YUYV);
         self.camera = None;
         self.next_open = Instant::now();
         self.warned = false;
+    }
+
+    pub fn yuyv_mut(&mut self) -> Option<&mut [u8]> {
+        self.camera.as_ref().map(|_| self.yuyv.as_mut_slice())
+    }
+
+    pub fn fill_idle(&mut self) {
+        fill_yuyv(&mut self.yuyv, IDLE_YUYV);
     }
 
     pub fn poll(&mut self, shared: &Shared, notify: &dyn Fn()) {
@@ -353,14 +364,10 @@ impl Sink {
         "No virtual camera. Install Akuku with the command from https://filiposki54.github.io/akuku/ or run: sudo modprobe v4l2loopback exclusive_caps=1 card_label=Akuku".into()
     }
 
-    pub fn write(&mut self, pixels: &[u32], shared: &Shared, notify: &dyn Fn()) {
+    pub fn write(&mut self, shared: &Shared, notify: &dyn Fn()) {
         let Some(cam) = self.camera.as_mut() else {
             return;
         };
-        if pixels.len() != (self.width as usize) * (self.height as usize) {
-            return;
-        }
-        Yuyv::convert(pixels, &mut self.yuyv);
         if let Err(e) = cam.write(&self.yuyv) {
             eprintln!("Writing to {} stopped: {e}", cam.path);
             self.camera = None;

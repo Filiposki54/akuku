@@ -19,7 +19,13 @@ impl Sink {
         self.size = size;
     }
 
+    pub fn yuyv_mut(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+
+    pub fn fill_idle(&mut self) {}
+
     pub fn poll(&mut self, _shared: &Shared, _notify: &dyn Fn()) {}
 
-    pub fn write(&mut self, _pixels: &[u32], _shared: &Shared, _notify: &dyn Fn()) {}
+    pub fn write(&mut self, _shared: &Shared, _notify: &dyn Fn()) {}
 }
