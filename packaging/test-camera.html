@@ -1,0 +1,190 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Akuku camera check</title>
+<style>body { font: 15px system-ui; margin: 16px } video { width: 640px; background: #000 }</style>
+<pre id="out">running</pre>
+<video id="v" autoplay muted playsinline></video>
+<script>
+// Unified browser camera test page used by:
+// - packaging/test-windows-apps.py  (?browser=&expect=&sizes=&hold=)
+// - packaging/test-linux-camera.sh  (?b=<browser>)
+// - packaging/test-windows.ps1      (no query params, opened as a local file)
+const params = new URLSearchParams(location.search);
+const outEl = document.getElementById('out');
+const video = document.getElementById('v');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function listCameras() {
+  const before = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput').length;
+  (await navigator.mediaDevices.getUserMedia({ video: true })).getTracks().forEach((t) => t.stop());
+  const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  return { before, cameras };
+}
+
+function capture(w, h) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0, w, h);
+  return { canvas, data: ctx.getImageData(0, 0, w, h).data };
+}
+
+function lumaStats(data, weighted) {
+  let sum = 0, sq = 0;
+  const n = data.length / 4;
+  for (let i = 0; i < data.length; i += 4) {
+    const y = weighted
+      ? 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
+      : (data[i] + data[i + 1] + data[i + 2]) / 3;
+    sum += y;
+    sq += y * y;
+  }
+  const mean = sum / n;
+  return { mean: +mean.toFixed(1), sd: +Math.sqrt(Math.max(0, sq / n - mean * mean)).toFixed(1) };
+}
+
+// The area a 16:9 frame fills inside a w×h picture, as the camera fits it (picture.rs, Fit::area).
+function fitArea(w, h) {
+  const [sw, sh] = [1280, 720];
+  if (sw * h === w * sh) return [0, 0, w, h];
+  if (sw * h > w * sh) {
+    const ah = Math.max(1, Math.min(h, Math.floor((w * sh) / sw)));
+    return [0, Math.floor((h - ah) / 2), w, ah];
+  }
+  const aw = Math.max(2, Math.min(w, Math.floor((h * sw) / sh) & ~1));
+  return [Math.floor((w - aw) / 2) & ~1, 0, aw, h];
+}
+
+function checkPicture(px, w, h, expect) {
+  const at = (x, y) => { const i = (y * w + x) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+  if (expect === 'placeholder') {
+    let dark = 0, light = 0, n = 0;
+    for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+      const [r, g, b] = at(x, y), level = (r + g + b) / 3;
+      n++;
+      if (level < 60) dark++; else if (level > 200) light++;
+    }
+    return dark * 10 >= n * 7 && light * 200 >= n
+      ? 'placeholder ok'
+      : `not the placeholder: ${dark} dark, ${light} light of ${n}`;
+  }
+  const [ax, ay, aw, ah] = fitArea(w, h);
+  const spots = [['white', [255, 255, 255]], ['red', [255, 0, 0]], ['green', [0, 255, 0]], ['blue', [0, 0, 255]]]
+    .map(([name, rgb], bar) => [name, rgb, ax + Math.floor((aw * (2 * bar + 1)) / 8), ay + Math.floor((ah * 3) / 8)]);
+  spots.push(['grey strip', [128, 128, 128], ax + Math.floor(aw / 2), ay + Math.floor((ah * 7) / 8)]);
+  if (ay > 0) spots.push(['black bar', [0, 0, 0], Math.floor(w / 2), Math.floor(ay / 2)]);
+  if (ax > 1) spots.push(['black bar', [0, 0, 0], Math.floor(ax / 2), Math.floor(h / 2)]);
+  for (const [name, want, x, y] of spots) {
+    const got = at(x, y);
+    if (got.some((g, i) => Math.abs(g - want[i]) > 40)) return `${name} at ${x},${y} is ${got}, expected ${want}`;
+  }
+  return 'bars ok';
+}
+
+async function runApps() {
+  const browser = params.get('browser');
+  const expect = params.get('expect');
+  const hold = Number(params.get('hold') || 3) * 1000;
+  const sizes = params.get('sizes').split(',').map((s) => s.split('x').map(Number));
+  const result = { browser, agent: navigator.userAgent, cameras: [], runs: [] };
+  try {
+    const { cameras } = await listCameras();
+    result.cameras = cameras.map((d) => d.label);
+    const akuku = cameras.find((d) => d.label === 'Akuku');
+    if (!akuku) throw new Error('no camera named Akuku');
+    for (const [w, h] of sizes) {
+      try {
+        const opened = Date.now();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: akuku.deviceId }, width: { exact: w }, height: { exact: h }, resizeMode: 'none' },
+        });
+        video.srcObject = stream;
+        await video.play();
+        let frames = 0;
+        const count = () => { frames++; video.requestVideoFrameCallback(count); };
+        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(count);
+        await sleep(hold);
+        const [vw, vh] = [video.videoWidth, video.videoHeight];
+        const { canvas, data } = capture(vw, vh);
+        const verdict = checkPicture(data, vw, vh, expect);
+        const s = stream.getVideoTracks()[0].getSettings();
+        stream.getTracks().forEach((t) => t.stop());
+        video.srcObject = null;
+        const fps = video.requestVideoFrameCallback ? (frames / (hold / 1000)).toFixed(1) : 'n/a';
+        result.runs.push({
+          asked: `${w}x${h}`, got: `${vw}x${vh}`, settings: `${s.width}x${s.height}@${Math.round(s.frameRate)}`,
+          fps, verdict, ok: verdict.endsWith(' ok') && vw === w && vh === h, opened, closed: Date.now(),
+          png: canvas.toDataURL('image/png'),
+        });
+      } catch (e) {
+        result.runs.push({ asked: `${w}x${h}`, verdict: `${e.name}: ${e.message}`, ok: false });
+      }
+    }
+  } catch (e) {
+    result.error = `${e.name}: ${e.message}`;
+  }
+  outEl.textContent = 'done';
+  await fetch('/result', { method: 'POST', body: JSON.stringify(result) });
+}
+
+async function runLinux() {
+  const out = { userAgent: navigator.userAgent };
+  try {
+    const { before, cameras } = await listCameras();
+    out.before = before;
+    out.cameras = cameras.map((d) => d.label);
+    const akuku = cameras.find((d) => d.label.includes('Akuku'));
+    if (!akuku) throw new Error('no camera named Akuku');
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: akuku.deviceId } } });
+    const track = stream.getVideoTracks()[0];
+    const { width, height, frameRate } = track.getSettings();
+    out.track = { label: track.label, width, height, frameRate };
+    video.srcObject = stream;
+    await video.play();
+    let lastCanvas = null;
+    for (let i = 0; i < 60; i++) {
+      await sleep(250);
+      if (!video.videoWidth) continue;
+      const { canvas, data } = capture(640, Math.round((640 * video.videoHeight) / video.videoWidth));
+      lastCanvas = canvas;
+      out.frame = lumaStats(data, true);
+      // Akuku's idle picture is flat dark grey; the phone picture is bright and varied.
+      if (out.frame.mean > 30 && out.frame.sd > 10) break;
+    }
+    out.video = { width: video.videoWidth, height: video.videoHeight };
+    if (lastCanvas) out.png = lastCanvas.toDataURL('image/png');
+    track.stop();
+  } catch (e) {
+    out.error = `${e.name || 'Error'}: ${e.message || e}`;
+  }
+  await fetch(`/result${location.search}`, { method: 'POST', body: JSON.stringify(out) });
+}
+
+async function runWindows() {
+  try {
+    const { cameras } = await listCameras();
+    let text = 'cameras: ' + cameras.map((d) => d.label).join(', ');
+    for (const cam of cameras.filter((d) => d.label.startsWith('Akuku')).sort((a, b) => a.label.length - b.label.length)) {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: cam.deviceId }, width: 1280, height: 720 },
+      });
+      video.srcObject = stream;
+      await video.play();
+      await sleep(3000);
+      const { data } = capture(160, 90);
+      const { mean, sd } = lumaStats(data, false);
+      const s = stream.getVideoTracks()[0].getSettings();
+      text += `\n${cam.label}: ${s.width}x${s.height} ${Math.round(s.frameRate)} fps mean=${mean.toFixed(1)} sd=${sd.toFixed(1)}`;
+      if (!cam.label.includes('Windows Virtual Camera')) stream.getTracks().forEach((t) => t.stop());
+    }
+    outEl.textContent = 'done\n' + text;
+  } catch (e) {
+    outEl.textContent = `error\n${e.name}: ${e.message}`;
+  }
+}
+
+if (params.has('sizes')) runApps();
+else if (params.has('b')) runLinux();
+else runWindows();
+</script>
