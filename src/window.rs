@@ -2120,11 +2120,15 @@ mod tests {
 
     #[test]
     fn f_and_f11_toggle_full_screen() {
-        assert!(App::toggles_full_screen(&Key::Named(NamedKey::F11)));
-        assert!(App::toggles_full_screen(&Key::Character("f".into())));
-        assert!(App::toggles_full_screen(&Key::Character("F".into())));
-        assert!(!App::toggles_full_screen(&Key::Character("g".into())));
-        assert!(!App::toggles_full_screen(&Key::Named(NamedKey::Escape)));
+        for (key, want) in [
+            (Key::Named(NamedKey::F11), true),
+            (Key::Character("f".into()), true),
+            (Key::Character("F".into()), true),
+            (Key::Character("g".into()), false),
+            (Key::Named(NamedKey::Escape), false),
+        ] {
+            assert_eq!(App::toggles_full_screen(&key), want, "{key:?}");
+        }
     }
 
     #[test]
@@ -2249,86 +2253,52 @@ mod tests {
                 })
                 .collect(),
         };
-        let (w, h) = (960, 540);
         let technical = app.technical_line();
-        let mut buf = vec![INK; w * h];
-        let shell = Shell::new(w as f32, h as f32, 1.0);
         let live = app.live();
-        live.draw(
-            &mut Canvas {
-                buf: &mut buf,
-                w,
-                h,
-            },
-            1.0,
-            &shell,
-            &frame,
-            &mut app.chrome,
-            &technical,
-        );
-        save("live-wide", &buf, w, h);
-
-        let mut buf = vec![INK; w * h];
-        Blit::fill(
-            &frame.pixels,
-            frame.width as usize,
-            frame.height as usize,
-            &mut buf,
-            w,
-            h,
-        );
-        Pills::draw(
-            &mut Canvas {
-                buf: &mut buf,
-                w,
-                h,
-            },
-            &Rect::new(0.0, 0.0, w as f32, h as f32),
-            1.0,
-            &technical,
-            1.0,
-        );
-        save("live-full", &buf, w, h);
-
-        let (w, h) = (760, 300);
-        let mut buf = vec![INK; w * h];
-        let shell = Shell::new(w as f32, h as f32, 1.0);
-        live.draw(
-            &mut Canvas {
-                buf: &mut buf,
-                w,
-                h,
-            },
-            1.0,
-            &shell,
-            &frame,
-            &mut app.chrome,
-            &technical,
-        );
-        save("live-short", &buf, w, h);
-
-        let (w, h) = (480, 360);
-        let mut buf = vec![INK; w * h];
-        Blit::fill(
-            &frame.pixels,
-            frame.width as usize,
-            frame.height as usize,
-            &mut buf,
-            w,
-            h,
-        );
-        Pills::draw(
-            &mut Canvas {
-                buf: &mut buf,
-                w,
-                h,
-            },
-            &Rect::new(0.0, 0.0, w as f32, h as f32),
-            1.0,
-            &technical,
-            1.0,
-        );
-        save("live-narrow", &buf, w, h);
+        for (name, w, h, full) in [
+            ("live-wide", 960, 540, false),
+            ("live-full", 960, 540, true),
+            ("live-short", 760, 300, false),
+            ("live-narrow", 480, 360, true),
+        ] {
+            let mut buf = vec![INK; w * h];
+            if full {
+                Blit::fill(
+                    &frame.pixels,
+                    frame.width as usize,
+                    frame.height as usize,
+                    &mut buf,
+                    w,
+                    h,
+                );
+                Pills::draw(
+                    &mut Canvas {
+                        buf: &mut buf,
+                        w,
+                        h,
+                    },
+                    &Rect::new(0.0, 0.0, w as f32, h as f32),
+                    1.0,
+                    &technical,
+                    1.0,
+                );
+            } else {
+                let shell = Shell::new(w as f32, h as f32, 1.0);
+                live.draw(
+                    &mut Canvas {
+                        buf: &mut buf,
+                        w,
+                        h,
+                    },
+                    1.0,
+                    &shell,
+                    &frame,
+                    &mut app.chrome,
+                    &technical,
+                );
+            }
+            save(name, &buf, w, h);
+        }
     }
 
     #[test]
@@ -2462,15 +2432,13 @@ mod tests {
 
     #[test]
     fn reads_the_resolution_from_the_camera_text() {
-        assert_eq!(
-            Technical::resolution("back camera 1920×1080 · H.264"),
-            Some("1920×1080".into())
-        );
-        assert_eq!(
-            Technical::resolution("front camera 640×480"),
-            Some("640×480".into())
-        );
-        assert_eq!(Technical::resolution("camera × broken"), None);
-        assert_eq!(Technical::resolution("Akuku"), None);
+        for (text, want) in [
+            ("back camera 1920×1080 · H.264", Some("1920×1080")),
+            ("front camera 640×480", Some("640×480")),
+            ("camera × broken", None),
+            ("Akuku", None),
+        ] {
+            assert_eq!(Technical::resolution(text).as_deref(), want, "{text:?}");
+        }
     }
 }

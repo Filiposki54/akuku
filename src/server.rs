@@ -711,163 +711,102 @@ mod tests {
 
     #[test]
     fn token_verify_constant_time() {
-        assert!(Token::verify(b"abcdef0123456789", b"abcdef0123456789"));
-        assert!(!Token::verify(b"abcdef0123456789", b"abcdef0123456788"));
-        assert!(!Token::verify(b"abcdef0123456789", b"abcdef012345678"));
-        assert!(!Token::verify(b"abcdef0123456789", b"abcdef01234567890"));
-        assert!(!Token::verify(b"abcdef0123456789", b""));
-        assert!(!Token::verify(b"", b""));
-        assert!(!Token::verify(b"", b"abcdef"));
+        for (a, b, want) in [
+            (
+                b"abcdef0123456789".as_slice(),
+                b"abcdef0123456789".as_slice(),
+                true,
+            ),
+            (b"abcdef0123456789", b"abcdef0123456788", false),
+            (b"abcdef0123456789", b"abcdef012345678", false),
+            (b"abcdef0123456789", b"abcdef01234567890", false),
+            (b"abcdef0123456789", b"", false),
+            (b"", b"", false),
+            (b"", b"abcdef", false),
+        ] {
+            assert_eq!(Token::verify(a, b), want, "{a:?} vs {b:?}");
+        }
     }
 
     #[test]
     fn origin_check() {
-        assert!(OriginCheck::allowed(
-            Some("https://filiposki54.github.io"),
-            Some("192.0.2.10:8443"),
-            Link::Wifi
-        ));
-        assert!(OriginCheck::allowed(
-            Some("http://localhost"),
-            Some("localhost:8765"),
-            Link::Usb
-        ));
-        assert!(OriginCheck::allowed(
-            Some("http://localhost:8765"),
-            Some("localhost:8765"),
-            Link::Usb
-        ));
-        assert!(OriginCheck::allowed(
-            Some("https://127.0.0.1:8443"),
-            Some("127.0.0.1:8443"),
-            Link::Wifi
-        ));
-        assert!(OriginCheck::allowed(
-            Some("http://[::1]:8765"),
-            Some("[::1]:8765"),
-            Link::Usb
-        ));
-        assert!(OriginCheck::allowed(
-            Some("https://192.0.2.10:8443"),
-            Some("192.0.2.10:8443"),
-            Link::Wifi
-        ));
-
-        assert!(!OriginCheck::allowed(
-            None,
-            Some("127.0.0.1:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("null"),
-            Some("127.0.0.1:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some(""),
-            Some("127.0.0.1:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("https://evil.example"),
-            Some("127.0.0.1:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("http://evil.example:8765"),
-            Some("evil.example:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("https://evil.example:8443"),
-            Some("evil.example:8443"),
-            Link::Wifi
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("http://192.0.2.10:8765"),
-            Some("192.0.2.10:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("https://filiposki54.github.io.evil.example"),
-            Some("192.0.2.10:8443"),
-            Link::Wifi
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("http://filiposki54.github.io"),
-            Some("192.0.2.10:8443"),
-            Link::Wifi
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("https://filiposki54.github.io:8443"),
-            Some("192.0.2.10:8443"),
-            Link::Wifi
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("http://localhost.evil.example"),
-            Some("localhost:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("http://localhost:8765/path"),
-            Some("localhost:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("http://user@localhost:8765"),
-            Some("localhost:8765"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("http://192.0.2.10:8443"),
-            Some("192.0.2.10:8443"),
-            Link::Wifi
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("https://192.0.2.10:8443"),
-            Some("192.0.2.10:8443"),
-            Link::Usb
-        ));
-        assert!(!OriginCheck::allowed(
-            Some("https://192.0.2.10:8443"),
-            Some("192.0.2.10:8443"),
-            Link::None
-        ));
+        const IP: &str = "192.0.2.10:8443";
+        const LO: &str = "localhost:8765";
+        const LB: &str = "127.0.0.1:8765";
+        assert!(!OriginCheck::allowed(None, Some(LB), Link::Usb));
+        for (origin, host, link, want) in [
+            ("https://filiposki54.github.io", IP, Link::Wifi, true),
+            ("http://localhost", LO, Link::Usb, true),
+            ("http://localhost:8765", LO, Link::Usb, true),
+            ("https://127.0.0.1:8443", "127.0.0.1:8443", Link::Wifi, true),
+            ("http://[::1]:8765", "[::1]:8765", Link::Usb, true),
+            ("https://192.0.2.10:8443", IP, Link::Wifi, true),
+            ("null", LB, Link::Usb, false),
+            ("", LB, Link::Usb, false),
+            ("https://evil.example", LB, Link::Usb, false),
+            (
+                "http://evil.example:8765",
+                "evil.example:8765",
+                Link::Usb,
+                false,
+            ),
+            (
+                "https://evil.example:8443",
+                "evil.example:8443",
+                Link::Wifi,
+                false,
+            ),
+            (
+                "http://192.0.2.10:8765",
+                "192.0.2.10:8765",
+                Link::Usb,
+                false,
+            ),
+            (
+                "https://filiposki54.github.io.evil.example",
+                IP,
+                Link::Wifi,
+                false,
+            ),
+            ("http://filiposki54.github.io", IP, Link::Wifi, false),
+            ("https://filiposki54.github.io:8443", IP, Link::Wifi, false),
+            ("http://localhost.evil.example", LO, Link::Usb, false),
+            ("http://localhost:8765/path", LO, Link::Usb, false),
+            ("http://user@localhost:8765", LO, Link::Usb, false),
+            ("http://192.0.2.10:8443", IP, Link::Wifi, false),
+            ("https://192.0.2.10:8443", IP, Link::Usb, false),
+            ("https://192.0.2.10:8443", IP, Link::None, false),
+        ] {
+            assert_eq!(
+                OriginCheck::allowed(Some(origin), Some(host), link),
+                want,
+                "origin={origin:?} host={host:?} link={link:?}"
+            );
+        }
     }
 
     #[test]
     fn direct_updates_native_60fps() {
         let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
         let mut sess = Session::new(shared.clone(), Link::Usb);
-        shared.start_direct(Direct {
-            camera_id: "0".into(),
-            label: "Main".into(),
-            fps: 60,
-            high_speed: false,
-            front: false,
-            sensor: 90,
-        });
-        assert!(sess.updates().contains(&"direct:0,1".to_string()));
-
-        shared.start_direct(Direct {
-            camera_id: "2".into(),
-            label: "Wide".into(),
-            fps: 30,
-            high_speed: false,
-            front: false,
-            sensor: 90,
-        });
-        assert!(sess.updates().contains(&"direct:2,0".to_string()));
-
-        shared.start_direct(Direct {
-            camera_id: "0".into(),
-            label: "Main".into(),
-            fps: 120,
-            high_speed: true,
-            front: false,
-            sensor: 90,
-        });
-        assert!(sess.updates().contains(&"direct:0,1".to_string()));
+        for (camera_id, label, fps, high_speed, want) in [
+            ("0", "Main", 60, false, "direct:0,1"),
+            ("2", "Wide", 30, false, "direct:2,0"),
+            ("0", "Main", 120, true, "direct:0,1"),
+        ] {
+            shared.start_direct(Direct {
+                camera_id: camera_id.into(),
+                label: label.into(),
+                fps,
+                high_speed,
+                front: false,
+                sensor: 90,
+            });
+            assert!(
+                sess.updates().contains(&want.to_string()),
+                "expected {want}"
+            );
+        }
     }
 
     #[test]
@@ -962,13 +901,28 @@ mod tests {
             .await;
             let lower = page_resp.to_ascii_lowercase();
             assert!(lower.starts_with("http/1.1 200 ok"), "{page_resp}");
-            assert!(lower.contains("x-frame-options: deny"), "{page_resp}");
-            assert!(lower.contains("x-content-type-options: nosniff"), "{page_resp}");
-            assert!(lower.contains("cache-control: no-store"), "{page_resp}");
-            assert!(lower.contains("referrer-policy: no-referrer"), "{page_resp}");
-            assert!(lower.contains("content-security-policy:"), "{page_resp}");
-            assert!(lower.contains("frame-ancestors 'none'"), "{page_resp}");
-            assert!(lower.contains("script-src 'unsafe-inline' blob:"), "{page_resp}");
+            for header in [
+                "x-frame-options: deny",
+                "x-content-type-options: nosniff",
+                "cache-control: no-store",
+                "referrer-policy: no-referrer",
+                "content-security-policy:",
+                "frame-ancestors 'none'",
+                "script-src 'unsafe-inline' blob:",
+            ] {
+                assert!(lower.contains(header), "missing {header} in {page_resp}");
+            }
+
+            let drain = || async {
+                let start = tokio::time::Instant::now();
+                while acceptor.active() > 0 {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(2),
+                        "permits did not drain within 2s"
+                    );
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
 
             // /ws Origin & Token checks
             let ws_req = |origin: Option<&str>, tok: &str| {
@@ -977,11 +931,18 @@ mod tests {
                     "GET /ws?t={tok} HTTP/1.1\r\nHost: 127.0.0.1\r\n{org}Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
                 )
             };
-            assert!(raw_request(addr, &ws_req(None, token)).await.starts_with("HTTP/1.1 403"));
-            assert!(raw_request(addr, &ws_req(Some("null"), token)).await.starts_with("HTTP/1.1 403"));
-            assert!(raw_request(addr, &ws_req(Some("https://evil.example"), token)).await.starts_with("HTTP/1.1 403"));
-            assert!(raw_request(addr, &ws_req(Some("https://filiposki54.github.io"), "wrong-token")).await.starts_with("HTTP/1.1 403"));
-            assert!(raw_request(addr, &ws_req(Some("https://filiposki54.github.io"), token)).await.starts_with("HTTP/1.1 101"));
+            for (origin, tok, status) in [
+                (None, token, "HTTP/1.1 403"),
+                (Some("null"), token, "HTTP/1.1 403"),
+                (Some("https://evil.example"), token, "HTTP/1.1 403"),
+                (Some("https://filiposki54.github.io"), "wrong-token", "HTTP/1.1 403"),
+                (Some("https://filiposki54.github.io"), token, "HTTP/1.1 101"),
+            ] {
+                drain().await;
+                let resp = raw_request(addr, &ws_req(origin, tok)).await;
+                assert!(resp.starts_with(status), "origin={origin:?} -> {resp}");
+            }
+            drain().await;
 
             // Per-IP LimitAcceptor (per_ip_limit = 2) + first_request_timeout frees permits.
             let _idle1 = TcpStream::connect(addr).await.unwrap();
@@ -998,11 +959,7 @@ mod tests {
             assert!(!String::from_utf8_lossy(&over_buf).contains("200 OK"));
 
             // Wait deterministically for first_request_timeout to drop idle connections and free permits.
-            let timeout_start = tokio::time::Instant::now();
-            while acceptor.active() > 0 {
-                assert!(timeout_start.elapsed() < Duration::from_secs(2));
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            drain().await;
             let recovered = raw_request(
                 addr,
                 "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",

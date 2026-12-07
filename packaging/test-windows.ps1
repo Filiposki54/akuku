@@ -92,7 +92,7 @@ if (Test-Path "$st\rtc-cert.der") {
   try { $page = Read-Page 9333 '*akuku-test*' } catch { Log "page read failed: $_" }
   Log "page: $($page -replace "`n",' | ')"
 
-  Copy-Item (Join-Path $dir 'test-windows-camera.html') "$work\camera.html"
+  Copy-Item (Join-Path $dir 'test-camera.html') "$work\camera.html"
   $cprof = Join-Path $env:TEMP 'akuku-edge-camera'
   Remove-Item $cprof -Recurse -Force -ErrorAction SilentlyContinue
   $c = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$cprof`"",'--no-first-run','--no-default-browser-check','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9334','--window-position=560,0','--window-size=720,640',"`"$(([Uri]"$work\camera.html").AbsoluteUri)`""
