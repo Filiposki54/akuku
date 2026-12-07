@@ -19,34 +19,28 @@ pub type Notify = Box<dyn Fn() + Send>;
 const STALE: Duration = Duration::from_secs(2);
 const IDLE_TICK: Duration = Duration::from_millis(100);
 const IDLE_COLOR: u32 = 0x10_12_18;
+const BLACK_YUYV: [u8; 4] = [16, 128, 16, 128];
 const MIN_INTERVAL: Duration = Duration::from_millis(12);
 const MAX_FRAME_DIM: usize = 4096;
 
-enum Picture {
-    Rgb {
-        rgb: Vec<u8>,
-        width: usize,
-        height: usize,
-    },
-    Yuv {
-        frame: Video,
-        blend: Option<Video>,
-    },
+struct Decoded {
+    frame: Video,
+    blend: Option<Video>,
 }
 
 #[derive(Default)]
 struct Slot {
-    picture: Mutex<Option<Picture>>,
+    picture: Mutex<Option<Decoded>>,
     ready: Condvar,
 }
 
 impl Slot {
-    fn put(&self, picture: Picture) {
+    fn put(&self, picture: Decoded) {
         *self.picture.lock().unwrap() = Some(picture);
         self.ready.notify_one();
     }
 
-    fn take(&self, timeout: Duration) -> Option<Picture> {
+    fn take(&self, timeout: Duration) -> Option<Decoded> {
         let guard = self.picture.lock().unwrap();
         let (mut guard, _) = self
             .ready
@@ -56,7 +50,7 @@ impl Slot {
     }
 }
 
-fn decode_jpeg(jpeg: &[u8]) -> Result<Picture, String> {
+fn decode_jpeg(jpeg: &[u8]) -> Result<Video, String> {
     let options = DecoderOptions::default()
         .jpeg_set_out_colorspace(ColorSpace::RGB)
         .set_max_width(MAX_FRAME_DIM)
@@ -76,7 +70,14 @@ fn decode_jpeg(jpeg: &[u8]) -> Result<Picture, String> {
     {
         return Err("incomplete frame".into());
     }
-    Ok(Picture::Rgb { rgb, width, height })
+    let mut frame = Video::new(Pixel::RGB24, width as u32, height as u32);
+    let stride = frame.stride(0);
+    let row_bytes = width * 3;
+    let dst = frame.data_mut(0);
+    for (y, src_row) in rgb[..expected].chunks_exact(row_bytes).enumerate() {
+        dst[y * stride..y * stride + row_bytes].copy_from_slice(src_row);
+    }
+    Ok(frame)
 }
 
 struct H264 {
@@ -132,9 +133,9 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
         match shared.take(Duration::from_secs(1)) {
             None => {}
             Some(Packet::Jpeg(jpeg)) => match decode_jpeg(&jpeg) {
-                Ok(picture) => {
+                Ok(frame) => {
                     errors = 0;
-                    slot.put(picture);
+                    slot.put(Decoded { frame, blend: None });
                 }
                 Err(e) => {
                     errors += 1;
@@ -169,7 +170,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                         let now = Instant::now();
                         if now.duration_since(last_out) >= MIN_INTERVAL {
                             last_out = now;
-                            slot.put(Picture::Yuv {
+                            slot.put(Decoded {
                                 frame,
                                 blend: skipped.take(),
                             });
@@ -200,38 +201,68 @@ fn fit_rect(sw: usize, sh: usize, dw: usize, dh: usize) -> (usize, usize, usize,
     } else {
         ((sw * dh / sh).max(1), dh)
     };
-    let (tw, th) = (tw.min(dw), th.min(dh));
-    ((dw - tw) / 2, (dh - th) / 2, tw, th)
-}
-
-fn fit_rgb(rgb: &[u8], sw: usize, sh: usize, out: &mut Frame) {
-    let (dw, dh) = (out.width as usize, out.height as usize);
-    let pixel =
-        |i: usize| (rgb[i * 3] as u32) << 16 | (rgb[i * 3 + 1] as u32) << 8 | rgb[i * 3 + 2] as u32;
-    if sw == dw && sh == dh {
-        for (i, p) in out.pixels.iter_mut().enumerate() {
-            *p = pixel(i);
-        }
-        return;
-    }
-    let (ox, oy, tw, th) = fit_rect(sw, sh, dw, dh);
-    out.pixels.fill(0);
-    let xmap: Vec<usize> = (0..tw).map(|x| (x * sw / tw).min(sw - 1)).collect();
-    for y in 0..th {
-        let src_row = (y * sh / th).min(sh - 1) * sw;
-        let row = &mut out.pixels[(oy + y) * dw + ox..][..tw];
-        for (p, &sx) in row.iter_mut().zip(&xmap) {
-            *p = pixel(src_row + sx);
-        }
-    }
+    let tw = if dw >= 2 {
+        (tw.min(dw) & !1).max(2)
+    } else {
+        tw.min(dw).max(1)
+    };
+    let th = th.min(dh);
+    let ox = ((dw - tw) / 2) & !1;
+    (ox, (dh - th) / 2, tw, th)
 }
 
 type ScaleKey = (Pixel, u32, u32, u32, u32);
 
 #[derive(Default)]
-struct Renderer {
-    scaler: Option<(scaling::Context, ScaleKey)>,
+struct Scaler {
+    ctx: Option<(scaling::Context, ScaleKey)>,
     scaled: Option<Video>,
+}
+
+impl Scaler {
+    fn run(
+        &mut self,
+        source: &Video,
+        dst_fmt: Pixel,
+        tw: u32,
+        th: u32,
+    ) -> Result<(&Video, bool), ffmpeg::Error> {
+        let key = (source.format(), source.width(), source.height(), tw, th);
+        let mut resized = false;
+        if self.ctx.as_ref().is_none_or(|(_, k)| *k != key) {
+            let ctx = scaling::Context::get(
+                key.0,
+                key.1,
+                key.2,
+                dst_fmt,
+                tw,
+                th,
+                scaling::Flags::BILINEAR,
+            )?;
+            self.ctx = Some((ctx, key));
+            self.scaled = None;
+            resized = true;
+        }
+        let (scaler, _) = self.ctx.as_mut().unwrap();
+        let scaled = self.scaled.get_or_insert_with(Video::empty);
+        if let Err(e) = scaler.run(source, scaled) {
+            self.ctx = None;
+            return Err(e);
+        }
+        Ok((scaled, resized))
+    }
+}
+
+struct YuyvOut<'a> {
+    width: u32,
+    height: u32,
+    buf: &'a mut [u8],
+}
+
+#[derive(Default)]
+struct Renderer {
+    bgrz: Scaler,
+    yuyv: Scaler,
     mixed: Option<Video>,
 }
 
@@ -277,7 +308,8 @@ impl Renderer {
         &mut self,
         frame: &Video,
         blend: Option<&Video>,
-        out: &mut Frame,
+        bgrz: Option<&mut Frame>,
+        yuyv: Option<YuyvOut<'_>>,
     ) -> Result<(), ffmpeg::Error> {
         let mixed = blend.is_some_and(|prev| self.mix(frame, prev));
         let source = if mixed {
@@ -285,27 +317,26 @@ impl Renderer {
         } else {
             frame
         };
-        let (sw, sh) = (source.width(), source.height());
+        if let Some(out) = bgrz {
+            Self::render_bgrz(&mut self.bgrz, source, out)?;
+        }
+        if let Some(out) = yuyv {
+            Self::render_yuyv(&mut self.yuyv, source, out)?;
+        }
+        Ok(())
+    }
+
+    fn render_bgrz(
+        scaler: &mut Scaler,
+        source: &Video,
+        out: &mut Frame,
+    ) -> Result<(), ffmpeg::Error> {
         let (dw, dh) = (out.width as usize, out.height as usize);
-        let (ox, oy, tw, th) = fit_rect(sw as usize, sh as usize, dw, dh);
-        let key = (source.format(), sw, sh, tw as u32, th as u32);
-        if self.scaler.as_ref().is_none_or(|(_, k)| *k != key) {
-            let ctx = scaling::Context::get(
-                key.0,
-                sw,
-                sh,
-                Pixel::BGRZ,
-                key.3,
-                key.4,
-                scaling::Flags::BILINEAR,
-            )?;
-            self.scaler = Some((ctx, key));
-            self.scaled = None;
+        let (ox, oy, tw, th) = fit_rect(source.width() as usize, source.height() as usize, dw, dh);
+        let (scaled, resized) = scaler.run(source, Pixel::BGRZ, tw as u32, th as u32)?;
+        if resized {
             out.pixels.fill(0);
         }
-        let (scaler, _) = self.scaler.as_mut().unwrap();
-        let scaled = self.scaled.get_or_insert_with(Video::empty);
-        scaler.run(source, scaled)?;
         let stride = scaled.stride(0);
         let data = scaled.data(0);
         let parts = if tw * th > 1920 * 1080 { 4 } else { 1 };
@@ -330,27 +361,57 @@ impl Renderer {
         }
         Ok(())
     }
+
+    fn render_yuyv(
+        scaler: &mut Scaler,
+        source: &Video,
+        out: YuyvOut<'_>,
+    ) -> Result<(), ffmpeg::Error> {
+        let (dw, dh) = (out.width as usize, out.height as usize);
+        if dw < 2 || dh == 0 || out.buf.len() < dw * dh * 2 {
+            return Ok(());
+        }
+        let (ox, oy, tw, th) = fit_rect(source.width() as usize, source.height() as usize, dw, dh);
+        let (scaled, resized) = scaler.run(source, Pixel::YUYV422, tw as u32, th as u32)?;
+        if resized {
+            crate::sink::fill_yuyv(out.buf, BLACK_YUYV);
+        }
+        let stride = scaled.stride(0);
+        let data = scaled.data(0);
+        let row_bytes = tw * 2;
+        let dst_stride = dw * 2;
+        for y in 0..th {
+            let src = &data[y * stride..][..row_bytes];
+            let dst = &mut out.buf[(oy + y) * dst_stride + ox * 2..][..row_bytes];
+            dst.copy_from_slice(src);
+        }
+        Ok(())
+    }
 }
 
 struct VideoOut {
     width: u32,
     height: u32,
-    frame: Frame,
+    frame: Option<Frame>,
     renderer: Renderer,
     sink: Sink,
 }
 
 impl VideoOut {
-    fn new(shared: &Shared, device: Option<String>) -> Self {
+    fn idle_frame(width: u32, height: u32) -> Frame {
+        Frame {
+            width,
+            height,
+            pixels: vec![IDLE_COLOR; (width as usize) * (height as usize)],
+        }
+    }
+
+    fn new(shared: &Shared, device: Option<String>, preview: bool) -> Self {
         let (width, height) = shared.size();
         VideoOut {
             width,
             height,
-            frame: Frame {
-                width,
-                height,
-                pixels: vec![IDLE_COLOR; (width as usize) * (height as usize)],
-            },
+            frame: preview.then(|| Self::idle_frame(width, height)),
             renderer: Renderer::default(),
             sink: Sink::new(width, height, device),
         }
@@ -363,11 +424,9 @@ impl VideoOut {
                 self.sink.resize(want);
             }
             (self.width, self.height) = want;
-            self.frame = Frame {
-                width: self.width,
-                height: self.height,
-                pixels: vec![IDLE_COLOR; (self.width as usize) * (self.height as usize)],
-            };
+            if let Some(frame) = &mut self.frame {
+                *frame = Self::idle_frame(self.width, self.height);
+            }
             self.renderer = Renderer::default();
         }
     }
@@ -400,7 +459,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         Some(f) => f.as_ref(),
         None => &noop,
     };
-    let mut out = VideoOut::new(&shared, device);
+    let mut out = VideoOut::new(&shared, device, notify.is_some());
     let mut last_frame: Option<Instant> = None;
     let (mut fps_count, mut fps_since) = (0u32, Instant::now());
 
@@ -410,21 +469,18 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sync_size(&shared);
 
         let changed = match slot.take(IDLE_TICK) {
-            Some(Picture::Rgb {
-                rgb,
-                width: w,
-                height: h,
-            }) => {
-                fit_rgb(&rgb, w, h, &mut out.frame);
-                true
-            }
-            Some(Picture::Yuv {
+            Some(Decoded {
                 frame: decoded,
                 blend,
             }) => {
+                let yuyv = out.sink.yuyv_mut().map(|buf| YuyvOut {
+                    width: out.width,
+                    height: out.height,
+                    buf,
+                });
                 match out
                     .renderer
-                    .render(&decoded, blend.as_ref(), &mut out.frame)
+                    .render(&decoded, blend.as_ref(), out.frame.as_mut(), yuyv)
                 {
                     Ok(()) => true,
                     Err(e) => {
@@ -436,10 +492,12 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             None => {
                 if last_frame.is_some_and(|t| t.elapsed() > STALE) {
                     last_frame = None;
-                    out.frame.pixels.fill(IDLE_COLOR);
-                    if notify.is_some() {
+                    if let Some(frame) = &mut out.frame {
+                        frame.pixels.fill(IDLE_COLOR);
                         shared.set_frame(None);
                     }
+                    out.sink.fill_idle();
+                    out.renderer = Renderer::default();
                     shared.set_camera(None);
                     notify_ref();
                 }
@@ -450,11 +508,11 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         if changed {
             last_frame = Some(Instant::now());
             fps_count += 1;
-            if let Some(notify) = &notify {
+            if let (Some(notify), Some(frame)) = (&notify, &out.frame) {
                 shared.set_frame(Some(Arc::new(Frame {
                     width: out.width,
                     height: out.height,
-                    pixels: out.frame.pixels.clone(),
+                    pixels: frame.pixels.clone(),
                 })));
                 notify();
             }
@@ -468,7 +526,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             continue;
         }
         if shared.size() == (out.width, out.height) && out.sink.size() == (out.width, out.height) {
-            out.sink.write(&out.frame.pixels, &shared, notify_ref);
+            out.sink.write(&shared, notify_ref);
         }
     }
 }
@@ -477,33 +535,152 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
 mod tests {
     use super::*;
 
+    fn solid_rgb(width: u32, height: u32, rgb: [u8; 3]) -> Video {
+        let mut frame = Video::new(Pixel::RGB24, width, height);
+        let stride = frame.stride(0);
+        let dst = frame.data_mut(0);
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                dst[y * stride + x * 3..y * stride + x * 3 + 3].copy_from_slice(&rgb);
+            }
+        }
+        frame
+    }
+
     #[test]
     fn fit_rect_handles_exact_letterbox_pillarbox_and_extreme_aspect() {
         assert_eq!(fit_rect(1280, 720, 1280, 720), (0, 0, 1280, 720));
         assert_eq!(fit_rect(1600, 800, 800, 800), (0, 200, 800, 400));
         assert_eq!(fit_rect(800, 1600, 800, 800), (200, 0, 400, 800));
-        let (_, _, tw, th) = fit_rect(4096, 1, 100, 100);
-        assert!(tw >= 1 && th >= 1);
+        let (ox, _, tw, th) = fit_rect(4096, 1, 100, 100);
+        assert!(tw >= 2 && th >= 1 && tw.is_multiple_of(2) && ox.is_multiple_of(2));
+        let (ox, _, tw, th) = fit_rect(9, 16, 1280, 720);
+        assert!(tw >= 2 && th == 720 && tw.is_multiple_of(2) && ox.is_multiple_of(2));
     }
 
     #[test]
-    fn fit_rgb_exact_and_scaled() {
-        let rgb = vec![0x11, 0x22, 0x33, 0xaa, 0xbb, 0xcc];
-        let mut exact = Frame {
-            width: 2,
-            height: 1,
-            pixels: vec![0; 2],
-        };
-        fit_rgb(&rgb, 2, 1, &mut exact);
-        assert_eq!(exact.pixels, vec![0x0011_2233, 0x00aa_bbcc]);
+    fn renders_letterboxed_primary_colors_to_yuyv() {
+        let mut renderer = Renderer::default();
+        let (dw, dh) = (16u32, 16u32);
+        let mut yuyv = vec![0u8; (dw * dh * 2) as usize];
+        let cases = [
+            ([0, 0, 0], [16u8, 128, 16, 128]),
+            ([255, 255, 255], [235, 128, 235, 128]),
+            ([255, 0, 0], [82, 90, 82, 240]),
+            ([0, 255, 0], [144, 54, 144, 34]),
+            ([0, 0, 255], [41, 240, 41, 110]),
+        ];
+        // 8x4 into 16x16 letterboxes to ox=0, oy=4, tw=16, th=8.
+        for (rgb, want) in cases {
+            let src = solid_rgb(8, 4, rgb);
+            renderer
+                .render(
+                    &src,
+                    None,
+                    None,
+                    Some(YuyvOut {
+                        width: dw,
+                        height: dh,
+                        buf: &mut yuyv,
+                    }),
+                )
+                .unwrap();
+            // Top and bottom letterbox bars stay BT.601 black.
+            assert_eq!(&yuyv[0..4], &BLACK_YUYV);
+            assert_eq!(&yuyv[15 * 32..15 * 32 + 4], &BLACK_YUYV);
+            // Center of the picture matches expected BT.601 studio-range YUYV within ±1.
+            let mid = 8 * 32 + 8;
+            for i in 0..4 {
+                assert!(
+                    yuyv[mid + i].abs_diff(want[i]) <= 1,
+                    "rgb {rgb:?} lane {i}: got {}, want {}",
+                    yuyv[mid + i],
+                    want[i]
+                );
+            }
+        }
+        // Pillarboxed 4x8 into 16x16 aligns ox and tw to even macropixels with black side bars.
+        let src = solid_rgb(4, 8, [255, 0, 0]);
+        renderer
+            .render(
+                &src,
+                None,
+                None,
+                Some(YuyvOut {
+                    width: dw,
+                    height: dh,
+                    buf: &mut yuyv,
+                }),
+            )
+            .unwrap();
+        assert_eq!(&yuyv[0..4], &BLACK_YUYV);
+        assert_eq!(&yuyv[28..32], &BLACK_YUYV);
+        let mid = 8 * 32 + 8;
+        for (i, want) in [82u8, 90, 82, 240].into_iter().enumerate() {
+            assert!(
+                yuyv[mid + i].abs_diff(want) <= 1,
+                "pillarbox lane {i}: got {}, want {want}",
+                yuyv[mid + i]
+            );
+        }
+        // YUV420P (the H.264 path) scales straight to YUYV422 and restores black bars after idle.
+        crate::sink::fill_yuyv(&mut yuyv, crate::sink::IDLE_YUYV);
+        renderer = Renderer::default();
+        let mut yuv = Video::new(Pixel::YUV420P, 8, 4);
+        yuv.data_mut(0).fill(82);
+        yuv.data_mut(1).fill(90);
+        yuv.data_mut(2).fill(240);
+        renderer
+            .render(
+                &yuv,
+                None,
+                None,
+                Some(YuyvOut {
+                    width: dw,
+                    height: dh,
+                    buf: &mut yuyv,
+                }),
+            )
+            .unwrap();
+        assert_eq!(&yuyv[0..4], &BLACK_YUYV);
+        for (i, want) in [82u8, 90, 82, 240].into_iter().enumerate() {
+            assert!(
+                yuyv[mid + i].abs_diff(want) <= 1,
+                "yuv420p lane {i}: got {}, want {want}",
+                yuyv[mid + i]
+            );
+        }
+    }
 
-        let mut scaled = Frame {
-            width: 2,
-            height: 2,
-            pixels: vec![0xffff_ffff; 4],
-        };
-        fit_rgb(&rgb, 2, 1, &mut scaled);
-        assert_eq!(scaled.pixels, vec![0x0011_2233, 0x00aa_bbcc, 0, 0]);
+    #[test]
+    fn idle_yuyv_matches_idle_color() {
+        let mut renderer = Renderer::default();
+        let rgb = [
+            ((IDLE_COLOR >> 16) & 0xff) as u8,
+            ((IDLE_COLOR >> 8) & 0xff) as u8,
+            (IDLE_COLOR & 0xff) as u8,
+        ];
+        let src = solid_rgb(4, 4, rgb);
+        let mut yuyv = vec![0u8; 4 * 4 * 2];
+        renderer
+            .render(
+                &src,
+                None,
+                None,
+                Some(YuyvOut {
+                    width: 4,
+                    height: 4,
+                    buf: &mut yuyv,
+                }),
+            )
+            .unwrap();
+        for (i, want) in crate::sink::IDLE_YUYV.into_iter().enumerate() {
+            assert!(
+                yuyv[i].abs_diff(want) <= 1,
+                "idle lane {i}: got {}, want {want}",
+                yuyv[i]
+            );
+        }
     }
 
     #[test]
@@ -526,16 +703,12 @@ mod tests {
             0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x3f,
             0xff, 0xd9,
         ];
-        match decode_jpeg(JPEG_1X1) {
-            Ok(Picture::Rgb { rgb, width, height }) => {
-                assert_eq!((width, height), (1, 1));
-                assert_eq!(rgb.len(), 3);
-            }
-            Ok(Picture::Yuv { .. }) => panic!("expected RGB picture"),
-            Err(e) => panic!("expected 1x1 JPEG to decode: {e}"),
-        }
+        let frame = decode_jpeg(JPEG_1X1).expect("expected 1x1 JPEG to decode");
+        assert_eq!(frame.format(), Pixel::RGB24);
+        assert_eq!((frame.width(), frame.height()), (1, 1));
+        assert!(frame.data(0).len() >= 3);
 
-        // Same header with SOF0 dimensions set to 5000x5000 (0x1388 x 0x1388), exceeding MAX_JPEG_DIM (4096)
+        // Same header with SOF0 dimensions set to 5000x5000 (0x1388 x 0x1388), exceeding MAX_FRAME_DIM (4096)
         let mut oversized = JPEG_1X1.to_vec();
         let sof = oversized
             .windows(2)

@@ -137,13 +137,13 @@ impl Tray {
     }
 
     unsafe fn icon(instance: HINSTANCE, live: bool) -> windows::core::Result<HICON> {
-        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
-        let (bgra, mask) = Icon::bgra_and_mask(size as u32, Self::tone(), live);
+        let want = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64) as u32;
+        let (size, bgra, mask) = Icon::bgra_and_mask(want, Self::tone(), live);
         unsafe {
             CreateIcon(
                 Some(instance),
-                size,
-                size,
+                size as i32,
+                size as i32,
                 1,
                 32,
                 mask.as_ptr(),

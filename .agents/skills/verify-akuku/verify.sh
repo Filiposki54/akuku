@@ -196,6 +196,7 @@ replay-guard ;; cargo:replay_guard_rejects_duplicate_trans_id ;; src/rtc.rs: sel
 hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10, 2..=14] ==> [172, 20, 10, 2..=15]
 semver-pre ;; cargo:compares_by_semver_precedence ;; src/update.rs: .then_with(|| Self::compare_pre(&self.pre, &other.pre)) ==> .then_with(|| Ordering::Equal)
 tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
+yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: Pixel::YUYV422 ==> Pixel::UYVY422
 LIST
 )
 

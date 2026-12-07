@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::adb::Adb;
 use crate::cameras::{self, Direct};
 use crate::shared::{Fast, Packet, Shared};
 
@@ -14,21 +15,6 @@ const ADB_TIMEOUT: Duration = Duration::from_secs(10);
 const ADB_PUSH_TIMEOUT: Duration = Duration::from_secs(15);
 const ADB_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_LOG_BYTES: usize = 16 * 1024;
-
-fn adb_with_timeout(serial: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
-    let mut cmd = crate::tools::command("adb");
-    cmd.arg("-s").arg(serial).args(args);
-    let out = crate::tools::run_output(&mut cmd, timeout).map_err(|e| format!("adb: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
-}
-
-fn adb(serial: &str, args: &[&str]) -> Result<String, String> {
-    adb_with_timeout(serial, args, ADB_TIMEOUT)
-}
 
 fn server_version() -> Result<String, String> {
     let mut cmd = crate::tools::command("scrcpy");
@@ -75,7 +61,7 @@ impl Forward {
     }
 
     fn open(serial: &str, remote: &str) -> Result<Self, String> {
-        let out = adb(serial, &["forward", "tcp:0", remote])?;
+        let out = Adb::DEFAULT.device(serial, &["forward", "tcp:0", remote])?;
         let port = Self::parse_port(&out)?;
         Ok(Forward {
             serial: serial.to_string(),
@@ -86,10 +72,9 @@ impl Forward {
 
 impl Drop for Forward {
     fn drop(&mut self) {
-        let _ = adb_with_timeout(
+        let _ = Adb::new(ADB_CLEANUP_TIMEOUT).device(
             &self.serial,
             &["forward", "--remove", &format!("tcp:{}", self.port)],
-            ADB_CLEANUP_TIMEOUT,
         );
     }
 }
@@ -212,12 +197,9 @@ fn connect(port: u16, dummy: bool) -> Option<TcpStream> {
 fn prepare(serial: &str) -> Result<String, String> {
     let version = server_version()?;
     let server = crate::tools::scrcpy_server()?;
-    adb_with_timeout(
-        serial,
-        &["push", &server.to_string_lossy(), REMOTE],
-        ADB_PUSH_TIMEOUT,
-    )
-    .map_err(|e| format!("Could not push the server to the phone: {e}"))?;
+    Adb::new(ADB_PUSH_TIMEOUT)
+        .device(serial, &["push", &server.to_string_lossy(), REMOTE])
+        .map_err(|e| format!("Could not push the server to the phone: {e}"))?;
     Ok(format!(
         "CLASSPATH={REMOTE} app_process / com.genymobile.scrcpy.Server {version}"
     ))

@@ -31,10 +31,13 @@ impl ksni::Tray for Item {
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         ICON_SIZES
             .iter()
-            .map(|&size| ksni::Icon {
-                width: size as i32,
-                height: size as i32,
-                data: Icon::argb_be(size, TONE, self.live),
+            .map(|&size| {
+                let (side, data) = Icon::argb_be(size, TONE, self.live);
+                ksni::Icon {
+                    width: side as i32,
+                    height: side as i32,
+                    data,
+                }
             })
             .collect()
     }

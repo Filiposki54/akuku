@@ -531,32 +531,33 @@ mod tests {
 
     #[test]
     fn state_dir_rejects_empty_env() {
-        assert!(StateDir::resolve_linux(None, None).is_err());
-        assert!(StateDir::resolve_linux(Some(OsStr::new("")), Some(OsStr::new(""))).is_err());
-        assert!(StateDir::resolve_linux(Some(OsStr::new("relative/state")), None).is_err());
-        assert!(StateDir::resolve_linux(None, Some(OsStr::new("relative/home"))).is_err());
-
-        assert_eq!(
-            StateDir::resolve_linux(Some(OsStr::new("")), Some(OsStr::new("/var/tmp/test-home")))
-                .unwrap(),
-            PathBuf::from("/var/tmp/test-home/.local/state/akuku")
-        );
-        assert_eq!(
-            StateDir::resolve_linux(
-                Some(OsStr::new("relative/xdg")),
-                Some(OsStr::new("/var/tmp/test-home"))
-            )
-            .unwrap(),
-            PathBuf::from("/var/tmp/test-home/.local/state/akuku")
-        );
-        assert_eq!(
-            StateDir::resolve_linux(
-                Some(OsStr::new("/var/tmp/custom-xdg")),
-                Some(OsStr::new("/var/tmp/test-home"))
-            )
-            .unwrap(),
-            PathBuf::from("/var/tmp/custom-xdg/akuku")
-        );
+        for (xdg, home, want) in [
+            (None, None, None),
+            (Some(""), Some(""), None),
+            (Some("relative/state"), None, None),
+            (None, Some("relative/home"), None),
+            (
+                Some(""),
+                Some("/var/tmp/test-home"),
+                Some("/var/tmp/test-home/.local/state/akuku"),
+            ),
+            (
+                Some("relative/xdg"),
+                Some("/var/tmp/test-home"),
+                Some("/var/tmp/test-home/.local/state/akuku"),
+            ),
+            (
+                Some("/var/tmp/custom-xdg"),
+                Some("/var/tmp/test-home"),
+                Some("/var/tmp/custom-xdg/akuku"),
+            ),
+        ] {
+            assert_eq!(
+                StateDir::resolve_linux(xdg.map(OsStr::new), home.map(OsStr::new)).ok(),
+                want.map(PathBuf::from),
+                "xdg={xdg:?} home={home:?}"
+            );
+        }
     }
 
     #[test]
