@@ -19,7 +19,7 @@ rcgen = "0.14.10"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 softbuffer = "0.4.8"
-str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }
+str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 webpki-roots = "1.0.12"
 winit = "0.30.13"
