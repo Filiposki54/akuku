@@ -39,9 +39,7 @@ fn server_version() -> Result<String, String> {
 
 fn random_id() -> u32 {
     let mut b = [0u8; 4];
-    let _ = rustls::crypto::ring::default_provider()
-        .secure_random
-        .fill(&mut b);
+    let _ = crate::crypto::Crypto::fill(&mut b);
     u32::from_le_bytes(b) & 0x7fff_ffff
 }
 
