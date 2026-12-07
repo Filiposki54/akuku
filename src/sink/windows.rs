@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use akuku_camera::frame::{MAX_HEIGHT, MAX_WIDTH};
 use akuku_camera::{Channel, Mapping, Registration, WriterMapping};
 
-use super::yuyv::Yuyv;
+use super::{IDLE_YUYV, fill_yuyv};
 use crate::shared::Shared;
 
 /// Hands frames to the Akuku cameras that the installer registers. Video apps load the
@@ -36,6 +36,8 @@ impl Output {
 impl Sink {
     pub fn new(width: u32, height: u32, _device: Option<String>) -> Self {
         let now = Instant::now();
+        let mut yuyv = vec![0u8; (width * height * 2) as usize];
+        fill_yuyv(&mut yuyv, IDLE_YUYV);
         Sink {
             width,
             height,
@@ -45,7 +47,7 @@ impl Sink {
                 next_open: now,
                 warned: false,
             }),
-            yuyv: vec![0u8; (width * height * 2) as usize],
+            yuyv,
         }
     }
 
@@ -56,6 +58,24 @@ impl Sink {
     pub fn resize(&mut self, (width, height): (u32, u32)) {
         (self.width, self.height) = (width, height);
         self.yuyv = vec![0u8; (width * height * 2) as usize];
+        fill_yuyv(&mut self.yuyv, IDLE_YUYV);
+    }
+
+    fn active(&self) -> bool {
+        self.width >= 2
+            && self.height >= 1
+            && self.width <= MAX_WIDTH
+            && self.height <= MAX_HEIGHT
+            && self.width.is_multiple_of(2)
+            && self.outputs.iter().any(|o| o.mapping.is_some())
+    }
+
+    pub fn yuyv_mut(&mut self) -> Option<&mut [u8]> {
+        self.active().then_some(self.yuyv.as_mut_slice())
+    }
+
+    pub fn fill_idle(&mut self) {
+        fill_yuyv(&mut self.yuyv, IDLE_YUYV);
     }
 
     pub fn poll(&mut self, shared: &Shared, notify: &dyn Fn()) {
@@ -88,17 +108,10 @@ impl Sink {
         }
     }
 
-    pub fn write(&mut self, pixels: &[u32], _shared: &Shared, _notify: &dyn Fn()) {
-        if self.width < 2
-            || self.height < 1
-            || self.width > MAX_WIDTH
-            || self.height > MAX_HEIGHT
-            || !self.width.is_multiple_of(2)
-            || self.outputs.iter().all(|o| o.mapping.is_none())
-        {
+    pub fn write(&mut self, _shared: &Shared, _notify: &dyn Fn()) {
+        if !self.active() {
             return;
         }
-        Yuyv::convert(pixels, &mut self.yuyv);
         for mapping in self.outputs.iter_mut().filter_map(|o| o.mapping.as_mut()) {
             mapping.slot().publish(self.width, self.height, &self.yuyv);
         }
