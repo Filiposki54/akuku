@@ -145,7 +145,7 @@ class Server:
     """Serves the test page on localhost and collects each browser's result."""
 
     def __init__(self):
-        page = (ROOT / "test-windows-apps.html").read_bytes()
+        page = (ROOT / "test-camera.html").read_bytes()
         self.results = {}
         self.lock = threading.Condition()
         owner = self
