@@ -139,42 +139,11 @@ impl Pixels {
     }
 }
 
-impl Pixels {
-    /// Red, green and blue of pixel (`x`, `y`), counted from the top, in a frame of this format.
-    pub fn rgb_at(self, frame: &[u8], width: usize, height: usize, x: usize, y: usize) -> [u8; 3] {
-        let (w, h) = (width, height);
-        let (luma, u, v) = match self {
-            Pixels::Rgb24 | Pixels::Rgb32 => {
-                let bpp = if self == Pixels::Rgb24 { 3 } else { 4 };
-                let at = (h - 1 - y) * self.frame_size(w as u32, 1) + x * bpp;
-                return [frame[at + 2], frame[at + 1], frame[at]];
-            }
-            Pixels::Yuy2 => {
-                let pair = (y * w + (x & !1)) * 2;
-                (frame[(y * w + x) * 2], frame[pair + 1], frame[pair + 3])
-            }
-            Pixels::I420 => {
-                let c = (y / 2) * (w / 2) + x / 2;
-                (
-                    frame[y * w + x],
-                    frame[w * h + c],
-                    frame[w * h + (w / 2) * (h / 2) + c],
-                )
-            }
-            Pixels::Nv12 => {
-                let c = w * h + (y / 2) * w + (x & !1);
-                (frame[y * w + x], frame[c], frame[c + 1])
-            }
-        };
-        Rgb::from_yuv(luma, u, v).0
-    }
-}
-
 /// Red, green, blue from a BT.601 limited-range colour, the range Akuku writes.
-struct Rgb([u8; 3]);
+pub struct Rgb(pub [u8; 3]);
 
 impl Rgb {
-    fn from_yuv(y: u8, u: u8, v: u8) -> Rgb {
+    pub fn from_yuv(y: u8, u: u8, v: u8) -> Rgb {
         let c = 298 * (y as i32 - 16);
         let (d, e) = (u as i32 - 128, v as i32 - 128);
         let clip = |x: i32| ((x + 128) >> 8).clamp(0, 255) as u8;
@@ -215,25 +184,43 @@ impl Fit {
         }
     }
 
-    /// Scales `src` (YUY2, `sw`×`sh`) into `out` (YUY2, `dw`×`dh`).
-    pub fn scale(src: &[u8], sw: usize, sh: usize, out: &mut [u8], dw: usize, dh: usize) {
+    /// Scales a `sw`×`sh` YUY2 source (read as 4-byte macropixel words via `load`) into `out`
+    /// (`dw`×`dh`), adding black bars when the aspect ratio differs.
+    pub fn scale_words(
+        sw: usize,
+        sh: usize,
+        out: &mut [u8],
+        dw: usize,
+        dh: usize,
+        load: impl Fn(usize) -> [u8; 4],
+    ) {
         let out = &mut out[..dw * dh * 2];
-        let (x, y, w, h) = Self::area(sw, sh, dw, dh);
-        if (x, y, w, h) == (0, 0, sw, sh) {
-            out.copy_from_slice(&src[..dw * dh * 2]);
+        if (sw, sh) == (dw, dh) {
+            for (i, dst) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                *dst = load(i);
+            }
             return;
         }
+        let (x, y, w, h) = Self::area(sw, sh, dw, dh);
         if (w, h) != (dw, dh) {
             Yuy2::fill_black(out);
         }
-        let xmap: Vec<usize> = (0..w / 2).map(|i| (i * 2 * sw / w) & !1).collect();
+        let sw_words = sw / 2;
+        let xmap: Vec<usize> = (0..w / 2).map(|i| (i * 2 * sw / w) / 2).collect();
         for (row, line) in out.chunks_exact_mut(dw * 2).skip(y).take(h).enumerate() {
-            let src_row = &src[(row * sh / h) * sw * 2..][..sw * 2];
+            let row_base = (row * sh / h) * sw_words;
             let line = &mut line[x * 2..(x + w) * 2];
-            for (px, &sx) in line.as_chunks_mut::<4>().0.iter_mut().zip(&xmap) {
-                px.copy_from_slice(&src_row[sx * 2..sx * 2 + 4]);
+            for (px, &sx_word) in line.as_chunks_mut::<4>().0.iter_mut().zip(&xmap) {
+                *px = load(row_base + sx_word);
             }
         }
+    }
+
+    /// Scales `src` (YUY2, `sw`×`sh`) into `out` (YUY2, `dw`×`dh`).
+    #[cfg(test)]
+    pub fn scale(src: &[u8], sw: usize, sh: usize, out: &mut [u8], dw: usize, dh: usize) {
+        let words = src.as_chunks::<4>().0;
+        Self::scale_words(sw, sh, out, dw, dh, |i| words[i]);
     }
 }
 
@@ -344,110 +331,10 @@ impl Font {
     }
 }
 
-/// A frame of four colour bars (white, red, green, blue) over a grey strip on the bottom
-/// quarter, in YUY2. Tests and the CI feeder send it, so a reader can check colours,
-/// orientation and proportions of what an app receives.
-pub struct Bars;
-
-impl Bars {
-    /// Y, U, V of white, red, green, blue and the grey strip.
-    pub const COLORS: [[u8; 3]; 5] = [
-        [235, 128, 128],
-        [81, 90, 240],
-        [145, 54, 34],
-        [41, 240, 110],
-        [126, 128, 128],
-    ];
-
-    pub fn draw(width: usize, height: usize) -> Vec<u8> {
-        let mut out = vec![0u8; width * height * 2];
-        for (row, line) in out.chunks_exact_mut(width * 2).enumerate() {
-            for (pair, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let bar = if row >= height * 3 / 4 {
-                    4
-                } else {
-                    pair * 2 * 4 / width
-                };
-                let [y, u, v] = Self::COLORS[bar];
-                *px = [y, u, y, v];
-            }
-        }
-        out
-    }
-}
-
-impl Bars {
-    /// The size the CI feeder publishes.
-    pub const SOURCE: (usize, usize) = (1280, 720);
-
-    /// Checks that `frame`, as an app received it, shows the bars the feeder sends: the right
-    /// colours in the right places, the grey strip at the bottom, and black bars where the
-    /// picture's shape differs from 16:9.
-    pub fn check(frame: &[u8], pixels: Pixels, width: usize, height: usize) -> Result<(), String> {
-        let (sw, sh) = Self::SOURCE;
-        let (ax, ay, aw, ah) = Fit::area(sw, sh, width, height);
-        let expect = [
-            [255, 255, 255],
-            [255, 0, 0],
-            [0, 255, 0],
-            [0, 0, 255],
-            [128, 128, 128],
-        ];
-        let mut spots: Vec<(usize, usize, [u8; 3], &str)> = (0..4)
-            .map(|bar| {
-                (
-                    ax + aw * (2 * bar + 1) / 8,
-                    ay + ah * 3 / 8,
-                    expect[bar],
-                    ["white", "red", "green", "blue"][bar],
-                )
-            })
-            .collect();
-        spots.push((ax + aw / 2, ay + ah * 7 / 8, expect[4], "grey strip"));
-        if ay > 0 {
-            spots.push((width / 2, ay / 2, [0, 0, 0], "black bar"));
-        }
-        if ax > 1 {
-            spots.push((ax / 2, height / 2, [0, 0, 0], "black bar"));
-        }
-        for (x, y, want, what) in spots {
-            let got = pixels.rgb_at(frame, width, height, x, y);
-            if got.iter().zip(want).any(|(g, w)| g.abs_diff(w) > 24) {
-                return Err(format!("{what} at {x},{y} is {got:?}, expected {want:?}"));
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Placeholder {
-    /// Checks that `frame` looks like the placeholder: the dark background with light text.
-    pub fn check(frame: &[u8], pixels: Pixels, width: usize, height: usize) -> Result<(), String> {
-        let (mut dark, mut light, mut total) = (0, 0, 0);
-        for y in (0..height).step_by(2) {
-            for x in (0..width).step_by(2) {
-                let [r, g, b] = pixels.rgb_at(frame, width, height, x, y);
-                let level = (r as u32 + g as u32 + b as u32) / 3;
-                total += 1;
-                if level < 60 {
-                    dark += 1;
-                } else if level > 200 {
-                    light += 1;
-                }
-            }
-        }
-        if dark * 10 < total * 7 || light * 200 < total {
-            return Err(format!(
-                "{dark} dark and {light} light of {total} pixels, not the placeholder"
-            ));
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::verify::{Bars, Check};
 
     #[test]
     fn sizes_match_the_bitmap_rules() {
@@ -485,7 +372,7 @@ mod tests {
                 } else {
                     (bar * w / 4 + 4, 4)
                 };
-                let got = p.rgb_at(&out, w, h, x, y);
+                let got = Check::rgb_at(p, &out, w, h, x, y);
                 for (g, e) in got.iter().zip(want) {
                     assert!(
                         g.abs_diff(*e) <= 3,
@@ -582,7 +469,7 @@ mod tests {
                 let mut out = vec![0u8; p.frame_size(w as u32, h as u32)];
                 p.convert(&yuy2, w, h, &mut out);
                 assert_eq!(Bars::check(&out, p, w, h), Ok(()), "{} {w}x{h}", p.name());
-                assert!(Placeholder::check(&out, p, w, h).is_err());
+                assert!(Check::placeholder(&out, p, w, h).is_err());
             }
         }
         let (sw, sh) = Bars::SOURCE;
@@ -599,7 +486,7 @@ mod tests {
                 let mut out = vec![0u8; p.frame_size(w as u32, h as u32)];
                 p.convert(&yuy2, w, h, &mut out);
                 assert_eq!(
-                    Placeholder::check(&out, p, w, h),
+                    Check::placeholder(&out, p, w, h),
                     Ok(()),
                     "{} {w}x{h}",
                     p.name()

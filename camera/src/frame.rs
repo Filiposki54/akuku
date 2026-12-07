@@ -147,34 +147,14 @@ impl ReaderSlot {
         }
         let (sw, sh) = (sw as usize, sh as usize);
         let src = self.payload((sw / 2) * sh);
-        Self::copy_scaled(src, sw, sh, &mut out[..out_len], width, height);
+        Fit::scale_words(sw, sh, &mut out[..out_len], width, height, |i| {
+            src[i].load(Ordering::Relaxed).to_ne_bytes()
+        });
         fence(Ordering::Acquire);
         if h.seq.load(Ordering::Relaxed) != seq {
             return Read::Torn;
         }
         Read::Frame { seq }
-    }
-
-    fn copy_scaled(src: &[AtomicU32], sw: usize, sh: usize, out: &mut [u8], dw: usize, dh: usize) {
-        if (sw, sh) == (dw, dh) {
-            for (dst, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(src) {
-                *dst = word.load(Ordering::Relaxed).to_ne_bytes();
-            }
-            return;
-        }
-        let (x, y, w, h) = Fit::area(sw, sh, dw, dh);
-        if (w, h) != (dw, dh) {
-            Yuy2::fill_black(out);
-        }
-        let sw_words = sw / 2;
-        let xmap: Vec<usize> = (0..w / 2).map(|i| (i * 2 * sw / w) / 2).collect();
-        for (row, line) in out.chunks_exact_mut(dw * 2).skip(y).take(h).enumerate() {
-            let src_row = &src[(row * sh / h) * sw_words..][..sw_words];
-            let line = &mut line[x * 2..(x + w) * 2];
-            for (px, &sx_word) in line.as_chunks_mut::<4>().0.iter_mut().zip(&xmap) {
-                *px = src_row[sx_word].load(Ordering::Relaxed).to_ne_bytes();
-            }
-        }
     }
 }
 

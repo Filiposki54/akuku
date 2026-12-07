@@ -26,6 +26,10 @@ fn main() {
 }
 
 #[cfg(windows)]
+#[path = "../src/verify.rs"]
+mod verify;
+
+#[cfg(windows)]
 #[allow(non_snake_case)] // COM methods keep their names
 mod windows_main {
     use std::ffi::c_void;
@@ -34,8 +38,10 @@ mod windows_main {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    use akuku_camera::picture::{Bars, Pixels, Placeholder};
+    use akuku_camera::picture::Pixels;
     use akuku_camera::{Channel, Mapping};
+
+    use crate::verify::{Bars, Check};
     use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, S_OK};
     use windows::Win32::Media::DirectShow::{
         AMPROPERTY_PIN_CATEGORY, IAMStreamConfig, IBaseFilter, ICreateDevEnum, IGraphBuilder,
@@ -499,7 +505,7 @@ mod windows_main {
             } else {
                 let look = match expect {
                     "bars" => Bars::check(&r.frame, spec.pixels, w, h),
-                    _ => Placeholder::check(&r.frame, spec.pixels, w, h),
+                    _ => Check::placeholder(&r.frame, spec.pixels, w, h),
                 };
                 if let Err(e) = look {
                     problems.push(e);
@@ -539,7 +545,7 @@ mod windows_main {
             let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
             for y in 0..h {
                 for x in 0..w {
-                    out.extend_from_slice(&pixels.rgb_at(frame, w, h, x, y));
+                    out.extend_from_slice(&Check::rgb_at(pixels, frame, w, h, x, y));
                 }
             }
             if let Err(e) = std::fs::write(path, out) {
