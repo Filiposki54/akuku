@@ -354,41 +354,93 @@ impl Drop for Source {
     }
 }
 
-impl IMFMediaEventGenerator_Impl for Source_Impl {
-    fn GetEvent(&self, flags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
-        drop(self.core.live()?);
-        unsafe { self.core.source_events.GetEvent(flags.0) }
-    }
+macro_rules! impl_event_generator {
+    ($ty:ty, $events:ident) => {
+        impl IMFMediaEventGenerator_Impl for $ty {
+            fn GetEvent(
+                &self,
+                flags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS,
+            ) -> Result<IMFMediaEvent> {
+                drop(self.core.live()?);
+                unsafe { self.core.$events.GetEvent(flags.0) }
+            }
 
-    fn BeginGetEvent(&self, callback: Ref<IMFAsyncCallback>, state: Ref<IUnknown>) -> Result<()> {
-        drop(self.core.live()?);
-        unsafe {
-            self.core
-                .source_events
-                .BeginGetEvent(callback.as_ref(), state.as_ref())
+            fn BeginGetEvent(
+                &self,
+                callback: Ref<IMFAsyncCallback>,
+                state: Ref<IUnknown>,
+            ) -> Result<()> {
+                drop(self.core.live()?);
+                unsafe {
+                    self.core
+                        .$events
+                        .BeginGetEvent(callback.as_ref(), state.as_ref())
+                }
+            }
+
+            fn EndGetEvent(&self, result: Ref<IMFAsyncResult>) -> Result<IMFMediaEvent> {
+                drop(self.core.live()?);
+                unsafe { self.core.$events.EndGetEvent(result.as_ref()) }
+            }
+
+            fn QueueEvent(
+                &self,
+                met: u32,
+                ext: *const GUID,
+                status: HRESULT,
+                value: *const PROPVARIANT,
+            ) -> Result<()> {
+                drop(self.core.live()?);
+                unsafe {
+                    self.core
+                        .$events
+                        .QueueEventParamVar(met, ext, status, value)
+                }
+            }
         }
-    }
-
-    fn EndGetEvent(&self, result: Ref<IMFAsyncResult>) -> Result<IMFMediaEvent> {
-        drop(self.core.live()?);
-        unsafe { self.core.source_events.EndGetEvent(result.as_ref()) }
-    }
-
-    fn QueueEvent(
-        &self,
-        met: u32,
-        ext: *const GUID,
-        status: HRESULT,
-        value: *const PROPVARIANT,
-    ) -> Result<()> {
-        drop(self.core.live()?);
-        unsafe {
-            self.core
-                .source_events
-                .QueueEventParamVar(met, ext, status, value)
-        }
-    }
+    };
 }
+
+macro_rules! impl_ks_control_unsupported {
+    ($ty:ty) => {
+        impl IKsControl_Impl for $ty {
+            fn KsProperty(
+                &self,
+                _: *const KSIDENTIFIER,
+                _: u32,
+                _: *mut c_void,
+                _: u32,
+                _: *mut u32,
+            ) -> Result<()> {
+                Err(ERROR_SET_NOT_FOUND.into())
+            }
+
+            fn KsMethod(
+                &self,
+                _: *const KSIDENTIFIER,
+                _: u32,
+                _: *mut c_void,
+                _: u32,
+                _: *mut u32,
+            ) -> Result<()> {
+                Err(ERROR_SET_NOT_FOUND.into())
+            }
+
+            fn KsEvent(
+                &self,
+                _: *const KSIDENTIFIER,
+                _: u32,
+                _: *mut c_void,
+                _: u32,
+                _: *mut u32,
+            ) -> Result<()> {
+                Err(ERROR_SET_NOT_FOUND.into())
+            }
+        }
+    };
+}
+
+impl_event_generator!(Source_Impl, source_events);
 
 impl IMFMediaSource_Impl for Source_Impl {
     fn GetCharacteristics(&self) -> Result<u32> {
@@ -510,81 +562,14 @@ impl IMFGetService_Impl for Source_Impl {
     }
 }
 
-impl IKsControl_Impl for Source_Impl {
-    fn KsProperty(
-        &self,
-        _: *const KSIDENTIFIER,
-        _: u32,
-        _: *mut c_void,
-        _: u32,
-        _: *mut u32,
-    ) -> Result<()> {
-        Err(ERROR_SET_NOT_FOUND.into())
-    }
-
-    fn KsMethod(
-        &self,
-        _: *const KSIDENTIFIER,
-        _: u32,
-        _: *mut c_void,
-        _: u32,
-        _: *mut u32,
-    ) -> Result<()> {
-        Err(ERROR_SET_NOT_FOUND.into())
-    }
-
-    fn KsEvent(
-        &self,
-        _: *const KSIDENTIFIER,
-        _: u32,
-        _: *mut c_void,
-        _: u32,
-        _: *mut u32,
-    ) -> Result<()> {
-        Err(ERROR_SET_NOT_FOUND.into())
-    }
-}
+impl_ks_control_unsupported!(Source_Impl);
 
 #[implement(IMFMediaStream2, IKsControl)]
 struct Stream {
     core: Arc<Core>,
 }
 
-impl IMFMediaEventGenerator_Impl for Stream_Impl {
-    fn GetEvent(&self, flags: MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS) -> Result<IMFMediaEvent> {
-        drop(self.core.live()?);
-        unsafe { self.core.stream_events.GetEvent(flags.0) }
-    }
-
-    fn BeginGetEvent(&self, callback: Ref<IMFAsyncCallback>, state: Ref<IUnknown>) -> Result<()> {
-        drop(self.core.live()?);
-        unsafe {
-            self.core
-                .stream_events
-                .BeginGetEvent(callback.as_ref(), state.as_ref())
-        }
-    }
-
-    fn EndGetEvent(&self, result: Ref<IMFAsyncResult>) -> Result<IMFMediaEvent> {
-        drop(self.core.live()?);
-        unsafe { self.core.stream_events.EndGetEvent(result.as_ref()) }
-    }
-
-    fn QueueEvent(
-        &self,
-        met: u32,
-        ext: *const GUID,
-        status: HRESULT,
-        value: *const PROPVARIANT,
-    ) -> Result<()> {
-        drop(self.core.live()?);
-        unsafe {
-            self.core
-                .stream_events
-                .QueueEventParamVar(met, ext, status, value)
-        }
-    }
-}
+impl_event_generator!(Stream_Impl, stream_events);
 
 impl IMFMediaStream_Impl for Stream_Impl {
     fn GetMediaSource(&self) -> Result<IMFMediaSource> {
@@ -634,40 +619,7 @@ impl IMFMediaStream2_Impl for Stream_Impl {
     }
 }
 
-impl IKsControl_Impl for Stream_Impl {
-    fn KsProperty(
-        &self,
-        _: *const KSIDENTIFIER,
-        _: u32,
-        _: *mut c_void,
-        _: u32,
-        _: *mut u32,
-    ) -> Result<()> {
-        Err(ERROR_SET_NOT_FOUND.into())
-    }
-
-    fn KsMethod(
-        &self,
-        _: *const KSIDENTIFIER,
-        _: u32,
-        _: *mut c_void,
-        _: u32,
-        _: *mut u32,
-    ) -> Result<()> {
-        Err(ERROR_SET_NOT_FOUND.into())
-    }
-
-    fn KsEvent(
-        &self,
-        _: *const KSIDENTIFIER,
-        _: u32,
-        _: *mut c_void,
-        _: u32,
-        _: *mut u32,
-    ) -> Result<()> {
-        Err(ERROR_SET_NOT_FOUND.into())
-    }
-}
+impl_ks_control_unsupported!(Stream_Impl);
 
 /// The class the virtual camera registers. The frame server activates the source through it.
 #[implement(IMFActivate)]

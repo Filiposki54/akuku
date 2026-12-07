@@ -1,6 +1,11 @@
+#[cfg(test)]
+extern crate self as akuku_camera;
+
 pub mod frame;
 pub mod picture;
 pub mod users;
+#[cfg(test)]
+pub(crate) mod verify;
 
 #[cfg(windows)]
 mod com;
