@@ -312,27 +312,26 @@ mod tests {
 
     #[test]
     fn parse_size_validates_bounds_parity_and_overflow() {
-        assert_eq!(Config::parse_size("160x120"), Some((160, 120)));
-        assert_eq!(Config::parse_size("1280x720"), Some((1280, 720)));
-        assert_eq!(Config::parse_size("1920x1080"), Some((1920, 1080)));
-        assert_eq!(Config::parse_size("3840x2160"), Some((3840, 2160)));
-
-        for bad in [
-            "158x120",
-            "160x118",
-            "161x120",
-            "1280x721",
-            "3842x2160",
-            "3840x2162",
-            "4096x2160",
-            "100000x100000",
-            "4294967296x120",
-            "1280",
-            "1280x720x30",
-            "",
-            "abcxdef",
+        for (input, want) in [
+            ("160x120", Some((160, 120))),
+            ("1280x720", Some((1280, 720))),
+            ("1920x1080", Some((1920, 1080))),
+            ("3840x2160", Some((3840, 2160))),
+            ("158x120", None),
+            ("160x118", None),
+            ("161x120", None),
+            ("1280x721", None),
+            ("3842x2160", None),
+            ("3840x2162", None),
+            ("4096x2160", None),
+            ("100000x100000", None),
+            ("4294967296x120", None),
+            ("1280", None),
+            ("1280x720x30", None),
+            ("", None),
+            ("abcxdef", None),
         ] {
-            assert_eq!(Config::parse_size(bad), None, "expected None for {bad}");
+            assert_eq!(Config::parse_size(input), want, "{input:?}");
         }
     }
 }
