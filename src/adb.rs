@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -6,19 +7,45 @@ use std::time::Duration;
 use crate::shared::{Link, Shared, UsbState};
 use crate::tools;
 
-const ADB_TIMEOUT: Duration = Duration::from_secs(10);
+pub struct Adb {
+    timeout: Duration,
+}
 
-fn adb(args: &[&str]) -> Option<String> {
-    let mut cmd = tools::command("adb");
-    cmd.args(args);
-    let out = tools::run_output(&mut cmd, ADB_TIMEOUT).ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+impl Adb {
+    pub const DEFAULT: Self = Self::new(Duration::from_secs(10));
+
+    pub const fn new(timeout: Duration) -> Self {
+        Adb { timeout }
+    }
+
+    fn exec(&self, cmd: &mut Command) -> Result<String, String> {
+        let out = tools::run_output(cmd, self.timeout).map_err(|e| format!("adb: {e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
+    pub fn run(&self, args: &[&str]) -> Result<String, String> {
+        let mut cmd = tools::command("adb");
+        cmd.args(args);
+        self.exec(&mut cmd)
+    }
+
+    pub fn device(&self, serial: &str, args: &[&str]) -> Result<String, String> {
+        let mut cmd = tools::command("adb");
+        cmd.arg("-s").arg(serial).args(args);
+        self.exec(&mut cmd)
+    }
+
+    pub fn shell(&self, serial: &str, command: &str) -> Result<String, String> {
+        self.device(serial, &["shell", command])
+    }
 }
 
 fn devices() -> Option<Vec<(String, String)>> {
-    let list = adb(&["devices"])?;
+    let list = Adb::DEFAULT.run(&["devices"]).ok()?;
     Some(
         list.lines()
             .skip(1)
@@ -52,27 +79,31 @@ fn android_on_usb() -> bool {
 
 fn connect(shared: &Shared, serial: &str) -> bool {
     let port = format!("tcp:{}", crate::USB_PORT);
-    if adb(&["-s", serial, "reverse", &port, &port]).is_none() {
+    if Adb::DEFAULT
+        .device(serial, &["reverse", &port, &port])
+        .is_err()
+    {
         return false;
     }
     thread::sleep(Duration::from_secs(3));
     if shared.link() != Link::Usb {
         let url = format!("'http://localhost:{}/#t={}'", crate::USB_PORT, shared.token);
-        let opened = adb(&[
-            "-s",
+        let opened = Adb::DEFAULT.device(
             serial,
-            "shell",
-            "am",
-            "start",
-            "-a",
-            "android.intent.action.VIEW",
-            "-d",
-            &url,
-            "--es",
-            "com.android.browser.application_id",
-            "akuku",
-        ]);
-        if opened.is_none() {
+            &[
+                "shell",
+                "am",
+                "start",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                &url,
+                "--es",
+                "com.android.browser.application_id",
+                "akuku",
+            ],
+        );
+        if opened.is_err() {
             eprintln!("USB: could not open the browser on the phone");
         }
     }
@@ -80,7 +111,7 @@ fn connect(shared: &Shared, serial: &str) -> bool {
 }
 
 pub fn watch(shared: Arc<Shared>) {
-    if adb(&["version"]).is_none() {
+    if Adb::DEFAULT.run(&["version"]).is_err() {
         eprintln!("USB disabled: adb not found in PATH (android-tools / platform-tools)");
         return;
     }
