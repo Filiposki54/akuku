@@ -7,6 +7,7 @@ mod audio;
 #[path = "audio_none.rs"]
 mod audio;
 mod cameras;
+mod crypto;
 mod draw;
 mod fast;
 mod iphone;

@@ -61,10 +61,9 @@ impl Mic {
     }
 
     fn create_private_dir(base: &Path) -> Result<PathBuf, String> {
-        let rng = &rustls::crypto::ring::default_provider().secure_random;
         for _ in 0..16 {
             let mut bytes = [0u8; 8];
-            rng.fill(&mut bytes)
+            crate::crypto::Crypto::fill(&mut bytes)
                 .map_err(|_| "no system randomness".to_string())?;
             let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
             let dir = base.join(format!("akuku-mic-{suffix}"));
