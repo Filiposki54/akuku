@@ -25,8 +25,8 @@ of this repository (see [LICENSE](../../LICENSE)).
 
 ## Raster files
 
-`png/icon-{16,24,32,48,64,128,256,512,1024}.png` and `akuku.ico` (16, 24, 32, 48, 64, 256)
-are generated — do not edit them by hand. Each raster size uses the closest variant:
+`png/icon-{16,24,32,48,64,128,256,512,1024}.png`, `icon-64.rgba`, `tray/tray-{white,black}{,-live}-{16,20,22,24,28,32,40,48,64}.rgba`,
+and `akuku.ico` (16, 24, 32, 48, 64, 256) are generated — do not edit them by hand; re-run `scripts/brand-icons.sh` after changing any SVG. Each app icon raster size uses the closest variant:
 
 - 16 px ← `icon-16.svg`
 - 24, 32 px ← `icon-32.svg`

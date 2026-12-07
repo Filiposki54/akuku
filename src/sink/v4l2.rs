@@ -421,16 +421,14 @@ mod tests {
 
     #[test]
     fn exclusive_caps_off_is_detected() {
-        assert!(Loopback::announces_all_caps(&cap(CAP_DEVICE_CAPS | 3, 3)));
-        assert!(!Loopback::announces_all_caps(&cap(
-            CAP_DEVICE_CAPS | 3,
-            CAP_VIDEO_OUTPUT
-        )));
-        assert!(!Loopback::announces_all_caps(&cap(
-            CAP_DEVICE_CAPS | 3,
-            CAP_VIDEO_CAPTURE
-        )));
-        assert!(Loopback::announces_all_caps(&cap(3, 0)));
+        for (caps, dev_caps, want) in [
+            (CAP_DEVICE_CAPS | 3, 3, true),
+            (CAP_DEVICE_CAPS | 3, CAP_VIDEO_OUTPUT, false),
+            (CAP_DEVICE_CAPS | 3, CAP_VIDEO_CAPTURE, false),
+            (3, 0, true),
+        ] {
+            assert_eq!(Loopback::announces_all_caps(&cap(caps, dev_caps)), want);
+        }
     }
 
     fn pix(width: u32, height: u32, pixelformat: u32, sizeimage: u32) -> PixFormat {
@@ -452,28 +450,23 @@ mod tests {
 
     #[test]
     fn validate_format_checks_pixelformat_dimensions_and_sizeimage() {
-        assert_eq!(
-            Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2)).unwrap(),
-            (1280, 720)
-        );
-        assert_eq!(
-            Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2 + 64)).unwrap(),
-            (1280, 720)
-        );
-        assert!(
-            Loopback::validate_format(&pix(
-                1280,
-                720,
-                u32::from_le_bytes(*b"MJPG"),
-                1280 * 720 * 2
-            ))
-            .is_err()
-        );
-        assert!(Loopback::validate_format(&pix(0, 720, YUYV, 0)).is_err());
-        assert!(Loopback::validate_format(&pix(1280, 0, YUYV, 0)).is_err());
-        assert!(Loopback::validate_format(&pix(1281, 720, YUYV, 1281 * 720 * 2)).is_err());
-        assert!(Loopback::validate_format(&pix(4096, 2160, YUYV, 4096 * 2160 * 2)).is_err());
-        assert!(Loopback::validate_format(&pix(1280, 720, YUYV, 1280 * 720 * 2 - 1)).is_err());
-        assert!(Loopback::validate_format(&pix(u32::MAX - 1, u32::MAX, YUYV, u32::MAX)).is_err());
+        let mjpg = u32::from_le_bytes(*b"MJPG");
+        for (w, h, fmt, size, want) in [
+            (1280, 720, YUYV, 1280 * 720 * 2, Some((1280, 720))),
+            (1280, 720, YUYV, 1280 * 720 * 2 + 64, Some((1280, 720))),
+            (1280, 720, mjpg, 1280 * 720 * 2, None),
+            (0, 720, YUYV, 0, None),
+            (1280, 0, YUYV, 0, None),
+            (1281, 720, YUYV, 1281 * 720 * 2, None),
+            (4096, 2160, YUYV, 4096 * 2160 * 2, None),
+            (1280, 720, YUYV, 1280 * 720 * 2 - 1, None),
+            (u32::MAX - 1, u32::MAX, YUYV, u32::MAX, None),
+        ] {
+            assert_eq!(
+                Loopback::validate_format(&pix(w, h, fmt, size)).ok(),
+                want,
+                "{w}x{h} fmt={fmt:#x} size={size}"
+            );
+        }
     }
 }

@@ -284,13 +284,19 @@ mod tests {
                 pre: vec![]
             }
         );
-        assert_eq!(v("v0.5.1"), v("0.5.1"));
-        assert_eq!(v("V1.2.3"), v("1.2.3"));
-        assert_eq!(v(" v0.5.1\n"), v("0.5.1"));
-        assert_eq!(v("1.0.0+build.7"), v("1.0.0"));
+        for (input, canon) in [
+            ("v0.5.1", "0.5.1"),
+            ("V1.2.3", "1.2.3"),
+            (" v0.5.1\n", "0.5.1"),
+            ("1.0.0+build.7", "1.0.0"),
+            ("v0.6.0-beta.2", "0.6.0-beta.2"),
+            ("v0.10.0", "0.10.0"),
+        ] {
+            let parsed = v(input);
+            assert_eq!(parsed, v(canon), "{input:?}");
+            assert_eq!(parsed.to_string(), canon, "{input:?}");
+        }
         assert_eq!(v("1.0.0-rc.1").pre, vec!["rc", "1"]);
-        assert_eq!(v("v0.6.0-beta.2").to_string(), "0.6.0-beta.2");
-        assert_eq!(v("v0.10.0").to_string(), "0.10.0");
         assert_eq!(Version::current().to_string(), env!("CARGO_PKG_VERSION"));
     }
 
@@ -322,16 +328,19 @@ mod tests {
 
     #[test]
     fn compares_by_semver_precedence() {
-        assert!(v("0.5.2") > v("0.5.1"));
-        assert!(v("0.10.0") > v("0.5.1"));
-        assert!(v("0.10.0") > v("0.9.9"));
-        assert!(v("1.0.0") > v("0.99.99"));
-        assert!(v("v0.5.2") > v("0.5.1"));
-        assert_eq!(v("v0.5.1").cmp(&v("0.5.1")), Ordering::Equal);
-        assert!(v("0.5.0") < v("0.5.1"));
-
-        assert!(v("0.6.0-rc.1") < v("0.6.0"));
-        assert!(v("0.6.0-rc.1") > v("0.5.1"));
+        for (a, b, want) in [
+            ("0.5.2", "0.5.1", Ordering::Greater),
+            ("0.10.0", "0.5.1", Ordering::Greater),
+            ("0.10.0", "0.9.9", Ordering::Greater),
+            ("1.0.0", "0.99.99", Ordering::Greater),
+            ("v0.5.2", "0.5.1", Ordering::Greater),
+            ("v0.5.1", "0.5.1", Ordering::Equal),
+            ("0.5.0", "0.5.1", Ordering::Less),
+            ("0.6.0-rc.1", "0.6.0", Ordering::Less),
+            ("0.6.0-rc.1", "0.5.1", Ordering::Greater),
+        ] {
+            assert_eq!(v(a).cmp(&v(b)), want, "{a} vs {b}");
+        }
         let chain = [
             "1.0.0-alpha",
             "1.0.0-alpha.1",
