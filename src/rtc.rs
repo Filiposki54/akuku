@@ -542,44 +542,41 @@ mod tests {
 
     #[test]
     fn transient_recv_errors() {
-        for kind in [
-            ErrorKind::WouldBlock,
-            ErrorKind::TimedOut,
-            ErrorKind::Interrupted,
-            ErrorKind::ConnectionReset,
-            ErrorKind::ConnectionRefused,
-            ErrorKind::ConnectionAborted,
-            ErrorKind::NotConnected,
-            ErrorKind::NetworkUnreachable,
-            ErrorKind::HostUnreachable,
-            ErrorKind::NetworkDown,
+        for (kind, transient) in [
+            (ErrorKind::WouldBlock, true),
+            (ErrorKind::TimedOut, true),
+            (ErrorKind::Interrupted, true),
+            (ErrorKind::ConnectionReset, true),
+            (ErrorKind::ConnectionRefused, true),
+            (ErrorKind::ConnectionAborted, true),
+            (ErrorKind::NotConnected, true),
+            (ErrorKind::NetworkUnreachable, true),
+            (ErrorKind::HostUnreachable, true),
+            (ErrorKind::NetworkDown, true),
+            (ErrorKind::PermissionDenied, false),
+            (ErrorKind::InvalidInput, false),
         ] {
-            assert!(Server::is_transient_recv_error(&io::Error::from(kind)));
+            assert_eq!(
+                Server::is_transient_recv_error(&io::Error::from(kind)),
+                transient,
+                "{kind:?}"
+            );
         }
-        assert!(Server::is_transient_recv_error(
-            &io::Error::from_raw_os_error(10040)
-        ));
-        assert!(Server::should_backoff_recv_error(
-            &io::Error::from_raw_os_error(10040)
-        ));
-        assert!(Server::should_backoff_recv_error(&io::Error::from(
-            ErrorKind::ConnectionReset
-        )));
-        assert!(!Server::should_backoff_recv_error(&io::Error::from(
-            ErrorKind::WouldBlock
-        )));
-        assert!(!Server::should_backoff_recv_error(&io::Error::from(
-            ErrorKind::TimedOut
-        )));
-        assert!(!Server::should_backoff_recv_error(&io::Error::from(
-            ErrorKind::Interrupted
-        )));
-        assert!(!Server::is_transient_recv_error(&io::Error::from(
-            ErrorKind::PermissionDenied
-        )));
-        assert!(!Server::is_transient_recv_error(&io::Error::from(
-            ErrorKind::InvalidInput
-        )));
+        let emsgsize = io::Error::from_raw_os_error(10040);
+        assert!(Server::is_transient_recv_error(&emsgsize));
+        assert!(Server::should_backoff_recv_error(&emsgsize));
+        for (kind, backoff) in [
+            (ErrorKind::ConnectionReset, true),
+            (ErrorKind::WouldBlock, false),
+            (ErrorKind::TimedOut, false),
+            (ErrorKind::Interrupted, false),
+        ] {
+            assert_eq!(
+                Server::should_backoff_recv_error(&io::Error::from(kind)),
+                backoff,
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]
@@ -587,40 +584,42 @@ mod tests {
         let env = TestEnv::new();
         let tid = TransId::new();
         let username = format!("{}:remote1", env.creds.ufrag);
-        let valid = env.build_stun(&username, Some(env.creds.pass.as_bytes()), tid);
+        let pass = env.creds.pass.as_bytes();
+        let valid = env.build_stun(&username, Some(pass), tid);
         assert_eq!(
             Server::verify_stun_request(&env.creds, &valid),
             Some(("remote1", tid))
         );
 
-        let wrong_pass = env.build_stun(&username, Some(b"wrong-password"), tid);
-        assert_eq!(Server::verify_stun_request(&env.creds, &wrong_pass), None);
-
-        let no_integrity = env.build_stun(&username, None, tid);
-        assert_eq!(Server::verify_stun_request(&env.creds, &no_integrity), None);
+        let empty_remote = format!("{}:", env.creds.ufrag);
+        for (user, key, label) in [
+            (
+                username.as_str(),
+                Some(b"wrong-password".as_slice()),
+                "wrong pass",
+            ),
+            (username.as_str(), None, "no integrity"),
+            ("00000000:remote1", Some(pass), "wrong ufrag"),
+            (empty_remote.as_str(), Some(pass), "empty remote"),
+        ] {
+            let pkt = env.build_stun(user, key, tid);
+            assert_eq!(
+                Server::verify_stun_request(&env.creds, &pkt),
+                None,
+                "{label}"
+            );
+        }
 
         let mut tampered = valid.clone();
         tampered[25] ^= 0xff;
         assert_eq!(Server::verify_stun_request(&env.creds, &tampered), None);
-
-        let wrong_ufrag = env.build_stun("00000000:remote1", Some(env.creds.pass.as_bytes()), tid);
-        assert_eq!(Server::verify_stun_request(&env.creds, &wrong_ufrag), None);
-
-        let empty_remote = env.build_stun(
-            &format!("{}:", env.creds.ufrag),
-            Some(env.creds.pass.as_bytes()),
-            tid,
-        );
-        assert_eq!(Server::verify_stun_request(&env.creds, &empty_remote), None);
 
         let hmac = str0m::crypto::from_feature_flags().sha1_hmac_provider;
         let reply =
             StunMessage::binding_reply(tid, SocketAddr::from((Ipv4Addr::new(192, 0, 2, 20), 5000)));
         let mut reply_buf = vec![0u8; 512];
         let rlen = reply
-            .to_bytes(Some(env.creds.pass.as_bytes()), &mut reply_buf, |k, p| {
-                hmac.sha1_hmac(k, p)
-            })
+            .to_bytes(Some(pass), &mut reply_buf, |k, p| hmac.sha1_hmac(k, p))
             .unwrap();
         assert_eq!(
             Server::verify_stun_request(&env.creds, &reply_buf[..rlen]),
@@ -765,44 +764,37 @@ mod tests {
         let local = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 10), 8443));
         let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
 
-        let mut c1 = Client::new(
-            env.server.accept(&env.creds, "rem1", local).unwrap(),
-            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 21)),
-        );
-        c1.message(
-            false,
-            b"auth:0123456789abcdef0123456789abcdee",
-            &shared,
-            &shared.token,
-        );
-        assert!(c1.session.is_none());
-        assert!(!c1.rtc.is_alive());
-
-        let mut c2 = Client::new(
-            env.server.accept(&env.creds, "rem2", local).unwrap(),
-            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 22)),
-        );
-        c2.message(
-            true,
-            b"auth:0123456789abcdef0123456789abcdef",
-            &shared,
-            &shared.token,
-        );
-        assert!(c2.session.is_none());
-        assert!(!c2.rtc.is_alive());
-
-        let mut c3 = Client::new(
-            env.server.accept(&env.creds, "rem3", local).unwrap(),
-            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 23)),
-        );
-        c3.message(
-            false,
-            b"auth:0123456789abcdef0123456789abcdef",
-            &shared,
-            &shared.token,
-        );
-        assert!(c3.session.is_some());
-        assert!(c3.rtc.is_alive());
+        for (rem, octet, binary, payload, want_ok) in [
+            (
+                "rem1",
+                21,
+                false,
+                b"auth:0123456789abcdef0123456789abcdee".as_slice(),
+                false,
+            ),
+            (
+                "rem2",
+                22,
+                true,
+                b"auth:0123456789abcdef0123456789abcdef",
+                false,
+            ),
+            (
+                "rem3",
+                23,
+                false,
+                b"auth:0123456789abcdef0123456789abcdef",
+                true,
+            ),
+        ] {
+            let mut client = Client::new(
+                env.server.accept(&env.creds, rem, local).unwrap(),
+                IpAddr::V4(Ipv4Addr::new(192, 0, 2, octet)),
+            );
+            client.message(binary, payload, &shared, &shared.token);
+            assert_eq!(client.session.is_some(), want_ok, "{rem}");
+            assert_eq!(client.rtc.is_alive(), want_ok, "{rem}");
+        }
     }
 
     #[test]
