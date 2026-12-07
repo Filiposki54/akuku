@@ -295,10 +295,7 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
         .and_then(|n| n.to_str())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid target file path"))?;
     let mut rand = [0u8; 8];
-    rustls::crypto::ring::default_provider()
-        .secure_random
-        .fill(&mut rand)
-        .map_err(|_| io::Error::other("no system randomness"))?;
+    crate::crypto::Crypto::fill(&mut rand).map_err(|_| io::Error::other("no system randomness"))?;
     let suffix: String = rand.iter().map(|b| format!("{b:02x}")).collect();
     let tmp = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => {
@@ -337,9 +334,7 @@ fn token(dir: &Path) -> io::Result<String> {
         }
     }
     let mut bytes = [0u8; 18];
-    rustls::crypto::ring::default_provider()
-        .secure_random
-        .fill(&mut bytes)
+    crate::crypto::Crypto::fill(&mut bytes)
         .map_err(|_| io::Error::other("no system randomness"))?;
     let t: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     write_private(&path, t.as_bytes())?;
@@ -360,7 +355,7 @@ fn build_server_config(
     key: PrivateKeyDer<'static>,
 ) -> Result<Arc<ServerConfig>, Box<dyn std::error::Error>> {
     let mut config =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        ServerConfig::builder_with_provider(Arc::new(crate::crypto::Crypto::provider()))
             .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(certs, key)?;

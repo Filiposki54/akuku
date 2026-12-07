@@ -212,7 +212,7 @@ impl UpdateCheck {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
         let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
+            crate::crypto::Crypto::provider(),
         ))
         .with_safe_default_protocol_versions()
         .map_err(std::io::Error::other)?
