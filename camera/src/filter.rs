@@ -689,7 +689,7 @@ impl IBaseFilter_Impl for Filter_Impl {
     fn EnumPins(&self) -> Result<IEnumPins> {
         Ok(Pins {
             pin: Agile(self.pin()),
-            next: Mutex::new(0),
+            cursor: EnumCursor::new(0),
         }
         .into())
     }
@@ -885,7 +885,7 @@ impl IPin_Impl for Pin_Impl {
     fn EnumMediaTypes(&self) -> Result<IEnumMediaTypes> {
         Ok(MediaTypes {
             formats: self.core.formats(),
-            next: Mutex::new(0),
+            cursor: EnumCursor::new(0),
         }
         .into())
     }
@@ -1021,70 +1021,53 @@ impl Pin_Impl {
     }
 }
 
-#[implement(IEnumPins)]
-struct Pins {
-    pin: Agile<IPin>,
+/// Shared cursor logic for COM `IEnum*` implementations (`IEnumPins`, `IEnumMediaTypes`).
+struct EnumCursor {
     next: Mutex<usize>,
 }
 
-impl IEnumPins_Impl for Pins_Impl {
-    fn Next(&self, count: u32, pins: *mut Option<IPin>, fetched: *mut u32) -> HRESULT {
-        if pins.is_null() || (count > 1 && fetched.is_null()) {
-            return E_POINTER;
+impl EnumCursor {
+    fn new(pos: usize) -> Self {
+        EnumCursor {
+            next: Mutex::new(pos),
         }
-        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
-        let n = if *next == 0 && count > 0 { 1 } else { 0 };
-        if n == 1 {
-            unsafe { pins.write(Some(self.pin.0.clone())) };
-            *next = 1;
-        }
-        if let Some(fetched) = unsafe { fetched.as_mut() } {
-            *fetched = n;
-        }
-        if n == count { S_OK } else { S_FALSE }
     }
 
-    fn Skip(&self, count: u32) -> Result<()> {
+    fn pos(&self) -> usize {
+        *self.next.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn reset(&self) -> Result<()> {
+        *self.next.lock().unwrap_or_else(|e| e.into_inner()) = 0;
+        Ok(())
+    }
+
+    fn skip(&self, count: u32, len: usize) -> Result<()> {
         let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
         *next = next.saturating_add(count as usize);
-        if *next <= 1 {
+        if *next <= len {
             Ok(())
         } else {
             Err(S_FALSE.into())
         }
     }
 
-    fn Reset(&self) -> Result<()> {
-        *self.next.lock().unwrap_or_else(|e| e.into_inner()) = 0;
-        Ok(())
-    }
-
-    fn Clone(&self) -> Result<IEnumPins> {
-        let next = *self.next.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(Pins {
-            pin: self.pin.clone(),
-            next: Mutex::new(next),
-        }
-        .into())
-    }
-}
-
-#[implement(IEnumMediaTypes)]
-struct MediaTypes {
-    formats: Vec<Format>,
-    next: Mutex<usize>,
-}
-
-impl IEnumMediaTypes_Impl for MediaTypes_Impl {
-    fn Next(&self, count: u32, types: *mut *mut AM_MEDIA_TYPE, fetched: *mut u32) -> HRESULT {
-        if types.is_null() || (count > 1 && fetched.is_null()) {
+    fn next<T>(
+        &self,
+        count: u32,
+        out: *mut T,
+        fetched: *mut u32,
+        len: usize,
+        mut produce: impl FnMut(usize) -> Result<T>,
+    ) -> HRESULT {
+        if out.is_null() || (count > 1 && fetched.is_null()) {
             return E_POINTER;
         }
         let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0;
-        while n < count && *next < self.formats.len() {
-            match self.formats[*next].to_task_memory() {
-                Ok(mt) => unsafe { types.add(n as usize).write(mt) },
+        while n < count && *next < len {
+            match produce(*next) {
+                Ok(item) => unsafe { out.add(n as usize).write(item) },
                 Err(e) => return e.code(),
             }
             n += 1;
@@ -1095,27 +1078,63 @@ impl IEnumMediaTypes_Impl for MediaTypes_Impl {
         }
         if n == count { S_OK } else { S_FALSE }
     }
+}
+
+#[implement(IEnumPins)]
+struct Pins {
+    pin: Agile<IPin>,
+    cursor: EnumCursor,
+}
+
+impl IEnumPins_Impl for Pins_Impl {
+    fn Next(&self, count: u32, pins: *mut Option<IPin>, fetched: *mut u32) -> HRESULT {
+        self.cursor
+            .next(count, pins, fetched, 1, |_| Ok(Some(self.pin.0.clone())))
+    }
 
     fn Skip(&self, count: u32) -> Result<()> {
-        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
-        *next = next.saturating_add(count as usize);
-        if *next <= self.formats.len() {
-            Ok(())
-        } else {
-            Err(S_FALSE.into())
-        }
+        self.cursor.skip(count, 1)
     }
 
     fn Reset(&self) -> Result<()> {
-        *self.next.lock().unwrap_or_else(|e| e.into_inner()) = 0;
-        Ok(())
+        self.cursor.reset()
+    }
+
+    fn Clone(&self) -> Result<IEnumPins> {
+        Ok(Pins {
+            pin: self.pin.clone(),
+            cursor: EnumCursor::new(self.cursor.pos()),
+        }
+        .into())
+    }
+}
+
+#[implement(IEnumMediaTypes)]
+struct MediaTypes {
+    formats: Vec<Format>,
+    cursor: EnumCursor,
+}
+
+impl IEnumMediaTypes_Impl for MediaTypes_Impl {
+    fn Next(&self, count: u32, types: *mut *mut AM_MEDIA_TYPE, fetched: *mut u32) -> HRESULT {
+        self.cursor
+            .next(count, types, fetched, self.formats.len(), |i| {
+                self.formats[i].to_task_memory()
+            })
+    }
+
+    fn Skip(&self, count: u32) -> Result<()> {
+        self.cursor.skip(count, self.formats.len())
+    }
+
+    fn Reset(&self) -> Result<()> {
+        self.cursor.reset()
     }
 
     fn Clone(&self) -> Result<IEnumMediaTypes> {
-        let next = *self.next.lock().unwrap_or_else(|e| e.into_inner());
         Ok(MediaTypes {
             formats: self.formats.clone(),
-            next: Mutex::new(next),
+            cursor: EnumCursor::new(self.cursor.pos()),
         }
         .into())
     }
