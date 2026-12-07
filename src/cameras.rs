@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use crate::adb::Adb;
+
 const MAX_FPS: u32 = 60;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -217,15 +219,6 @@ fn parse_optics(text: &str) -> Vec<(String, Optics)> {
     out
 }
 
-fn adb_shell(serial: &str, command: &str) -> Option<String> {
-    let mut cmd = crate::tools::command("adb");
-    cmd.args(["-s", serial, "shell", command]);
-    let out = crate::tools::run_output(&mut cmd, PROBE_TIMEOUT).ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 fn name(listed: &[Listed], optics: &[(String, Optics)]) -> Vec<Lens> {
     let optics_of = |id: &str| optics.iter().find(|(i, _)| i == id).map(|(_, o)| *o);
     let visible: Vec<&Listed> = listed.iter().filter(|l| !l.logical).collect();
@@ -285,19 +278,22 @@ fn name(listed: &[Listed], optics: &[(String, Optics)]) -> Vec<Lens> {
 }
 
 pub fn probe(serial: &str, server_command: &str) -> Vec<Lens> {
-    let Some(list) = adb_shell(
+    let adb = Adb::new(PROBE_TIMEOUT);
+    let Ok(list) = adb.shell(
         serial,
         &format!("{server_command} list_cameras=true list_camera_sizes=true"),
     ) else {
         return Vec::new();
     };
     let listed = parse_list(&list);
-    let optics = adb_shell(
-        serial,
-        "dumpsys media.camera | grep -A1 -E 'static information|availableFocalLengths|minimumFocusDistance|physicalSize|android.sensor.orientation'",
-    )
-    .map(|t| parse_optics(&t))
-    .unwrap_or_default();
+    let optics = adb
+        .shell(
+            serial,
+            "dumpsys media.camera | grep -A1 -E 'static information|availableFocalLengths|minimumFocusDistance|physicalSize|android.sensor.orientation'",
+        )
+        .ok()
+        .map(|t| parse_optics(&t))
+        .unwrap_or_default();
     name(&listed, &optics)
 }
 

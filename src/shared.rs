@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -133,32 +133,62 @@ impl ActiveLink {
     }
 }
 
+struct State {
+    iphone_url: Option<String>,
+    active: ActiveLink,
+    usb: UsbState,
+    usb_serial: Option<String>,
+    camera: Option<String>,
+    #[cfg(any(target_os = "linux", windows))]
+    device: Option<String>,
+    fast_wanted: bool,
+    fast: Fast,
+    fps: u32,
+    mic: bool,
+    size: (u32, u32),
+    base_size: (u32, u32),
+    size_busy: bool,
+    lenses: Vec<Lens>,
+    direct: Option<Direct>,
+    generation: u64,
+    screen_angle: u32,
+    update: Option<String>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            iphone_url: None,
+            active: ActiveLink::default(),
+            usb: UsbState::Absent,
+            usb_serial: None,
+            camera: None,
+            #[cfg(any(target_os = "linux", windows))]
+            device: None,
+            fast_wanted: false,
+            fast: Fast::Off,
+            fps: 0,
+            mic: false,
+            size: (1280, 720),
+            base_size: (1280, 720),
+            size_busy: false,
+            lenses: Vec::new(),
+            direct: None,
+            generation: 0,
+            screen_angle: 0,
+            update: None,
+        }
+    }
+}
+
 pub struct Shared {
     pub token: String,
     pub wifi_url: Option<String>,
-    iphone_url: Mutex<Option<String>>,
     queue: Mutex<Queue>,
     wake: Condvar,
-    active: Mutex<ActiveLink>,
-    usb: Mutex<UsbState>,
-    usb_serial: Mutex<Option<String>>,
-    frame: Mutex<Option<Arc<Frame>>>,
-    camera: Mutex<Option<String>>,
-    #[cfg(any(target_os = "linux", windows))]
-    device: Mutex<Option<String>>,
-    fast_wanted: AtomicBool,
-    fast: Mutex<Fast>,
     need_key: AtomicBool,
-    fps: AtomicU32,
-    mic: AtomicBool,
-    size: Mutex<(u32, u32)>,
-    base_size: Mutex<(u32, u32)>,
-    size_busy: AtomicBool,
-    lenses: Mutex<Vec<Lens>>,
-    direct: Mutex<Option<Direct>>,
-    generation: AtomicU64,
-    screen_angle: AtomicU32,
-    update: Mutex<Option<String>>,
+    frame: Mutex<Option<Arc<Frame>>>,
+    state: Mutex<State>,
 }
 
 impl Shared {
@@ -166,46 +196,28 @@ impl Shared {
         Shared {
             token,
             wifi_url,
-            iphone_url: Mutex::new(None),
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
-            active: Mutex::new(ActiveLink::default()),
-            usb: Mutex::new(UsbState::Absent),
-            usb_serial: Mutex::new(None),
-            frame: Mutex::new(None),
-            camera: Mutex::new(None),
-            #[cfg(any(target_os = "linux", windows))]
-            device: Mutex::new(None),
-            fast_wanted: AtomicBool::new(false),
-            fast: Mutex::new(Fast::Off),
             need_key: AtomicBool::new(false),
-            fps: AtomicU32::new(0),
-            mic: AtomicBool::new(false),
-            size: Mutex::new((1280, 720)),
-            base_size: Mutex::new((1280, 720)),
-            size_busy: AtomicBool::new(false),
-            lenses: Mutex::new(Vec::new()),
-            direct: Mutex::new(None),
-            generation: AtomicU64::new(0),
-            screen_angle: AtomicU32::new(0),
-            update: Mutex::new(None),
+            frame: Mutex::new(None),
+            state: Mutex::new(State::default()),
         }
     }
 
     pub fn connect(&self, link: Link) -> u64 {
-        self.active.lock().unwrap().connect(link)
+        self.state.lock().unwrap().active.connect(link)
     }
 
     pub fn is_active(&self, id: u64) -> bool {
-        self.active.lock().unwrap().is_active(id)
+        self.state.lock().unwrap().active.is_active(id)
     }
 
     pub fn disconnect(&self, id: u64) {
-        self.active.lock().unwrap().disconnect(id);
+        self.state.lock().unwrap().active.disconnect(id);
     }
 
     pub fn link(&self) -> Link {
-        self.active.lock().unwrap().link
+        self.state.lock().unwrap().active.link
     }
 
     pub fn push(&self, packet: Packet) {
@@ -272,40 +284,41 @@ impl Shared {
     }
 
     pub fn set_usb(&self, state: UsbState, serial: Option<String>) {
-        *self.usb.lock().unwrap() = state;
-        *self.usb_serial.lock().unwrap() = serial;
+        let mut s = self.state.lock().unwrap();
+        s.usb = state;
+        s.usb_serial = serial;
     }
 
     pub fn set_iphone_url(&self, url: Option<String>) {
-        *self.iphone_url.lock().unwrap() = url;
+        self.state.lock().unwrap().iphone_url = url;
     }
 
     pub fn iphone_url(&self) -> Option<String> {
-        self.iphone_url.lock().unwrap().clone()
+        self.state.lock().unwrap().iphone_url.clone()
     }
 
     pub fn usb(&self) -> UsbState {
-        *self.usb.lock().unwrap()
+        self.state.lock().unwrap().usb
     }
 
     pub fn usb_serial(&self) -> Option<String> {
-        self.usb_serial.lock().unwrap().clone()
+        self.state.lock().unwrap().usb_serial.clone()
     }
 
     pub fn want_fast(&self, on: bool) {
-        self.fast_wanted.store(on, Ordering::SeqCst);
+        self.state.lock().unwrap().fast_wanted = on;
     }
 
     pub fn fast_wanted(&self) -> bool {
-        self.fast_wanted.load(Ordering::SeqCst)
+        self.state.lock().unwrap().fast_wanted
     }
 
     pub fn set_fast(&self, state: Fast) {
-        *self.fast.lock().unwrap() = state;
+        self.state.lock().unwrap().fast = state;
     }
 
     pub fn fast(&self) -> Fast {
-        self.fast.lock().unwrap().clone()
+        self.state.lock().unwrap().fast.clone()
     }
 
     pub fn set_frame(&self, frame: Option<Arc<Frame>>) {
@@ -318,106 +331,112 @@ impl Shared {
 
     /// Records the newer release version found by the update check.
     pub fn set_update(&self, version: Option<String>) {
-        *self.update.lock().unwrap() = version;
+        self.state.lock().unwrap().update = version;
     }
 
     pub fn update(&self) -> Option<String> {
-        self.update.lock().unwrap().clone()
+        self.state.lock().unwrap().update.clone()
     }
 
     pub fn set_camera(&self, info: Option<String>) {
-        *self.camera.lock().unwrap() = info;
+        self.state.lock().unwrap().camera = info;
     }
 
     pub fn camera(&self) -> Option<String> {
-        self.camera.lock().unwrap().clone()
+        self.state.lock().unwrap().camera.clone()
     }
 
     #[cfg(any(target_os = "linux", windows))]
     pub fn set_camera_device(&self, path: Option<String>) {
-        *self.device.lock().unwrap() = path;
+        self.state.lock().unwrap().device = path;
     }
 
     #[cfg(any(target_os = "linux", windows))]
     pub fn camera_device(&self) -> Option<String> {
-        self.device.lock().unwrap().clone()
+        self.state.lock().unwrap().device.clone()
     }
 
     pub fn set_fps(&self, fps: u32) {
-        self.fps.store(fps, Ordering::Relaxed);
+        self.state.lock().unwrap().fps = fps;
     }
 
     pub fn fps(&self) -> u32 {
-        self.fps.load(Ordering::Relaxed)
+        self.state.lock().unwrap().fps
     }
 
     pub fn set_mic(&self, on: bool) {
-        if self.mic.swap(on, Ordering::SeqCst) != on {
-            self.generation.fetch_add(1, Ordering::SeqCst);
+        let mut s = self.state.lock().unwrap();
+        if s.mic != on {
+            s.mic = on;
+            s.generation += 1;
         }
     }
 
     pub fn set_screen_angle(&self, angle: u32) {
-        if self.screen_angle.swap(angle, Ordering::SeqCst) != angle {
-            self.generation.fetch_add(1, Ordering::SeqCst);
+        let mut s = self.state.lock().unwrap();
+        if s.screen_angle != angle {
+            s.screen_angle = angle;
+            s.generation += 1;
         }
     }
 
     pub fn screen_angle(&self) -> u32 {
-        self.screen_angle.load(Ordering::SeqCst)
+        self.state.lock().unwrap().screen_angle
     }
 
     pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::SeqCst)
+        self.state.lock().unwrap().generation
     }
 
     pub fn set_lenses(&self, lenses: Vec<Lens>) {
-        *self.lenses.lock().unwrap() = lenses;
+        self.state.lock().unwrap().lenses = lenses;
     }
 
     pub fn lenses(&self) -> Vec<Lens> {
-        self.lenses.lock().unwrap().clone()
+        self.state.lock().unwrap().lenses.clone()
     }
 
     pub fn start_direct(&self, direct: Direct) {
-        *self.direct.lock().unwrap() = Some(direct);
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        if !matches!(self.fast(), Fast::On) {
-            self.set_fast(Fast::Starting);
+        let mut s = self.state.lock().unwrap();
+        s.direct = Some(direct);
+        s.generation += 1;
+        if !matches!(s.fast, Fast::On) {
+            s.fast = Fast::Starting;
         }
-        self.want_fast(true);
+        s.fast_wanted = true;
     }
 
     pub fn direct(&self) -> Option<Direct> {
-        self.direct.lock().unwrap().clone()
+        self.state.lock().unwrap().direct.clone()
     }
 
     pub fn set_size(&self, size: (u32, u32)) {
-        *self.size.lock().unwrap() = size;
+        let mut s = self.state.lock().unwrap();
+        s.size = size;
         if size != crate::setup::UHD {
-            *self.base_size.lock().unwrap() = size;
+            s.base_size = size;
         }
     }
 
     pub fn base_size(&self) -> (u32, u32) {
-        *self.base_size.lock().unwrap()
+        self.state.lock().unwrap().base_size
     }
 
     #[cfg(target_os = "linux")]
     pub fn set_size_busy(&self) {
-        self.size_busy.store(true, Ordering::SeqCst);
+        self.state.lock().unwrap().size_busy = true;
     }
 
     pub fn take_size_busy(&self) -> bool {
-        self.size_busy.swap(false, Ordering::SeqCst)
+        std::mem::take(&mut self.state.lock().unwrap().size_busy)
     }
 
     pub fn size(&self) -> (u32, u32) {
-        *self.size.lock().unwrap()
+        self.state.lock().unwrap().size
     }
 
     pub fn mic(&self) -> bool {
-        self.mic.load(Ordering::SeqCst)
+        self.state.lock().unwrap().mic
     }
 }
 

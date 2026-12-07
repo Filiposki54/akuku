@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const RATE: u32 = 48_000;
@@ -165,6 +165,48 @@ impl AudioState {
     fn next_backoff(current: Duration) -> Duration {
         current.saturating_mul(2).min(MAX_BACKOFF)
     }
+
+    /// Creates the virtual microphone outside `AUDIO`, then installs it if not stopped.
+    /// Returns the re-acquired lock when the microphone is ready to accept audio.
+    fn open(restore: bool) -> Option<MutexGuard<'static, Self>> {
+        let created = Mic::create();
+        let mut state = AUDIO.lock().unwrap();
+        if restore {
+            state.recovering = false;
+        }
+        if state.stopped {
+            drop(state);
+            if let Ok(mic) = created {
+                mic.close();
+            }
+            return None;
+        }
+        match created {
+            Ok(mic) => {
+                let verb = if restore { "restored" } else { "ready" };
+                println!("Audio: “{LABEL}” {verb}");
+                state.mic = Some(mic);
+                state.retry_at = None;
+                state.backoff = INITIAL_BACKOFF;
+                state.logged_error = false;
+                Some(state)
+            }
+            Err(e) => {
+                if restore {
+                    let wait = state.backoff;
+                    eprintln!(
+                        "Audio: could not restore the microphone ({e}), retrying in {}s",
+                        wait.as_secs()
+                    );
+                    state.retry_at = Some(Instant::now() + wait);
+                    state.backoff = Self::next_backoff(wait);
+                } else {
+                    eprintln!("Audio: could not create the microphone ({e})");
+                }
+                None
+            }
+        }
+    }
 }
 
 static AUDIO: Mutex<AudioState> = Mutex::new(AudioState::new());
@@ -177,24 +219,7 @@ pub fn init() {
         }
         state.initialized = true;
     }
-    let created = Mic::create();
-    let mut state = AUDIO.lock().unwrap();
-    if state.stopped {
-        drop(state);
-        if let Ok(mic) = created {
-            mic.close();
-        }
-        return;
-    }
-    match created {
-        Ok(mic) => {
-            println!("Audio: “{LABEL}” ready");
-            state.mic = Some(mic);
-        }
-        Err(e) => {
-            eprintln!("Audio: could not create the microphone ({e})");
-        }
-    }
+    let _ = AudioState::open(false);
 }
 
 pub fn write(pcm: &[u8]) {
@@ -208,37 +233,10 @@ pub fn write(pcm: &[u8]) {
         }
         state.recovering = true;
         drop(state);
-
-        let created = Mic::create();
-
-        state = AUDIO.lock().unwrap();
-        state.recovering = false;
-        if state.stopped {
-            drop(state);
-            if let Ok(mic) = created {
-                mic.close();
-            }
+        let Some(reacquired) = AudioState::open(true) else {
             return;
-        }
-        match created {
-            Ok(mic) => {
-                println!("Audio: “{LABEL}” restored");
-                state.mic = Some(mic);
-                state.retry_at = None;
-                state.backoff = INITIAL_BACKOFF;
-                state.logged_error = false;
-            }
-            Err(e) => {
-                let wait = state.backoff;
-                eprintln!(
-                    "Audio: could not restore the microphone ({e}), retrying in {}s",
-                    wait.as_secs()
-                );
-                state.retry_at = Some(Instant::now() + wait);
-                state.backoff = AudioState::next_backoff(wait);
-                return;
-            }
-        }
+        };
+        state = reacquired;
     }
 
     let mut broken = None;
