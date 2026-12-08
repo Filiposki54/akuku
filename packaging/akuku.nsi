@@ -4,6 +4,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !include FileFunc.nsh
 !include LogicLib.nsh
+!include WinVer.nsh
 
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku"
 !define CAMERA "Software\Classes\CLSID\${CAMERA_CLSID}"
@@ -32,6 +33,13 @@ VIAddVersionKey LegalCopyright "Filiposki54, MIT license"
   WriteRegStr HKCU "${CAMERA_INSTANCE}" FriendlyName "Akuku"
   WriteRegStr HKCU "${CAMERA_INSTANCE}" CLSID "${CAMERA_CLSID}"
 !macroend
+Function .onInit
+  ${WinVerGetBuild} $0
+  ${If} $0 < 22000
+    MessageBox MB_OK|MB_ICONSTOP "Akuku needs Windows 11." /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
 
 Page instfiles
 UninstPage uninstConfirm

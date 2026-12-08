@@ -21,8 +21,7 @@ function Devices {
 
 $check = Join-Path $work 'camera-check.exe'
 Copy-Item (Join-Path $Dist 'camera-check.exe') $check
-$mf = [Environment]::OSVersion.Version.Build -ge 22000
-if ($mf -and $env:GITHUB_ACTIONS) {
+if ($env:GITHUB_ACTIONS) {
   foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam') {
     if (-not (Test-Path $k)) { New-Item -Force $k | Out-Null }
     Set-ItemProperty $k Value 'Allow'
@@ -59,25 +58,21 @@ foreach ($v in 'CLSID', 'WOW6432Node\CLSID') {
 $idle = Grab 'without-akuku'
 "frame without Akuku running: mean luma $idle (the placeholder)"
 if ($idle -lt 0) { $fail.Add('no frame from the Akuku camera') }
-if ($mf) {
-  $list = Mf list
-  "media foundation after install: $list"
-  if ($list -notmatch '"Akuku') { $fail.Add('Media Foundation lists no Akuku camera') }
-  $grab = Mf grab
-  "media foundation without Akuku running: $grab"
-  if ($grab -notmatch 'mean luma [\d.]+') { $fail.Add('no frame from the Media Foundation camera without Akuku running') }
-}
+$list = Mf list
+"media foundation after install: $list"
+if ($list -notmatch '"Akuku') { $fail.Add('Media Foundation lists no Akuku camera') }
+$grab = Mf grab
+"media foundation without Akuku running: $grab"
+if ($grab -notmatch 'mean luma [\d.]+') { $fail.Add('no frame from the Media Foundation camera without Akuku running') }
 
 $app = Start-Process "$work\akuku\akuku.exe" -ArgumentList '--no-usb' -WorkingDirectory "$work\akuku" -PassThru
 Start-Sleep 8
 $fed = Grab 'with-akuku'
 "frame with Akuku running: mean luma $fed (Akuku's idle picture is 32)"
 if ($fed -lt 24 -or $fed -gt 40) { $fail.Add("the camera does not show Akuku's picture (mean luma $fed)") }
-if ($mf) {
-  $grab = Mf grab
-  "media foundation with Akuku running: $grab"
-  if ($grab -notmatch 'mean luma ([\d.]+)' -or [double]$Matches[1] -lt 24 -or [double]$Matches[1] -gt 40) { $fail.Add("the Media Foundation camera does not show Akuku's picture") }
-}
+$grab = Mf grab
+"media foundation with Akuku running: $grab"
+if ($grab -notmatch 'mean luma ([\d.]+)' -or [double]$Matches[1] -lt 24 -or [double]$Matches[1] -gt 40) { $fail.Add("the Media Foundation camera does not show Akuku's picture") }
 Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
 
 Start-Process "$work\akuku\uninstall.exe" -ArgumentList '/S' -Wait
@@ -85,11 +80,9 @@ Start-Sleep 3
 $left = @(Devices)
 "directshow after uninstall: $($left -join ' ; ')"
 if ($left -match '"Akuku" \(video\)') { $fail.Add('the Akuku camera is still listed after uninstall') }
-if ($mf) {
-  $list = Mf list
-  "media foundation after uninstall: $list"
-  if ($list -match '"Akuku') { $fail.Add('Media Foundation still lists the Akuku camera after uninstall') }
-}
+$list = Mf list
+"media foundation after uninstall: $list"
+if ($list -match '"Akuku') { $fail.Add('Media Foundation still lists the Akuku camera after uninstall') }
 
 New-Item -ItemType Directory -Force 'camera-proof' | Out-Null
 Copy-Item "$work\*.png" 'camera-proof' -ErrorAction SilentlyContinue

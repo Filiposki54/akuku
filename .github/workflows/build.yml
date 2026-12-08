@@ -73,12 +73,7 @@ jobs:
 
   windows-apps:
     needs: windows
-    strategy:
-      fail-fast: false
-      matrix:
-        # Server 2022 has Windows 10's camera stack, Server 2025 Windows 11's.
-        os: [windows-2022, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -99,7 +94,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-apps-${{ matrix.os }}
+          name: windows-apps
           path: camera-proof/
           if-no-files-found: ignore
 

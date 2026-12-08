@@ -248,7 +248,7 @@ class Run:
         """Windows 11 runners deny desktop apps the camera by default. The Media Foundation
         camera goes through that consent and the DirectShow one does not, so a browser that
         opens the Media Foundation camera first would fail. Allow it, on CI runners only."""
-        if not os.environ.get("GITHUB_ACTIONS") or sys.getwindowsversion().build < 22000:
+        if not os.environ.get("GITHUB_ACTIONS"):
             return
         key = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
         for root, path in ((winreg.HKEY_CURRENT_USER, key), (winreg.HKEY_CURRENT_USER, key + r"\NonPackaged"), (winreg.HKEY_LOCAL_MACHINE, key)):

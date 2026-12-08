@@ -40,11 +40,10 @@ foreach ($i in 0, 2) {
 foreach ($v in 'CLSID', 'WOW6432Node\CLSID') {
   $camKeys += "HKCU:\Software\Classes\$v\$clsid", "HKCU:\Software\Classes\$v\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid"
 }
-$win11 = [Environment]::OSVersion.Version.Build -ge 22000
 $camKeys += 'HKLM:\Software\Classes\CLSID\{8363B8FA-F925-41F4-81C5-A4E562760E1E}'
 $mfDll = (Get-ItemProperty 'HKLM:\Software\Classes\CLSID\{8363B8FA-F925-41F4-81C5-A4E562760E1E}\InprocServer32' -ErrorAction SilentlyContinue).'(default)'
 Log "camera: mf_source_dll_exists=$([bool]($mfDll -and (Test-Path $mfDll)))"
-if ($win11 -and -not ($mfDll -and (Test-Path $mfDll))) { $fail.Add('Media Foundation source not registered') }
+if (-not ($mfDll -and (Test-Path $mfDll))) { $fail.Add('Media Foundation source not registered') }
 
 $p = Start-Process $exe -PassThru -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
 Start-Sleep 6
@@ -105,7 +104,7 @@ if (Test-Path "$st\rtc-cert.der") {
   & $shot 'test-windows-camera.png'
   $sd = { param($label) if ($cam -match "(?m)^$([regex]::Escape($label)): \d+x\d+ .*sd=([\d.]+)") { [double]$Matches[1] } else { -1 } }
   if ((& $sd 'Akuku') -lt 8) { $fail.Add('the DirectShow Akuku camera shows no picture in a browser') }
-  if ($win11 -and (& $sd 'Akuku (Windows Virtual Camera)') -lt 8) { $fail.Add('the Media Foundation Akuku camera shows no picture in a browser') }
+  if ((& $sd 'Akuku (Windows Virtual Camera)') -lt 8) { $fail.Add('the Media Foundation Akuku camera shows no picture in a browser') }
 } else { $fail.Add('no rtc-cert.der in state dir') }
 
 $q = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
