@@ -77,10 +77,11 @@ AkukuSetup.exe and quit and reopen the app (see above).
 
 ### The Windows Camera app does not show Akuku
 
-Windows has two camera interfaces. Older desktop apps, browsers and most call apps read DirectShow
-cameras. The Windows Camera app and other Store apps read only Media Foundation cameras. The installer
-registers both, so the Camera app lists Akuku (CI checks the listing and the frames). If it does not, the
-Media Foundation camera was added for another Windows account; see the next section.
+Windows has two camera interfaces, DirectShow and Media Foundation. FFmpeg, Firefox, OBS and many call
+apps read DirectShow cameras, and Chrome and Edge can read either. The Windows Camera app and other Store
+apps read only Media Foundation cameras. The installer registers both, so the Camera app lists Akuku
+(CI checks the listing and the frames). If it does not, the Media Foundation camera was added for
+another Windows account; see the next section.
 
 ### Another Windows user account (Camera app)
 
