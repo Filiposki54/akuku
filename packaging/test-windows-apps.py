@@ -264,15 +264,19 @@ class Run:
 
     def browsers(self, kinds, expect, sizes, hold):
         browsers = [Browser(k, self.work) for k in kinds]
-        for b in browsers:
-            if not b.exe:
-                self.results.check(False, f"{b.kind}: not installed", f"{b.kind} missing")
-                return
-            print(f"{b.kind}: {b.version()}", flush=True)
-            b.open(self.server.url(b.kind, expect, sizes, hold))
-        got = self.server.wait(kinds, timeout=60 + len(sizes) * hold * 2)
-        for b in browsers:
-            b.close()
+        missing = [b for b in browsers if not b.exe]
+        for b in missing:
+            self.results.check(False, f"{b.kind}: not installed", f"{b.kind} missing")
+        if missing:
+            return
+        try:
+            for b in browsers:
+                print(f"{b.kind}: {b.version()}", flush=True)
+                b.open(self.server.url(b.kind, expect, sizes, hold))
+            got = self.server.wait(kinds, timeout=60 + len(sizes) * hold * 2)
+        finally:
+            for b in browsers:
+                b.close()
         for kind, result in got.items():
             if result is None:
                 self.results.check(False, f"{kind} ({expect}): no result", f"{kind} gave no result")
