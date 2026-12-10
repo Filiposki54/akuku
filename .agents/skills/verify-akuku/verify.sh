@@ -201,6 +201,10 @@ yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/out
 jpeg-any-width ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: && frame.width() as usize <= MAX_FRAME_DIM ==> && true
 jpeg-any-pixels ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: options.set("max_pixels", ==> options.set("max_pixels_unused",
 output-not-drained ;; cargo:run_output_caps_output_and_lets_the_command_finish ;; src/tools.rs: let _ = io::copy(&mut reader, &mut io::sink()); ==> ;
+unpaired-ignored ;; +layout/unpaired contract/pairing-reset ;; if (data === 'unpaired') { ==> if (false) {
+reset-not-saved ;; cargo:reset_pairing_saves_a_new_code ;; src/setup.rs: write_private(&dir.join("pairing"), code.as_bytes())?; ==> let _ = &code;
+unpaired-stays-live ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_code ;; src/server.rs: if self.shared.pairing_generation() != self.generation { ==> if self.generation != self.generation {
+stale-ice-pass ;; cargo:reset_pairing_refuses_old_stun_credentials ;; src/rtc.rs: if shared.pairing_generation() != self.generation { ==> if false {
 LIST
 )
 

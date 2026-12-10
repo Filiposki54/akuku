@@ -20,12 +20,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{Command, Icon, LIVE_TITLE, QUIT_LABEL, Sender, TITLE, TOGGLE_LABEL, Tone};
+use super::{
+    Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE, TOGGLE_LABEL, Tone,
+};
 
 const CALLBACK: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
 const MENU_TOGGLE: usize = 1;
 const MENU_QUIT: usize = 2;
+const MENU_RESET: usize = 3;
 
 struct State {
     sender: Sender,
@@ -192,10 +195,15 @@ impl Tray {
     /// Shows the menu at the pointer and returns the chosen command.
     unsafe fn menu(hwnd: HWND) -> Option<Command> {
         let menu = unsafe { CreatePopupMenu() }.ok()?;
-        let (toggle, quit) = (Self::wide(TOGGLE_LABEL), Self::wide(QUIT_LABEL));
+        let (toggle, reset, quit) = (
+            Self::wide(TOGGLE_LABEL),
+            Self::wide(RESET_LABEL),
+            Self::wide(QUIT_LABEL),
+        );
         let mut point = POINT::default();
         let chosen = unsafe {
             let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_RESET, PCWSTR(reset.as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, PCWSTR(quit.as_ptr()));
             let _ = GetCursorPos(&mut point);
@@ -209,6 +217,7 @@ impl Tray {
         };
         match chosen {
             MENU_TOGGLE => Some(Command::Toggle),
+            MENU_RESET => Some(Command::ResetPairing),
             MENU_QUIT => Some(Command::Quit),
             _ => None,
         }

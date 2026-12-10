@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -27,6 +28,37 @@ pub enum Fast {
     Starting,
     On,
     Failed(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Pairing {
+    pub token: String,
+    pub generation: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum PageLink {
+    Direct {
+        ip: Ipv4Addr,
+        port: u16,
+        fingerprint: String,
+    },
+    Served {
+        ip: Ipv4Addr,
+    },
+}
+
+impl PageLink {
+    pub fn url(&self, token: &str) -> String {
+        match self {
+            PageLink::Direct {
+                ip,
+                port,
+                fingerprint,
+            } => format!("{}#t={token}&d={ip}:{port}&f={fingerprint}", crate::PAGE),
+            PageLink::Served { ip } => format!("https://{ip}:{}/#t={token}", crate::WIFI_PORT),
+        }
+    }
 }
 
 pub enum Packet {
@@ -134,7 +166,7 @@ impl ActiveLink {
 }
 
 struct State {
-    iphone_url: Option<String>,
+    iphone: Option<PageLink>,
     active: ActiveLink,
     usb: UsbState,
     usb_serial: Option<String>,
@@ -158,7 +190,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         State {
-            iphone_url: None,
+            iphone: None,
             active: ActiveLink::default(),
             usb: UsbState::Absent,
             usb_serial: None,
@@ -182,8 +214,8 @@ impl Default for State {
 }
 
 pub struct Shared {
-    pub token: String,
-    pub wifi_url: Option<String>,
+    pairing: Mutex<Pairing>,
+    wifi: Option<PageLink>,
     queue: Mutex<Queue>,
     wake: Condvar,
     need_key: AtomicBool,
@@ -192,16 +224,38 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(token: String, wifi_url: Option<String>) -> Self {
+    pub fn new(token: String, wifi: Option<PageLink>) -> Self {
         Shared {
-            token,
-            wifi_url,
+            pairing: Mutex::new(Pairing {
+                token,
+                generation: 0,
+            }),
+            wifi,
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
             need_key: AtomicBool::new(false),
             frame: Mutex::new(None),
             state: Mutex::new(State::default()),
         }
+    }
+
+    pub fn pairing(&self) -> Pairing {
+        self.pairing.lock().unwrap().clone()
+    }
+
+    pub fn pairing_generation(&self) -> u64 {
+        self.pairing.lock().unwrap().generation
+    }
+
+    pub fn replace_token(&self, token: String) {
+        let mut pairing = self.pairing.lock().unwrap();
+        pairing.token = token;
+        pairing.generation += 1;
+    }
+
+    pub fn wifi_url(&self) -> Option<String> {
+        let token = self.pairing().token;
+        self.wifi.as_ref().map(|link| link.url(&token))
     }
 
     pub fn connect(&self, link: Link) -> u64 {
@@ -289,12 +343,13 @@ impl Shared {
         s.usb_serial = serial;
     }
 
-    pub fn set_iphone_url(&self, url: Option<String>) {
-        self.state.lock().unwrap().iphone_url = url;
+    pub fn set_iphone_link(&self, link: Option<PageLink>) {
+        self.state.lock().unwrap().iphone = link;
     }
 
     pub fn iphone_url(&self) -> Option<String> {
-        self.state.lock().unwrap().iphone_url.clone()
+        let link = self.state.lock().unwrap().iphone.clone()?;
+        Some(link.url(&self.pairing().token))
     }
 
     pub fn usb(&self) -> UsbState {

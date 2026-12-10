@@ -14,6 +14,7 @@ use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{Fullscreen, Icon, Window, WindowId};
 
 use crate::draw::{self, Canvas, Paint};
+use crate::setup::PairingCode;
 use crate::shared::{Fast, Frame, Link, Shared, UsbState};
 use crate::tray::{self, Step, Tray};
 use crate::update::UpdateCheck;
@@ -56,6 +57,13 @@ impl Qr {
                 .map(|c| c == qrcode::Color::Dark)
                 .collect(),
         })
+    }
+
+    /// Keeps `slot` showing the code for `url`, building it again only when the link changes.
+    fn sync(slot: &mut Option<(String, Qr)>, url: Option<String>) {
+        if url.as_deref() != slot.as_ref().map(|(u, _)| u.as_str()) {
+            *slot = url.and_then(|u| Qr::new(&u).map(|qr| (u, qr)));
+        }
     }
 
     /// The card side at most `side` pixels that still holds whole modules.
@@ -102,7 +110,7 @@ struct App {
     window: Option<(Rc<Window>, Surface)>,
     visible: bool,
     placement: Placement,
-    qr: Option<Qr>,
+    qr: Option<(String, Qr)>,
     iphone: Option<(String, Qr)>,
     title: String,
     activity: Instant,
@@ -1577,7 +1585,8 @@ impl App {
     }
 
     fn new(shared: Arc<Shared>, tray: Option<Tray>) -> Self {
-        let qr = shared.wifi_url.as_deref().and_then(Qr::new);
+        let mut qr = None;
+        Qr::sync(&mut qr, shared.wifi_url());
         App {
             shared,
             tray,
@@ -1594,14 +1603,13 @@ impl App {
         }
     }
 
-    fn sync_iphone(&mut self) {
-        let url = self
+    fn sync_codes(&mut self) {
+        Qr::sync(&mut self.qr, self.shared.wifi_url());
+        let iphone = self
             .shared
             .iphone_url()
             .filter(|_| self.shared.usb() != UsbState::Ready);
-        if url.as_deref() != self.iphone.as_ref().map(|(u, _)| u.as_str()) {
-            self.iphone = url.and_then(|u| Qr::new(&u).map(|qr| (u, qr)));
-        }
+        Qr::sync(&mut self.iphone, iphone);
     }
 
     /// Tells the tray when the camera starts or stops, so its icon gains or loses the live dot.
@@ -1669,7 +1677,25 @@ impl App {
                     window.focus_window();
                 }
             }
+            Step::ResetPairing => self.reset_pairing(event_loop),
             Step::Exit => event_loop.exit(),
+        }
+    }
+
+    fn reset_pairing(&mut self, event_loop: &ActiveEventLoop) {
+        match PairingCode::reset() {
+            Ok(token) => {
+                self.shared.replace_token(token);
+                self.sync_codes();
+                if self.visible {
+                    if let Some((window, _)) = &self.window {
+                        window.focus_window();
+                    }
+                } else {
+                    self.open(event_loop);
+                }
+            }
+            Err(e) => eprintln!("Could not reset pairing: {e}"),
         }
     }
 
@@ -1933,7 +1959,7 @@ impl App {
             _ => {
                 self.overlay_key.clear();
                 canvas.buf.fill(INK);
-                let qr = self.iphone.as_ref().map(|(_, qr)| qr).or(self.qr.as_ref());
+                let qr = self.iphone.as_ref().or(self.qr.as_ref()).map(|(_, qr)| qr);
                 if let Some(idle) = &idle {
                     draw_idle(&mut canvas, scale, qr, idle, banner.as_deref());
                 }
@@ -1943,7 +1969,7 @@ impl App {
     }
 
     fn refresh(&mut self) {
-        self.sync_iphone();
+        self.sync_codes();
         self.sync_tray();
         let title = self.status();
         if let Some((window, _)) = &self.window {
@@ -2107,6 +2133,8 @@ impl ApplicationHandler<UserEvent> for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::PageLink;
+    use std::net::Ipv4Addr;
 
     /// Whether the system has a name for this camera, which is what the device line would show.
     #[cfg(target_os = "linux")]
@@ -2159,7 +2187,9 @@ mod tests {
         };
         let shared = Arc::new(Shared::new(
             "code".into(),
-            Some("https://192.0.2.20:8443/#t=example-token".into()),
+            Some(PageLink::Served {
+                ip: Ipv4Addr::new(192, 0, 2, 20),
+            }),
         ));
         // A camera path the system has no name for, so the line under the code reads “Akuku” and
         // no machine's camera name reaches a screenshot.
@@ -2173,7 +2203,7 @@ mod tests {
         let mut app = App::new(shared.clone(), None);
         let shot = |app: &App, banner: Option<&str>, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
-            let qr = app.iphone.as_ref().map(|(_, qr)| qr).or(app.qr.as_ref());
+            let qr = app.iphone.as_ref().or(app.qr.as_ref()).map(|(_, qr)| qr);
             draw_idle(
                 &mut Canvas {
                     buf: &mut buf,
@@ -2231,14 +2261,16 @@ mod tests {
             shared.set_camera_device(Some(device));
         }
         shared.set_usb(UsbState::Absent, None);
-        shared.set_iphone_url(Some(
-            "https://filiposki54.github.io/akuku/cam/#t=code&d=hotspot".into(),
-        ));
-        app.sync_iphone();
+        shared.set_iphone_link(Some(PageLink::Direct {
+            ip: Ipv4Addr::new(172, 20, 10, 2),
+            port: crate::WIFI_PORT,
+            fingerprint: "A".repeat(43),
+        }));
+        app.sync_codes();
         let (w, h) = (960, 540);
         save("iphone-hotspot", &shot(&app, None, w, h), w, h);
-        shared.set_iphone_url(None);
-        app.sync_iphone();
+        shared.set_iphone_link(None);
+        app.sync_codes();
         shared.connect(Link::Wifi);
         shared.set_fps(30);
         shared.set_camera(Some("back camera 1920×1080 · H.264".into()));
@@ -2306,7 +2338,9 @@ mod tests {
         // The same window without a pairing link draws no code, so the difference is the code.
         let shared = Arc::new(Shared::new(
             "code".into(),
-            Some("https://akuku.test/#t=code".into()),
+            Some(PageLink::Served {
+                ip: Ipv4Addr::new(192, 0, 2, 20),
+            }),
         ));
         let bare = Arc::new(Shared::new("code".into(), None));
         // With a virtual camera; without one the window shows that failure, which narrow windows draw instead of the code.
@@ -2347,7 +2381,7 @@ mod tests {
                                 h,
                             },
                             1.0,
-                            app.qr.as_ref(),
+                            app.qr.as_ref().map(|(_, qr)| qr),
                             &app.idle(),
                             banner,
                         );
@@ -2374,7 +2408,9 @@ mod tests {
     fn shows_only_the_failures_it_can_see() {
         let shared = Arc::new(Shared::new(
             "code".into(),
-            Some("https://akuku.test/#t=code".into()),
+            Some(PageLink::Served {
+                ip: Ipv4Addr::new(192, 0, 2, 20),
+            }),
         ));
         #[cfg(any(target_os = "linux", windows))]
         shared.set_camera_device(Some("/dev/video10".into()));

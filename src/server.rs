@@ -24,11 +24,32 @@ use crate::cameras::{self, Kind};
 use crate::setup::{SIZES, UHD};
 use crate::shared::{Fast, Link, Packet, Shared};
 
-const REPLACED: u16 = 4000;
 const MAX_CONNECTIONS: usize = 16;
 const MAX_CONNECTIONS_PER_IP: usize = 4;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const CSP: &str = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' blob:; worker-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum End {
+    Replaced,
+    Unpaired,
+}
+
+impl End {
+    pub fn text(self) -> &'static str {
+        match self {
+            End::Replaced => "replaced",
+            End::Unpaired => "unpaired",
+        }
+    }
+
+    fn close_code(self) -> u16 {
+        match self {
+            End::Replaced => 4000,
+            End::Unpaired => 4001,
+        }
+    }
+}
 
 pub struct Token;
 
@@ -300,27 +321,28 @@ async fn page(State(app): State<App>) -> Response {
 }
 
 #[derive(Deserialize)]
-struct Pairing {
+struct WsQuery {
     t: String,
 }
 
 async fn ws(
     State(app): State<App>,
     headers: HeaderMap,
-    Query(q): Query<Pairing>,
+    Query(q): Query<WsQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    let pairing = app.shared.pairing();
     if !OriginCheck::allowed(origin, host, app.link)
-        || !Token::verify(app.shared.token.as_bytes(), q.t.as_bytes())
+        || !Token::verify(pairing.token.as_bytes(), q.t.as_bytes())
     {
         return StatusCode::FORBIDDEN.into_response();
     }
     upgrade
         .max_message_size(16 << 20)
         .max_frame_size(16 << 20)
-        .on_upgrade(move |socket| session(socket, app))
+        .on_upgrade(move |socket| session(socket, app, pairing.generation))
 }
 
 fn lenses_message(shared: &Shared) -> String {
@@ -435,6 +457,7 @@ fn fast_message(state: &Fast) -> String {
 pub struct Session {
     shared: Arc<Shared>,
     id: u64,
+    generation: u64,
     link: Link,
     cable_sent: bool,
     fast: Option<String>,
@@ -446,7 +469,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(shared: Arc<Shared>, link: Link) -> Self {
+    pub fn new(shared: Arc<Shared>, link: Link, generation: u64) -> Self {
         let id = shared.connect(link);
         if !matches!(shared.fast(), Fast::On | Fast::Starting) {
             shared.push(Packet::Reset);
@@ -457,6 +480,7 @@ impl Session {
         Session {
             shared,
             id,
+            generation,
             link,
             cable_sent: false,
             fast: None,
@@ -468,8 +492,18 @@ impl Session {
         }
     }
 
+    pub fn end(&self) -> Option<End> {
+        if self.shared.pairing_generation() != self.generation {
+            Some(End::Unpaired)
+        } else if !self.shared.is_active(self.id) {
+            Some(End::Replaced)
+        } else {
+            None
+        }
+    }
+
     pub fn active(&self) -> bool {
-        self.shared.is_active(self.id)
+        self.end().is_none()
     }
 
     pub fn binary(&self, data: &[u8]) -> bool {
@@ -600,8 +634,8 @@ impl Drop for Session {
     }
 }
 
-async fn session(mut socket: WebSocket, app: App) {
-    let mut session = Session::new(app.shared, app.link);
+async fn session(mut socket: WebSocket, app: App, generation: u64) {
+    let mut session = Session::new(app.shared, app.link, generation);
     let mut check = tokio::time::interval(Duration::from_millis(150));
     loop {
         tokio::select! {
@@ -623,10 +657,13 @@ async fn session(mut socket: WebSocket, app: App) {
                 }
             }
         }
-        if !session.active() {
+        if let Some(end) = session.end() {
+            if end == End::Unpaired {
+                let _ = socket.send(Message::Text(end.text().into())).await;
+            }
             let close = CloseFrame {
-                code: REPLACED,
-                reason: "replaced".into(),
+                code: end.close_code(),
+                reason: end.text().into(),
             };
             let _ = socket.send(Message::Close(Some(close))).await;
             return;
@@ -785,7 +822,7 @@ mod tests {
     #[test]
     fn direct_updates_native_60fps() {
         let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
-        let mut sess = Session::new(shared.clone(), Link::Usb);
+        let mut sess = Session::new(shared.clone(), Link::Usb, 0);
         for (camera_id, label, fps, high_speed, want) in [
             ("0", "Main", 60, false, "direct:0,1"),
             ("2", "Wide", 30, false, "direct:2,0"),
@@ -812,7 +849,7 @@ mod tests {
         shared.set_size(SIZES[0]);
         shared.set_usb(crate::shared::UsbState::Ready, Some("android-123".into()));
         {
-            let mut cable = Session::new(shared.clone(), Link::Cable);
+            let mut cable = Session::new(shared.clone(), Link::Cable, 0);
             let first = cable.updates();
             assert!(first.contains(&"cable:1".to_string()));
             assert!(first.contains(&"usb:0".to_string()));
@@ -825,7 +862,7 @@ mod tests {
         assert_eq!(shared.size(), SIZES[0]);
 
         shared.set_usb(crate::shared::UsbState::Absent, None);
-        let mut wifi = Session::new(shared.clone(), Link::Wifi);
+        let mut wifi = Session::new(shared.clone(), Link::Wifi, 0);
         let first = wifi.updates();
         assert!(first.contains(&"cable:0".to_string()));
         assert!(!first.contains(&"cable:1".to_string()));
@@ -836,9 +873,9 @@ mod tests {
     #[test]
     fn replaced_session_becomes_inactive() {
         let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
-        let s1 = Session::new(shared.clone(), Link::Wifi);
+        let s1 = Session::new(shared.clone(), Link::Wifi, 0);
         assert!(s1.active());
-        let s2 = Session::new(shared, Link::Wifi);
+        let s2 = Session::new(shared, Link::Wifi, 0);
         assert!(!s1.active());
         assert!(s2.active());
     }
@@ -963,6 +1000,87 @@ mod tests {
             )
             .await;
             assert!(recovered.starts_with("HTTP/1.1 200 OK"), "{recovered}");
+
+            handle.shutdown();
+            let _ = task.await;
+        });
+    }
+
+    async fn read_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+        let mut head = [0u8; 2];
+        stream.read_exact(&mut head).await.unwrap();
+        let len = match head[1] & 0x7f {
+            126 => stream.read_u16().await.unwrap() as usize,
+            127 => stream.read_u64().await.unwrap() as usize,
+            n => n as usize,
+        };
+        let mut payload = vec![0u8; len];
+        stream.read_exact(&mut payload).await.unwrap();
+        (head[0] & 0x0f, payload)
+    }
+
+    async fn open_socket(addr: SocketAddr, token: &str) -> Result<TcpStream, String> {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "GET /ws?t={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://filiposki54.github.io\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        let head = String::from_utf8_lossy(&head).into_owned();
+        if head.starts_with("HTTP/1.1 101") {
+            Ok(stream)
+        } else {
+            Err(head)
+        }
+    }
+
+    #[test]
+    fn reset_pairing_ends_the_session_and_refuses_the_old_code() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let old = "0123456789abcdef0123456789abcdef";
+            let new = "fedcba9876543210fedcba9876543210";
+            let shared = Arc::new(Shared::new(old.into(), None));
+            let app = router(App {
+                shared: shared.clone(),
+                link: Link::Usb,
+                page: Arc::new(String::new()),
+            });
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let handle = axum_server::Handle::new();
+            let server = axum_server::from_tcp(listener)
+                .unwrap()
+                .handle(handle.clone());
+            let task = tokio::spawn(async move {
+                let _ = server.serve(app.into_make_service()).await;
+            });
+            let addr = handle.listening().await.unwrap();
+
+            let mut paired = open_socket(addr, old).await.unwrap();
+            shared.replace_token(new.into());
+
+            let ended = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let (opcode, payload) = read_frame(&mut paired).await;
+                    if opcode == 1 && payload == b"unpaired" {
+                        return read_frame(&mut paired).await;
+                    }
+                }
+            })
+            .await
+            .expect("the paired phone was told it was unpaired");
+            assert_eq!(ended.0, 8, "a close frame follows the text");
+            assert_eq!(u16::from_be_bytes([ended.1[0], ended.1[1]]), 4001);
+
+            let refused = open_socket(addr, old).await.unwrap_err();
+            assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+            assert!(open_socket(addr, new).await.is_ok());
 
             handle.shutdown();
             let _ = task.await;

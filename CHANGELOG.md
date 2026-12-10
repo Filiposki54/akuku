@@ -5,6 +5,9 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- Tray: "Reset Pairing (New QR Code)" makes a new pairing code and shows the new QR code. Phones paired
+  with the old code are disconnected at once and cannot connect again, also after a restart. The phone
+  page tells them to scan the new code.
 - Windows: Akuku supports Windows 11 only. On Windows 10 the installer stops with "Akuku needs
   Windows 11." CI no longer runs the camera tests on the Windows 10 camera stack.
 - Phone page: when Akuku stops, the page says "Connection lost, reconnecting…" within about 3 s. Before,

@@ -210,10 +210,7 @@ fn main() {
         eprintln!("Could not start: {e}");
         std::process::exit(1)
     });
-    let shared = Arc::new(shared::Shared::new(
-        setup.token.clone(),
-        setup.wifi_url.clone(),
-    ));
+    let shared = Arc::new(shared::Shared::new(setup.token.clone(), setup.wifi.clone()));
     shared.set_size(
         cfg.size
             .or_else(setup::saved_size)
@@ -226,20 +223,22 @@ fn main() {
         "USB:   plug in an Android phone with USB debugging enabled, the page opens by itself"
     );
     println!("       or turn on Personal Hotspot on an iPhone, plug it in and scan the code");
-    match &setup.wifi_url {
-        Some(url) => {
+    match &setup.wifi {
+        Some(link) => {
+            let url = link.url(&setup.token);
             println!("Wi-Fi: scan the code in the window or open on the phone:\n       {url}");
         }
         None => println!("Wi-Fi: no local network address found (use --ip)"),
     }
 
-    if let Some(url) = setup
-        .local_url
+    if let Some(link) = setup
+        .local
         .as_ref()
-        .filter(|u| Some(*u) != setup.wifi_url.as_ref())
+        .filter(|l| Some(*l) != setup.wifi.as_ref())
     {
         println!(
-            "       without internet (the browser will warn about the certificate):\n       {url}"
+            "       without internet (the browser will warn about the certificate):\n       {}",
+            link.url(&setup.token)
         );
     }
     if cfg.update_check {

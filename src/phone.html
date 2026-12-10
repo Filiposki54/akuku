@@ -852,6 +852,17 @@ function connect() {
     sock.heard = performance.now();
     if (data === 'k') { inflight = Math.max(0, inflight - 1); return; }
     if (data === 'key') { needKey = true; return; }
+    if (data === 'unpaired') {
+      ws = null;
+      clearTimeout(retry);
+      sock.close();
+      stopCamera();
+      stopMic();
+      DirectSocket.broken = true;
+      $('#takeover').hidden = true;
+      status('Pairing was reset on the computer. Scan the new QR code there.', 'warn');
+      return;
+    }
     if (data.startsWith('usb:')) { usbReady = data === 'usb:1'; updateControls(); return; }
     if (data.startsWith('cable:')) {
       const was = cable;

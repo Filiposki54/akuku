@@ -262,6 +262,18 @@ await check('contract/4k-in-60fps-says-30fps', async () => {
   return [sixty === '30 fps' && enabled && no4k && thirty === 'USB' && back,
     `4K in 60 fps mode: "${sixty}" (enabled: ${enabled}), phone without 4K keeps "USB": ${no4k}, at 30 fps: "${thirty}", live again: ${back}`];
 });
+await check('contract/pairing-reset', async () => {
+  // The computer made a new pairing code: this phone must stop, say why and not reconnect on its own.
+  await page.computerSays('unpaired');
+  const s = await page.state();
+  const stopped = await page.tab.eval(`stream === null`);
+  await sleep(3_000);
+  const later = await page.state();
+  const idle = await page.tab.eval(`ws === null`);
+  await snap(page, 'unpaired');
+  return [/Pairing was reset/.test(s.status) && stopped && idle && later.status === s.status,
+    `status "${s.status}", camera stopped: ${stopped}, no reconnect after 3 s: ${idle}, status then: "${later.status}"`];
+});
 page.tab.detach();
 main.tab.detach();
 process.exit(failed ? 1 : 0);
