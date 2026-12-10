@@ -13,6 +13,8 @@ use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
+use crate::shared::Orientation;
+
 const DAY_SECS: u64 = 86_400;
 const VALID_DAYS: u64 = 365;
 const MAX_LIFETIME_SECS: i64 = 398 * 86_400;
@@ -24,6 +26,7 @@ pub struct Setup {
     pub local_url: Option<String>,
     pub rtc: Option<crate::rtc::Server>,
     pub tls: Option<Arc<ServerConfig>>,
+    pub state_dir: PathBuf,
 }
 
 struct StateDir;
@@ -478,6 +481,7 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
         local_url,
         rtc,
         tls,
+        state_dir: dir,
     })
 }
 
@@ -496,6 +500,18 @@ pub fn save_size((w, h): (u32, u32)) {
         let _ = private_dir(&dir);
         let _ = write_private(&dir.join("size"), format!("{w}x{h}\n").as_bytes());
     }
+}
+
+pub fn read_orient(dir: &Path) -> Option<Orientation> {
+    Orientation::parse(fs::read_to_string(dir.join("orient")).ok()?.trim())
+}
+
+pub fn write_orient(dir: &Path, orient: Orientation) {
+    let _ = private_dir(dir);
+    let _ = write_private(
+        &dir.join("orient"),
+        format!("{}\n", orient.encode()).as_bytes(),
+    );
 }
 
 #[cfg(test)]
@@ -598,6 +614,20 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+    }
+
+    #[test]
+    fn orient_roundtrips_through_a_given_state_dir() {
+        let tmp = TempDir::new("orient");
+        assert_eq!(read_orient(&tmp.path), None);
+        write_orient(&tmp.path, Orientation::parse("90m").unwrap());
+        assert_eq!(read_orient(&tmp.path), Orientation::parse("90m"));
+        write_private(&tmp.path.join("orient"), b"bogus\n").unwrap();
+        assert_eq!(
+            read_orient(&tmp.path),
+            None,
+            "garbage on disk reads as unset"
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use ffmpeg::frame::Video;
 use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
 
-use crate::shared::{Frame, Packet, Shared};
+use crate::shared::{Flip, Frame, Orientation, Packet, Shared};
 use crate::sink::Sink;
 
 pub type Notify = Box<dyn Fn() + Send>;
@@ -97,6 +97,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     let mut errors = 0u32;
     let mut last_out = Instant::now();
     let mut skipped: Option<Video> = None;
+    let mut xform = Transformer::new();
     loop {
         match shared.take(Duration::from_secs(1)) {
             None => {}
@@ -109,7 +110,9 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 match decoded {
                     Ok(Some(frame)) => {
                         errors = 0;
-                        slot.put(Decoded { frame, blend: None });
+                        if let Some(frame) = turned(&mut xform, &shared, frame) {
+                            slot.put(Decoded { frame, blend: None });
+                        }
                     }
                     Ok(None) => {}
                     Err(e) => {
@@ -146,6 +149,9 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 match h264.as_mut().unwrap().decode(&data) {
                     Ok(Some(frame)) => {
                         errors = 0;
+                        let Some(frame) = turned(&mut xform, &shared, frame) else {
+                            continue;
+                        };
                         let now = Instant::now();
                         if now.duration_since(last_out) >= MIN_INTERVAL {
                             last_out = now;
@@ -229,6 +235,147 @@ impl Scaler {
             return Err(e);
         }
         Ok((scaled, resized))
+    }
+}
+
+/// Applies the phone-chosen Orientation to decoded frames, plane by plane, so the preview and
+/// the virtual camera both get the turned picture. Planar 8-bit formats are copied directly;
+/// anything else goes through the scaler to YUV420P first, because the plane copy needs one
+/// byte per sample.
+struct Transformer {
+    to_420: Scaler,
+}
+
+impl Transformer {
+    fn new() -> Self {
+        Transformer {
+            to_420: Scaler::default(),
+        }
+    }
+
+    /// Maps a pixel (dx, dy) of the turned plane back to its source pixel. The flip is applied
+    /// before the rotation, so the mapping undoes the rotation first, then the flip.
+    fn map(o: Orientation, dx: usize, dy: usize, dw: usize, dh: usize) -> (usize, usize) {
+        // Source (= post-flip) plane dims, in terms of the turned dims.
+        let (sw, sh) = if !o.quarter.is_multiple_of(2) {
+            (dh, dw)
+        } else {
+            (dw, dh)
+        };
+        let (ax, ay) = match o.quarter {
+            1 => (dy, dw - 1 - dx),
+            2 => (dw - 1 - dx, dh - 1 - dy),
+            3 => (dh - 1 - dy, dx),
+            _ => (dx, dy),
+        };
+        let sx = if o.flip == Flip::Mirror {
+            sw - 1 - ax
+        } else {
+            ax
+        };
+        let sy = if o.flip == Flip::Vertical {
+            sh - 1 - ay
+        } else {
+            ay
+        };
+        (sx, sy)
+    }
+
+    /// Returns None when the orientation is the identity and `src` can be used as is.
+    fn apply(&mut self, o: Orientation, src: &Video) -> Result<Option<Video>, ffmpeg::Error> {
+        if o == Orientation::default() {
+            return Ok(None);
+        }
+        let src: &Video = match src.format() {
+            Pixel::YUV420P | Pixel::YUVJ420P | Pixel::YUV444P | Pixel::YUVJ444P | Pixel::GRAY8 => {
+                src
+            }
+            _ => {
+                let (w, h) = (src.width(), src.height());
+                let (scaled, _) = self.to_420.run(src, Pixel::YUV420P, w, h)?;
+                scaled
+            }
+        };
+        let (sw, sh) = (src.width() as usize, src.height() as usize);
+        let (dw, dh) = if !o.quarter.is_multiple_of(2) {
+            (sh, sw)
+        } else {
+            (sw, sh)
+        };
+        let mut dst = Video::new(src.format(), dw as u32, dh as u32);
+        let even = o.quarter.is_multiple_of(2);
+        for p in 0..src.planes() {
+            let (s_stride, d_stride) = (src.stride(p), dst.stride(p));
+            let (dpw, dph) = (dst.plane_width(p) as usize, dst.plane_height(p) as usize);
+            // Each source coordinate depends on only one destination axis, so precompute both
+            // lookup tables once per plane instead of matching per pixel.
+            let sx_tab: Vec<usize> = (0..if even { dpw } else { dph })
+                .map(|i| {
+                    if even {
+                        Self::map(o, i, 0, dpw, dph).0
+                    } else {
+                        Self::map(o, 0, i, dpw, dph).0
+                    }
+                })
+                .collect();
+            let sy_tab: Vec<usize> = (0..if even { dph } else { dpw })
+                .map(|i| {
+                    if even {
+                        Self::map(o, 0, i, dpw, dph).1
+                    } else {
+                        Self::map(o, i, 0, dpw, dph).1
+                    }
+                })
+                .collect();
+            let s = src.data(p);
+            let d = dst.data_mut(p);
+            let put = |dy: usize, dx: usize, row: &mut [u8]| {
+                let (sx, sy) = if even {
+                    (sx_tab[dx], sy_tab[dy])
+                } else {
+                    (sx_tab[dy], sy_tab[dx])
+                };
+                row[dx] = s[sy * s_stride + sx];
+            };
+            // Like render_bgrz, large planes are copied by several threads.
+            let parts = if dpw * dph > 1920 * 1080 { 4 } else { 1 };
+            let rows = dph.div_ceil(parts);
+            if parts == 1 {
+                for dy in 0..dph {
+                    let row = &mut d[dy * d_stride..dy * d_stride + dpw];
+                    for dx in 0..dpw {
+                        put(dy, dx, row);
+                    }
+                }
+            } else {
+                thread::scope(|scope| {
+                    for (part, chunk) in d.chunks_mut(rows * d_stride).enumerate() {
+                        let dy0 = part * rows;
+                        scope.spawn(move || {
+                            for (i, row) in chunk.chunks_mut(d_stride).enumerate() {
+                                let dy = dy0 + i;
+                                for dx in 0..dpw {
+                                    put(dy, dx, row);
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        }
+        Ok(Some(dst))
+    }
+}
+
+/// Turns `frame` per the shared orientation; None means the frame could not be turned.
+fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<Video> {
+    match xform.apply(shared.orient(), &frame) {
+        Ok(Some(turned)) => Some(turned),
+        Ok(None) => Some(frame),
+        Err(e) => {
+            eprintln!("Could not turn the picture: {e}");
+            None
+        }
     }
 }
 
@@ -513,6 +660,121 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plane_set(f: &mut Video, p: usize, x: usize, y: usize, v: u8) {
+        let s = f.stride(p);
+        f.data_mut(p)[y * s + x] = v;
+    }
+
+    fn plane_get(f: &Video, p: usize, x: usize, y: usize) -> u8 {
+        let s = f.stride(p);
+        f.data(p)[y * s + x]
+    }
+
+    #[test]
+    fn orientation_maps_every_pixel_of_planar_frames() {
+        let mut xform = Transformer::new();
+        for (w, h) in [(4u32, 2u32), (6, 3)] {
+            for quarter in 0..4u8 {
+                for flip in [Flip::None, Flip::Mirror, Flip::Vertical] {
+                    let o = Orientation { quarter, flip };
+                    let mut src = Video::new(Pixel::YUV420P, w, h);
+                    for p in 0..3 {
+                        let (pw, ph) = (src.plane_width(p) as usize, src.plane_height(p) as usize);
+                        for y in 0..ph {
+                            for x in 0..pw {
+                                plane_set(&mut src, p, x, y, (p * 80 + y * pw + x) as u8);
+                            }
+                        }
+                    }
+                    let applied = xform.apply(o, &src).unwrap();
+                    if o == Orientation::default() {
+                        assert!(applied.is_none(), "identity is a no-op");
+                        continue;
+                    }
+                    let dst = applied.expect("a non-default orientation turns");
+                    let (dw, dh) = if !quarter.is_multiple_of(2) {
+                        (h, w)
+                    } else {
+                        (w, h)
+                    };
+                    assert_eq!((dst.width(), dst.height()), (dw, dh), "q={quarter}");
+                    // Independent forward reference: flip the plane, then rotate it clockwise.
+                    for p in 0..3 {
+                        let (pw, ph) = (src.plane_width(p) as usize, src.plane_height(p) as usize);
+                        for sy in 0..ph {
+                            for sx in 0..pw {
+                                let (fx, fy) = match flip {
+                                    Flip::Mirror => (pw - 1 - sx, sy),
+                                    Flip::Vertical => (sx, ph - 1 - sy),
+                                    Flip::None => (sx, sy),
+                                };
+                                let (dx, dy) = match quarter {
+                                    1 => (ph - 1 - fy, fx),
+                                    2 => (pw - 1 - fx, ph - 1 - fy),
+                                    3 => (fy, pw - 1 - fx),
+                                    _ => (fx, fy),
+                                };
+                                assert_eq!(
+                                    plane_get(&dst, p, dx, dy),
+                                    (p * 80 + sy * pw + sx) as u8,
+                                    "q={quarter} f={flip:?} plane {p} src({sx},{sy}) -> dst({dx},{dy})"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // A plane larger than 1920×1080 takes the multi-threaded path; GRAY8 keeps it one plane.
+        let (w, h) = (2000u32, 1100u32);
+        let o = Orientation {
+            quarter: 1,
+            flip: Flip::Mirror,
+        };
+        let mut big = Video::new(Pixel::GRAY8, w, h);
+        let stride = big.stride(0);
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                big.data_mut(0)[y * stride + x] = ((x * 7 + y * 13) % 251) as u8;
+            }
+        }
+        let turned = xform.apply(o, &big).unwrap().unwrap();
+        assert_eq!((turned.width(), turned.height()), (h, w));
+        let (pw, ph) = (w as usize, h as usize);
+        for sy in 0..ph {
+            for sx in 0..pw {
+                // Forward reference: mirror, then rotate 90° clockwise.
+                let fx = pw - 1 - sx;
+                let (dx, dy) = (ph - 1 - sy, fx);
+                assert_eq!(
+                    plane_get(&turned, 0, dx, dy),
+                    ((sx * 7 + sy * 13) % 251) as u8,
+                    "big plane src({sx},{sy}) -> dst({dx},{dy})"
+                );
+            }
+        }
+        // Identity keeps the frame as is, and a full-range JPEG keeps its format when turned.
+        let jpeg_frame = Video::new(Pixel::YUVJ420P, 4, 2);
+        assert!(
+            xform
+                .apply(Orientation::default(), &jpeg_frame)
+                .unwrap()
+                .is_none()
+        );
+        let o = Orientation {
+            quarter: 1,
+            flip: Flip::None,
+        };
+        let t = xform.apply(o, &jpeg_frame).unwrap().unwrap();
+        assert_eq!((t.format(), t.width(), t.height()), (Pixel::YUVJ420P, 2, 4));
+        // A packed format is converted to YUV420P first and still turned.
+        let t = xform
+            .apply(o, &solid_rgb(4, 2, [10, 20, 30]))
+            .unwrap()
+            .unwrap();
+        assert_eq!((t.format(), t.width(), t.height()), (Pixel::YUV420P, 2, 4));
+    }
 
     fn solid_rgb(width: u32, height: u32, rgb: [u8; 3]) -> Video {
         let mut frame = Video::new(Pixel::RGB24, width, height);

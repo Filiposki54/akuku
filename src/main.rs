@@ -219,6 +219,8 @@ fn main() {
             .or_else(setup::saved_size)
             .unwrap_or(setup::SIZES[0]),
     );
+    shared.set_state_dir(setup.state_dir.clone());
+    shared.set_orient(setup::read_orient(&setup.state_dir).unwrap_or_default());
     handle_signals(shared.clone());
     audio::init();
 
