@@ -199,6 +199,7 @@ tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src
 yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: Pixel::YUYV422 ==> Pixel::UYVY422
 jpeg-any-width ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: && frame.width() as usize <= MAX_FRAME_DIM ==> && true
 jpeg-any-pixels ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: options.set("max_pixels", ==> options.set("max_pixels_unused",
+output-not-drained ;; cargo:run_output_caps_output_and_lets_the_command_finish ;; src/tools.rs: let _ = io::copy(&mut reader, &mut io::sink()); ==> ;
 LIST
 )
 
