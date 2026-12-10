@@ -100,16 +100,16 @@ Akuku and connect the phone; the picture changes within a few seconds.
 Windows lists Akuku twice: `Akuku` is the DirectShow camera, and `Akuku (Windows Virtual Camera)` is the
 Media Foundation camera. On Windows in another language, the part in brackets is translated.
 
-`Akuku` works in several apps at once. `Akuku (Windows Virtual Camera)` works in one app at a time. A
-second app that opens it gets an error such as “camera in use”, or `NotReadableError: Device in use` in a
-browser. To use Akuku in two apps, pick `Akuku` in at least one of them. Apps that list only one Akuku
-camera, such as the Windows Camera app and other Store apps, read the Media Foundation one, so pick
-`Akuku` in the other app.
+`Akuku` works in several apps at once. `Akuku (Windows Virtual Camera)` works in one app at a time, as
+tested with Chrome and Edge. A second app that opens it gets an error such as “camera in use”, or
+`NotReadableError: Device in use` in a browser. To use Akuku in two apps, pick `Akuku` in at least one
+of them. Apps that list only one Akuku camera, such as the Windows Camera app and other Store apps, read
+the Media Foundation one, so pick `Akuku` in the other app.
 
-Akuku cannot change this. Windows passes every Media Foundation camera through its Camera Frame Server,
-which gives control of the camera to one app. A second app can read the same camera only if that app
-asks Windows for shared access itself, and Chrome and Edge do not. Webcams and other virtual cameras
-behave the same way.
+Windows passes every Media Foundation camera through its Camera Frame Server, which gives control of the
+camera to the first app. Akuku already marks its picture as shareable, but a second app gets it only if
+that app asks Windows for shared access when it opens the camera. Chrome and Edge do not ask. The camera
+of another phone-as-webcam app, which Windows serves like a webcam, failed the same way in the same test.
 
 Windows 11 also has a *Multi-app camera* option for each camera: open *Settings > Bluetooth & devices >
 Cameras*, choose the camera and click *Edit* next to *Advanced camera options*. Nobody has checked yet
