@@ -35,6 +35,7 @@ missing or an entry is wrong, open an issue with the app name, its version and y
 | OBS Studio (Video Capture Device source) | ❔ untested | ✅ works | Linux: manual, by the maintainer. |
 | Windows Camera app | ✅ works | — | CI `windows-camera` lists the Media Foundation camera with `MFEnumDeviceSources` and grabs frames with and without Akuku running; the Camera app itself is not opened in CI. See [Windows Camera app](#the-windows-camera-app-does-not-show-akuku). |
 | 32-bit Windows apps | ✅ works | — | The installer ships and registers `akuku-camera32.dll` in the 32-bit registry view. CI `windows-apps` builds a 32-bit checker, lists the camera from a 32-bit process and grabs frames in every format, also while a 64-bit process holds the camera at the same time. See [32-bit apps](#a-32-bit-app-does-not-show-akuku-windows). |
+| Two apps at once | ⚠️ known issue | ❔ untested | Windows: the DirectShow camera `Akuku` works in several apps at once; CI `windows-apps` has Chrome and Firefox read it at the same time. The Media Foundation camera serves one app at a time, checked by hand in Windows 11 with Edge and Chrome ([#77](https://github.com/Filiposki54/akuku/issues/77)). See [Two apps at once](#two-apps-cannot-use-akuku-at-the-same-time-windows). Linux: not checked. |
 | Apps in another Windows user account | ⚠️ known issue | — | The DirectShow filters are registered machine-wide in `HKLM`, so every account lists the camera there. The Media Foundation camera (Camera app) is per-user: run AkukuSetup.exe in that account to add it. Not CI-tested across accounts. |
 | Flatpak apps | — | ⚠️ known issue | The sandbox must allow camera devices. See [Flatpak and Snap](#flatpak-and-snap-apps-linux). |
 | Snap apps | — | ⚠️ known issue | The snap's `camera` interface must be connected. See [Flatpak and Snap](#flatpak-and-snap-apps-linux). |
@@ -92,8 +93,27 @@ other account once to register it there.
 ### Akuku is listed but shows “open Akuku” (Windows)
 
 While the Akuku program is not running, the Akuku camera shows a picture that says to open Akuku. Start
-Akuku and connect the phone; the picture changes within a few seconds. Several apps can use the Akuku
-camera at the same time.
+Akuku and connect the phone; the picture changes within a few seconds.
+
+### Two apps cannot use Akuku at the same time (Windows)
+
+Windows lists Akuku twice: `Akuku` is the DirectShow camera, and `Akuku (Windows Virtual Camera)` is the
+Media Foundation camera. On Windows in another language, the part in brackets is translated.
+
+`Akuku` works in several apps at once. `Akuku (Windows Virtual Camera)` works in one app at a time, as
+tested with Chrome and Edge. A second app that opens it gets an error such as “camera in use”, or
+`NotReadableError: Device in use` in a browser. To use Akuku in two apps, pick `Akuku` in at least one
+of them. Apps that list only one Akuku camera, such as the Windows Camera app and other Store apps, read
+the Media Foundation one, so pick `Akuku` in the other app.
+
+Windows passes every Media Foundation camera through its Camera Frame Server, which gives control of the
+camera to the first app. Akuku already marks its picture as shareable, but a second app gets it only if
+that app asks Windows for shared access when it opens the camera. Chrome and Edge do not ask. The camera
+of another phone-as-webcam app, which Windows serves like a webcam, failed the same way in the same test.
+
+Windows 11 also has a *Multi-app camera* option for each camera: open *Settings > Bluetooth & devices >
+Cameras*, choose the camera and click *Edit* next to *Advanced camera options*. Nobody has checked yet
+whether Windows lists the Akuku camera there or whether the option works for it.
 
 ### Check `exclusive_caps` (Linux)
 
@@ -184,3 +204,6 @@ The failure cases above were collected from these public lists and threads:
 - Flathub: [OBS Flatpak virtual camera](https://discourse.flathub.org/t/psa-obs-studio-27-rc3-flathub-beta-now-supports-virtualcam/1399)
 - Zoom Community: [virtual camera not shown in settings](https://community.zoom.com/meetings-2/virtual-camera-not-showing-up-under-settings-40160)
 - Microsoft Tech Community: [OBS virtual camera in Teams](https://techcommunity.microsoft.com/discussions/microsoftteams/obs-virtual-camera/1569254)
+- Microsoft Learn: [Frame Server sharing mode](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-devsource-attribute-frameserver-share-mode),
+  [`MediaCaptureSharingMode`](https://learn.microsoft.com/en-us/uwp/api/windows.media.capture.mediacapturesharingmode)
+- Windows Insider Blog: [multi-app camera in build 26120.2702](https://blogs.windows.com/windows-insider/2024/12/13/announcing-windows-11-insider-preview-build-26120-2702-dev-channel/)
