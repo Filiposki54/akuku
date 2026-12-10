@@ -6,10 +6,6 @@ use ffmpeg::format::Pixel;
 use ffmpeg::frame::Video;
 use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
-use zune_core::bytestream::ZCursor;
-use zune_core::colorspace::ColorSpace;
-use zune_core::options::DecoderOptions;
-use zune_jpeg::JpegDecoder;
 
 use crate::shared::{Frame, Packet, Shared};
 use crate::sink::Sink;
@@ -50,45 +46,14 @@ impl Slot {
     }
 }
 
-fn decode_jpeg(jpeg: &[u8]) -> Result<Video, String> {
-    let options = DecoderOptions::default()
-        .jpeg_set_out_colorspace(ColorSpace::RGB)
-        .set_max_width(MAX_FRAME_DIM)
-        .set_max_height(MAX_FRAME_DIM);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
-    let rgb = decoder.decode().map_err(|e| format!("{e:?}"))?;
-    let (width, height) = decoder.dimensions().ok_or("no dimensions")?;
-    let expected = width
-        .checked_mul(height)
-        .and_then(|n| n.checked_mul(3))
-        .ok_or("dimensions overflow")?;
-    if width == 0
-        || height == 0
-        || width > MAX_FRAME_DIM
-        || height > MAX_FRAME_DIM
-        || rgb.len() < expected
-    {
-        return Err("incomplete frame".into());
-    }
-    let mut frame = Video::new(Pixel::RGB24, width as u32, height as u32);
-    let stride = frame.stride(0);
-    let row_bytes = width * 3;
-    let dst = frame.data_mut(0);
-    for (y, src_row) in rgb[..expected].chunks_exact(row_bytes).enumerate() {
-        dst[y * stride..y * stride + row_bytes].copy_from_slice(src_row);
-    }
-    Ok(frame)
-}
-
-struct H264 {
+struct Decoder {
     decoder: ffmpeg::decoder::Video,
 }
 
-impl H264 {
-    fn new(large: bool) -> Result<Self, ffmpeg::Error> {
+impl Decoder {
+    fn new(id: ffmpeg::codec::Id, large: bool) -> Result<Self, ffmpeg::Error> {
         use ffmpeg::codec::threading::{Config, Type};
-        let codec =
-            ffmpeg::decoder::find(ffmpeg::codec::Id::H264).ok_or(ffmpeg::Error::DecoderNotFound)?;
+        let codec = ffmpeg::decoder::find(id).ok_or(ffmpeg::Error::DecoderNotFound)?;
         let mut context = ffmpeg::codec::context::Context::new_with_codec(codec);
         if large {
             context.set_threading(Config {
@@ -99,8 +64,10 @@ impl H264 {
             context.set_flags(ffmpeg::codec::Flags::LOW_DELAY);
             context.set_threading(Config::kind(Type::Slice));
         }
-        Ok(H264 {
-            decoder: context.decoder().video()?,
+        let mut options = ffmpeg::Dictionary::new();
+        options.set("max_pixels", &(MAX_FRAME_DIM * MAX_FRAME_DIM).to_string());
+        Ok(Decoder {
+            decoder: context.decoder().open_as_with(codec, options)?.video()?,
         })
     }
 
@@ -124,7 +91,8 @@ impl H264 {
 }
 
 fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
-    let mut h264: Option<H264> = None;
+    let mut jpeg: Option<Decoder> = None;
+    let mut h264: Option<Decoder> = None;
     let mut waiting_key = true;
     let mut errors = 0u32;
     let mut last_out = Instant::now();
@@ -132,18 +100,26 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     loop {
         match shared.take(Duration::from_secs(1)) {
             None => {}
-            Some(Packet::Jpeg(jpeg)) => match decode_jpeg(&jpeg) {
-                Ok(frame) => {
-                    errors = 0;
-                    slot.put(Decoded { frame, blend: None });
-                }
-                Err(e) => {
-                    errors += 1;
-                    if errors == 1 {
-                        eprintln!("Damaged frame from the phone: {e}");
+            Some(Packet::Jpeg(data)) => {
+                let decoded = match &mut jpeg {
+                    Some(d) => d.decode(&data),
+                    None => Decoder::new(ffmpeg::codec::Id::MJPEG, false)
+                        .and_then(|d| jpeg.insert(d).decode(&data)),
+                };
+                match decoded {
+                    Ok(Some(frame)) => {
+                        errors = 0;
+                        slot.put(Decoded { frame, blend: None });
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        errors += 1;
+                        if errors == 1 {
+                            eprintln!("Damaged frame from the phone: {e}");
+                        }
                     }
                 }
-            },
+            }
             Some(Packet::Reset) => {
                 h264 = None;
                 waiting_key = true;
@@ -156,7 +132,10 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 waiting_key = false;
                 if h264.is_none() {
                     let (w, h) = shared.size();
-                    match H264::new(u64::from(w) * u64::from(h) > 1920 * 1080) {
+                    match Decoder::new(
+                        ffmpeg::codec::Id::H264,
+                        u64::from(w) * u64::from(h) > 1920 * 1080,
+                    ) {
                         Ok(d) => h264 = Some(d),
                         Err(e) => {
                             eprintln!("No H.264 decoder: {e}");
@@ -683,38 +662,45 @@ mod tests {
         }
     }
 
-    #[test]
-    fn decode_jpeg_rejects_invalid_and_oversized_dimensions() {
-        assert!(decode_jpeg(b"not a jpeg").is_err());
-
-        // Minimal 1x1 baseline grayscale/color-convertible JPEG (SOI, APP0, DQT, SOF0 1x1, DHT, SOS, data, EOI)
-        #[rustfmt::skip]
-        const JPEG_1X1: &[u8] = &[
-            0xff, 0xd8,
-            0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
-            0xff, 0xdb, 0x00, 0x43, 0x00,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
-            0xff, 0xc4, 0x00, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0xff, 0xc4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x3f,
-            0xff, 0xd9,
-        ];
-        let frame = decode_jpeg(JPEG_1X1).expect("expected 1x1 JPEG to decode");
-        assert_eq!(frame.format(), Pixel::RGB24);
-        assert_eq!((frame.width(), frame.height()), (1, 1));
-        assert!(frame.data(0).len() >= 3);
-
-        // Same header with SOF0 dimensions set to 5000x5000 (0x1388 x 0x1388), exceeding MAX_FRAME_DIM (4096)
-        let mut oversized = JPEG_1X1.to_vec();
-        let sof = oversized
-            .windows(2)
-            .position(|w| w == [0xff, 0xc0])
+    fn jpeg(width: u32, height: u32) -> Vec<u8> {
+        let codec = ffmpeg::encoder::find(ffmpeg::codec::Id::MJPEG).unwrap();
+        let mut encoder = ffmpeg::codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .video()
             .unwrap();
-        oversized[sof + 5..sof + 9].copy_from_slice(&[0x13, 0x88, 0x13, 0x88]);
-        assert!(decode_jpeg(&oversized).is_err());
+        encoder.set_width(width);
+        encoder.set_height(height);
+        encoder.set_format(Pixel::YUVJ420P);
+        encoder.set_time_base((1, 25));
+        let mut encoder = encoder.open().unwrap();
+        encoder
+            .send_frame(&Video::new(Pixel::YUVJ420P, width, height))
+            .unwrap();
+        encoder.send_eof().unwrap();
+        let mut packet = ffmpeg::Packet::empty();
+        encoder.receive_packet(&mut packet).unwrap();
+        packet.data().unwrap().to_vec()
+    }
+
+    #[test]
+    fn jpeg_decoder_keeps_frames_within_max_frame_dim() {
+        let mut decoder = Decoder::new(ffmpeg::codec::Id::MJPEG, false).unwrap();
+        assert!(decoder.decode(b"not a jpeg").is_err(), "garbage rejected");
+
+        let small = jpeg(16, 8);
+        assert!(
+            decoder.decode(&small[..small.len() / 2]).is_err(),
+            "truncated JPEG is an error"
+        );
+        let frame = decoder.decode(&small).unwrap().expect("16x8 decodes");
+        assert_eq!((frame.width(), frame.height()), (16, 8));
+
+        let wide = jpeg(MAX_FRAME_DIM as u32 + 2, 8);
+        assert!(decoder.decode(&wide).unwrap().is_none(), "too wide dropped");
+
+        assert!(
+            decoder.decode(&jpeg(4200, 4200)).is_err(),
+            "frame over MAX_FRAME_DIM squared refused before allocation"
+        );
     }
 }
