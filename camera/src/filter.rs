@@ -55,6 +55,8 @@ const SIZES: [(u32, u32); 9] = [
     (1280, 960),
     (3840, 2160),
 ];
+/// Keep 30 fps first so callers that do not ask for a rate keep their existing default.
+const RATES: [u32; 2] = [30, 60];
 const FASTEST: i64 = UNITS / 60;
 const SLOWEST: i64 = UNITS / 5;
 const KSPROPERTY_SUPPORT_GET: u32 = 1;
@@ -79,14 +81,17 @@ impl Format {
         interval: UNITS / 30,
     };
 
-    /// Every pixel format at every size, YUY2 first so the first entries stay what they were.
+    /// Every pixel format at every size, all at 30 fps before any at 60 fps. Within each
+    /// rate, YUY2 comes first so the existing media type order stays unchanged.
     fn offered() -> impl Iterator<Item = Format> {
-        Pixels::ALL.into_iter().flat_map(|pixels| {
-            SIZES.into_iter().map(move |(width, height)| Format {
-                pixels,
-                width,
-                height,
-                ..Format::DEFAULT
+        RATES.into_iter().flat_map(|fps| {
+            Pixels::ALL.into_iter().flat_map(move |pixels| {
+                SIZES.into_iter().map(move |(width, height)| Format {
+                    pixels,
+                    width,
+                    height,
+                    interval: UNITS / i64::from(fps),
+                })
             })
         })
     }
