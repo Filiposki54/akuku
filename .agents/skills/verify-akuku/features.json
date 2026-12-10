@@ -42,7 +42,7 @@
     {"id": "window.fullscreen", "what": "F or F11 toggles full screen",
      "checks": ["cargo/src/window.rs::f_and_f11_toggle_full_screen"]},
     {"id": "window.update-banner", "what": "A newer release shows a banner in the idle window; the check never blocks startup", "bugs": ["#38"],
-     "checks": ["cargo/src/update.rs::hint_and_banner_name_the_version", "cargo/src/update.rs::compares_by_semver_precedence", "cargo/src/update.rs::reads_tag_from_redirect"]},
+     "checks": ["cargo/src/update.rs::hint_and_banner_name_the_version", "cargo/src/update.rs::compares_release_versions", "cargo/src/update.rs::reads_tag_from_redirect"]},
     {"id": "tray", "what": "Tray icon: show or hide the window, quit, a live dot while streaming", "bugs": ["#37", "#44"],
      "checks": ["cargo/src/tray/mod.rs::toggle_hides_a_visible_window_and_opens_a_hidden_one", "cargo/src/tray/mod.rs::quit_exits_whether_or_not_the_window_is_visible", "cargo/src/tray/mod.rs::live_states_shows_a_red_dot_in_the_corner"]},
     {"id": "cli", "what": "--help and --version exit 0; --version prints the Cargo.toml version", "bugs": ["#15", "#16"],
