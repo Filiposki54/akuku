@@ -9,29 +9,6 @@ pub const SERVER_ENV: &str = "AKUKU_SCRCPY_SERVER";
 const SERVER_FILE: &str = "scrcpy-server";
 const MAX_CMD_OUTPUT: usize = 1 << 20;
 
-struct CommandRunner;
-
-impl CommandRunner {
-    fn drain_capped(mut reader: impl Read, limit: usize) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut buf = [0u8; 4096];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    let room = limit.saturating_sub(out.len());
-                    if room > 0 {
-                        out.extend_from_slice(&buf[..n.min(room)]);
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            }
-        }
-        out
-    }
-}
-
 pub fn is_safe_token(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
@@ -41,6 +18,16 @@ pub fn is_safe_token(value: &str) -> bool {
 }
 
 pub fn run_output(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    fn drain_capped(mut reader: impl Read) -> Vec<u8> {
+        let mut out = Vec::new();
+        let _ = reader
+            .by_ref()
+            .take(MAX_CMD_OUTPUT as u64)
+            .read_to_end(&mut out);
+        let _ = io::copy(&mut reader, &mut io::sink());
+        out
+    }
+
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -49,11 +36,11 @@ pub fn run_output(command: &mut Command, timeout: Duration) -> io::Result<Output
     let stdout = child
         .stdout
         .take()
-        .map(|r| thread::spawn(move || CommandRunner::drain_capped(r, MAX_CMD_OUTPUT)));
+        .map(|r| thread::spawn(move || drain_capped(r)));
     let stderr = child
         .stderr
         .take()
-        .map(|r| thread::spawn(move || CommandRunner::drain_capped(r, MAX_CMD_OUTPUT)));
+        .map(|r| thread::spawn(move || drain_capped(r)));
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait()? {
@@ -177,6 +164,19 @@ mod tests {
         let out = run_output(&mut cmd, Duration::from_secs(2)).unwrap();
         assert!(out.status.success());
         assert_eq!(out.stdout, b"hello\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_output_caps_output_and_lets_the_command_finish() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "head -c 3000000 /dev/zero"]);
+        let out = run_output(&mut cmd, Duration::from_secs(5)).unwrap();
+        assert!(
+            out.status.success(),
+            "the command was not blocked on a full pipe"
+        );
+        assert_eq!(out.stdout.len(), MAX_CMD_OUTPUT);
     }
 
     #[cfg(unix)]
