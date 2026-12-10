@@ -24,6 +24,7 @@ use crate::cameras::{self, Kind};
 use crate::setup::{SIZES, UHD};
 use crate::shared::{Fast, Link, Packet, Shared};
 
+const REPLACED: u16 = 4000;
 const MAX_CONNECTIONS: usize = 16;
 const MAX_CONNECTIONS_PER_IP: usize = 4;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -40,13 +41,6 @@ impl End {
         match self {
             End::Replaced => "replaced",
             End::Unpaired => "unpaired",
-        }
-    }
-
-    fn close_code(self) -> u16 {
-        match self {
-            End::Replaced => 4000,
-            End::Unpaired => 4001,
         }
     }
 }
@@ -626,7 +620,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         if self.link == Link::Cable
-            && self.active()
+            && self.shared.is_active(self.id)
             && self.shared.size() == UHD
             && !self.shared.fast_wanted()
         {
@@ -660,12 +654,13 @@ async fn session(mut socket: WebSocket, app: App, generation: u64) {
             }
         }
         if let Some(end) = session.end() {
+            // Pages older than `unpaired` still stop the camera on the takeover close.
             if end == End::Unpaired {
                 let _ = socket.send(Message::Text(end.text().into())).await;
             }
             let close = CloseFrame {
-                code: end.close_code(),
-                reason: end.text().into(),
+                code: REPLACED,
+                reason: End::Replaced.text().into(),
             };
             let _ = socket.send(Message::Close(Some(close))).await;
             return;
@@ -1075,7 +1070,12 @@ mod tests {
             let addr = handle.listening().await.unwrap();
 
             let mut paired = open_socket(addr, old).await.unwrap();
+            shared.want_fast(true);
             shared.replace_token(new.into());
+            assert!(
+                !shared.fast_wanted(),
+                "the USB camera of the old phone stops"
+            );
 
             let ended = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
@@ -1088,7 +1088,7 @@ mod tests {
             .await
             .expect("the paired phone was told it was unpaired");
             assert_eq!(ended.0, 8, "a close frame follows the text");
-            assert_eq!(u16::from_be_bytes([ended.1[0], ended.1[1]]), 4001);
+            assert_eq!(u16::from_be_bytes([ended.1[0], ended.1[1]]), 4000);
 
             let refused = open_socket(addr, old).await.unwrap_err();
             assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");

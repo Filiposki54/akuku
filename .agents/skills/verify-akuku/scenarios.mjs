@@ -267,8 +267,7 @@ await check('contract/pairing-reset', async () => {
   await page.computerSays('unpaired');
   const s = await page.state();
   const stopped = await page.tab.eval(`stream === null`);
-  await sleep(3_000);
-  const later = await page.state();
+  const later = await page.until((x) => x.live || !/Pairing was reset/.test(x.status), 3_000);
   const idle = await page.tab.eval(`ws === null`);
   await snap(page, 'unpaired');
   return [/Pairing was reset/.test(s.status) && stopped && idle && later.status === s.status,

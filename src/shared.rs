@@ -248,9 +248,12 @@ impl Shared {
     }
 
     pub fn replace_token(&self, token: String) {
-        let mut pairing = self.pairing.lock().unwrap();
-        pairing.token = token;
-        pairing.generation += 1;
+        {
+            let mut pairing = self.pairing.lock().unwrap();
+            pairing.token = token;
+            pairing.generation += 1;
+        }
+        self.want_fast(false);
     }
 
     pub fn wifi_url(&self) -> Option<String> {

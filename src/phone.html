@@ -859,7 +859,10 @@ function connect() {
       stopCamera();
       stopMic();
       DirectSocket.broken = true;
-      $('#takeover').hidden = true;
+      fast = 'unknown';
+      direct = null;
+      for (const id of ['#takeover', '#dim', '#sheet']) $(id).hidden = true;
+      updateControls();
       status('Pairing was reset on the computer. Scan the new QR code there.', 'warn');
       return;
     }

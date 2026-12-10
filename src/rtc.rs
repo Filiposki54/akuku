@@ -10,7 +10,7 @@ use str0m::ice::{IceCreds, StunMessage, TransId};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 
-use crate::server::{Session, Token};
+use crate::server::{End, Session, Token};
 use crate::shared::{Link, PageLink, Shared};
 
 const MAX_MESSAGE: u32 = 256 * 1024;
@@ -473,7 +473,10 @@ impl Client {
             match state {
                 Some(Ok(texts)) => texts.iter().for_each(|t| self.send(t)),
                 Some(Err(end)) if self.closing.is_none() => {
-                    self.send(end.text());
+                    if end == End::Unpaired {
+                        self.send(end.text());
+                    }
+                    self.send(End::Replaced.text());
                     self.closing = Some(Instant::now());
                 }
                 _ => {}

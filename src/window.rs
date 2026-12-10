@@ -1686,7 +1686,7 @@ impl App {
         match PairingCode::reset() {
             Ok(token) => {
                 self.shared.replace_token(token);
-                self.sync_codes();
+                self.refresh();
                 if self.visible {
                     if let Some((window, _)) = &self.window {
                         window.focus_window();

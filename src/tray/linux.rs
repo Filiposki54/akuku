@@ -65,6 +65,7 @@ impl ksni::Tray for Item {
                 ..Default::default()
             }
             .into(),
+            MenuItem::Separator,
             StandardItem {
                 label: RESET_LABEL.into(),
                 activate: Box::new(|item: &mut Self| item.sender.send(Command::ResetPairing)),
