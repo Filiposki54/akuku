@@ -194,9 +194,12 @@ takeover-session ;; cargo:replaced_session_becomes_inactive ;; src/server.rs: se
 origin-any-host ;; cargo:origin_check ;; src/server.rs: Self::is_ip_authority(origin_authority) && origin_authority ==> origin_authority
 replay-guard ;; cargo:replay_guard_rejects_duplicate_trans_id ;; src/rtc.rs: self.seen.iter().any(|&(existing, _)| existing == id) || self.seen.len() >= MAX_REPLAY_IDS ==> self.seen.len() >= MAX_REPLAY_IDS
 hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10, 2..=14] ==> [172, 20, 10, 2..=15]
-semver-pre ;; cargo:compares_by_semver_precedence ;; src/update.rs: .then_with(|| Self::compare_pre(&self.pre, &other.pre)) ==> .then_with(|| Ordering::Equal)
+version-order ;; cargo:compares_release_versions ;; src/update.rs: Version(number()?, number()?, number()?) ==> { let (a, b, c) = (number()?, number()?, number()?); Version(a, c, b) }
 tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
 yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: Pixel::YUYV422 ==> Pixel::UYVY422
+jpeg-any-width ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: && frame.width() as usize <= MAX_FRAME_DIM ==> && true
+jpeg-any-pixels ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: options.set("max_pixels", ==> options.set("max_pixels_unused",
+output-not-drained ;; cargo:run_output_caps_output_and_lets_the_command_finish ;; src/tools.rs: let _ = io::copy(&mut reader, &mut io::sink()); ==> ;
 LIST
 )
 
