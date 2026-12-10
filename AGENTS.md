@@ -2,7 +2,16 @@
 
 Akuku makes a phone into a webcam. `src/` is the Rust desktop app. `src/phone.html` is the phone page, which GitHub Pages serves after a merge to `main`. `site/` is the install page. `packaging/` builds the Linux and Windows packages.
 
-Every change goes through a branch and a pull request. Opening a PR for work you were asked to do is pre-approved. Never push to `main`.
+Every change goes through a branch and a pull request, with one problem per PR. Opening a PR for work you were asked to do is pre-approved. Never push to `main`.
+
+## Surfaces
+
+Akuku has three frontend surfaces and three backend layers:
+
+- **Frontends:** phone page (`src/phone.html`, served to all users immediately on merge via GitHub Pages), desktop window and tray (`src/window.rs`, `src/draw.rs`, `src/tray/`), and the install page (`site/`).
+- **Backends:** pairing, network and security (`src/server.rs`, `src/rtc.rs`, `src/crypto.rs`, `src/adb.rs`, `src/fast.rs`, `src/iphone.rs`, `src/shared.rs`, `src/tools.rs`), video/audio and virtual camera (`src/output.rs`, `src/cameras.rs`, `src/sink/`, `src/audio.rs`, `camera/`), and packaging/updates (`packaging/`, `src/setup.rs`, `src/update.rs`).
+
+Before opening a PR, check every surface your change can reach: Linux (`v4l2loopback`), localized Windows (DirectShow/Media Foundation, non-English device names, elevation), macOS, Android Chrome, iPhone Safari/Hotspot, Wi-Fi/USB/cable, compatibility between new `src/phone.html` and the latest released Akuku, and clean install/upgrade without killing a foreign `adb`. List any surface you could not test locally under `Not verified` in the PR.
 
 The maintainer asks for features through an engineering bot. GitHub issues are for bug reports from other people and from tester bots.
 
@@ -27,17 +36,30 @@ cargo clippy --release --locked --all-targets -- -D warnings
 
 The last command starts Akuku, opens the phone page from your working tree on a web origin, trusts the computer, streams with a fake camera, then stops and restarts Akuku and checks every page state at 360 and 412 px. The `verify-akuku` skill describes it and the per-feature recipes. Put its `result.txt` and `phone.txt` lines and its screenshots in the PR. When the maintainer's Akuku owns port 8443, run it in a network namespace as the skill shows; never stop that Akuku.
 
-`.agents/skills/verify-akuku/features.json` lists every user-visible feature and its checks. A PR that adds a user-visible feature adds its entry and a scenario in the same PR. A fixed bug adds a check that fails before the fix, and removing a feature means deleting its entry. Every new check gets a mutation that turns it red (`verify.sh mutate`) and a row in `docs/testing.md`. A check that stays green under its mutation is fixed or deleted, never kept. A step that could not run is reported as `SKIP`, never as `PASS`. The `phone-e2e` workflow fails when a feature has no passing check. It runs this commit's phone page with this commit's Akuku and with the latest release, because Pages publishes the page to every user at once.
+`.agents/skills/verify-akuku/features.json` lists every user-visible feature and its checks. A PR that adds a user-visible feature adds its entry and a scenario in the same PR, and removing a feature deletes its entry.
+
+Proof is not automatically a permanent test:
+
+- **Every bug fix needs a before/after proof** in the PR (fails before the fix, passes after).
+- **Backend changes** (pairing, TLS, WebRTC, origin/replay, virtual camera, installer, persistence) keep focused permanent tests. Every permanent Rust or phone test gets a mutation that turns it red (`verify.sh mutate`) and a row in `docs/testing.md`; CI camera/package jobs follow `docs/testing.md`.
+- **Frontend/UI changes** are verified by running the real surface and attaching cropped before/after screenshots. New user-visible features get a `features.json` scenario, while cosmetic or layout tweaks do not need brittle unit tests.
+- **Narrow or type-guaranteed fixes** may keep zero permanent tests (`Tests kept: none` in the PR body with a short reason). Do not test what Rust's types already guarantee or test your own mocks.
+- **No blind sleeps** (`sleep`, `Start-Sleep`) in new tests; wait on the actual state or event.
+- **Re-verify after review edits:** the tested commit SHA must match the final pushed commit SHA.
+
+A check that stays green under its mutation is fixed or deleted, never kept. A step that could not run is reported as `SKIP`, never as `PASS`. The `phone-e2e` workflow fails when a feature has no passing check. It runs this commit's phone page with this commit's Akuku and with the latest release, because Pages publishes the page to every user at once.
 
 GitHub Actions builds Linux, macOS and Windows on every PR. If a check fails for a reason unrelated to the change (for example the Arch image), rerun it once and note the flake in the PR.
 
 ## Code style
 
-Prefer a struct with associated functions (`Name::function`) to a group of module-level helper functions. Put related functions on the type they work on.
+- Prefer a struct with associated functions (`Name::function`) to a group of module-level helper functions. Put related functions on the type they work on.
+- Prefer the simplest design that solves the problem. Do not add speculative abstractions, unused knobs or extra tests "just in case".
 
 ## Pull requests
 
-- Before you open the PR, get a review from an AI provider other than the one that wrote the change. For pairing, TLS or WebRTC changes, get three reviews from three providers. Put each reviewer's provider and model, score and one-line summary in the PR description.
+- Fill in `.github/pull_request_template.md` completely, including the final tested SHA and any unverified blind spots.
+- Before you open the PR, get a review from an AI provider other than the one that wrote the change, using `.agents/review-checklist.md`. For pairing, TLS or WebRTC changes, get three reviews from three providers. Put each reviewer's provider and model, score and one-line summary in the PR description.
 - Crop proof screenshots to the Akuku window and the phone page. Host them in the PR body. Do not commit them.
 - After a merge that changes `src/phone.html`, wait for that commit's `pages` run to succeed before you ask the maintainer to test with their phone. Remind them to hard-reload the page.
 
