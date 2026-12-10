@@ -5,6 +5,8 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- Phone page: Settings has "Forget this computer". It removes the pairing code from the address and
+  history and the computer from the trusted list, and returns to "Scan the QR code".
 - Windows: Akuku supports Windows 11 only. On Windows 10 the installer stops with "Akuku needs
   Windows 11." CI no longer runs the camera tests on the Windows 10 camera stack.
 - Phone page: when Akuku stops, the page says "Connection lost, reconnecting…" within about 3 s. Before,
