@@ -277,7 +277,8 @@ await check('forget', async () => {
     const s = await p.until((x) => /No pairing code/.test(x.status), 5_000);
     const hash = () => p.tab.eval(`location.hash`);
     const afterTrusted = await trusted();
-    const socket = await p.tab.eval(`ws === null && token === null`);
+    const socket = await p.tab.eval(`ws === null && token === null && stream === null`);
+    await p.until((x) => x.clean, 5_000);
     const walk = (direction) => p.tab.eval(`new Promise((r) => {
       const t = setTimeout(() => r('no popstate'), 3000);
       addEventListener('popstate', () => { clearTimeout(t); r(location.hash); }, {once: true});
@@ -294,10 +295,12 @@ await check('forget', async () => {
     const ok = beforeTrusted && !afterTrusted && socket && /No pairing code/.test(s.status) && left === '' && back === ''
       && /No pairing code/.test(reloaded.status) && reloadedHash === '' && again.trust;
     const address = (h) => (h === '' ? 'clean' : h.startsWith('#') ? 'code still in the address' : h);
-    return [ok, `trusted before: ${beforeTrusted}, after: ${afterTrusted}; "${s.status}"; socket and code dropped: ${socket}; `
+    return [ok, `trusted before: ${beforeTrusted}, after: ${afterTrusted}; "${s.status}"; socket, code and camera dropped: ${socket}; `
       + `forward: ${address(left)}, back: ${address(back)}, reload: "${reloaded.status}", address ${address(reloadedHash)}; the link again: ${again.trust ? 'trust screen' : again.status}`];
   } finally {
     await p.tab.close();
+    await page.click('#takeover').catch(() => {});
+    await page.until((x) => x.live, 25_000);
   }
 });
 page.tab.detach();

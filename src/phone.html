@@ -374,7 +374,7 @@ function stopCamera() {
 }
 
 async function startCamera() {
-  if (awaitingTrust || DirectSocket.broken) return;
+  if (!token || awaitingTrust || DirectSocket.broken) return;
   $('#start').hidden = true;
   if (!navigator.mediaDevices?.getUserMedia) {
     status('This page needs a secure address. Open the full link from the QR code.', 'warn');
@@ -394,6 +394,7 @@ async function startCamera() {
       catch (e) { if (e.name === 'NotAllowedError' || e.name === 'NotReadableError' || v === attempts.at(-1)) throw e; }
     }
   } catch (e) {
+    if (gen !== generation) return;
     const hints = {
       NotAllowedError: 'Allow this page to use the camera, then tap “Turn camera on”.',
       NotReadableError: BUSY,
@@ -611,7 +612,7 @@ function updateMic() {
 
 async function syncMic() {
   updateMic();
-  if (awaitingTrust || DirectSocket.broken) return stopMic();
+  if (!token || awaitingTrust || DirectSocket.broken) return stopMic();
   sendText('mic:' + (micWanted ? 1 : 0));
   const browserMic = micWanted && fast !== 'on' && fast !== 'starting';
   if (!browserMic) return stopMic();
@@ -619,7 +620,7 @@ async function syncMic() {
   try {
     const s = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, sampleRate: 48000,
       echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
-    if (!micWanted || micStream || awaitingTrust || DirectSocket.broken || fast === 'on' || fast === 'starting') { s.getTracks().forEach(t => t.stop()); return; }
+    if (!token || !micWanted || micStream || awaitingTrust || DirectSocket.broken || fast === 'on' || fast === 'starting') { s.getTracks().forEach(t => t.stop()); return; }
     micStream = s;
     micCtx = new AudioContext({sampleRate: 48000});
     const workletUrl = URL.createObjectURL(new Blob([CAPTURE], {type: 'text/javascript'}));
@@ -628,6 +629,7 @@ async function syncMic() {
     } finally {
       URL.revokeObjectURL(workletUrl);
     }
+    if (micStream !== s) return;
     micNode = new AudioWorkletNode(micCtx, 'capture');
     micNode.port.onmessage = ({data}) => {
       if (ws?.readyState !== 1 || ws.bufferedAmount > 65536) return;
@@ -851,6 +853,7 @@ function connect() {
   sock.heard = performance.now();
   sock.binaryType = 'arraybuffer';
   sock.onopen = () => {
+    if (ws !== sock) return;
     opened = true; needKey = true; sock.heard = performance.now();
     if (stream) status('Live on your computer', 'ok');
     sendInfo();
@@ -859,6 +862,7 @@ function connect() {
     if (leavingFast) sendText('mode:30');
   };
   sock.onmessage = ({data}) => {
+    if (ws !== sock) return;
     sock.heard = performance.now();
     if (data === 'k') { inflight = Math.max(0, inflight - 1); return; }
     if (data === 'key') { needKey = true; return; }
@@ -953,7 +957,7 @@ $('#m30').onclick = () => {
 function openSheet(only = '') {
   $('#sheet').dataset.only = only;
   $('#sheetTitle').textContent = only ? 'Lens' : 'Settings';
-  if ($('#sheet').hidden) history.pushState({sheet: true}, '');
+  if ($('#sheet').hidden && !history.state?.sheet) history.pushState({sheet: true}, '');
   $('#sheet').hidden = false;
 }
 function closeSheet() {
@@ -966,7 +970,7 @@ class Forget {
   static computer() {
     const print = DirectSocket.fingerprint(new URLSearchParams(location.hash.slice(1)).get('f') || '');
     if (print) DirectSocket.untrust(print);
-    Forget.clearAddress();
+    if (fast === 'on' || fast === 'starting') sendText('mode:30');
     token = null;
     clearTimeout(retry);
     const sock = ws;
@@ -974,20 +978,25 @@ class Forget {
     sock?.close();
     stopCamera();
     stopMic();
+    wakeLock?.release().catch(() => {});
+    fast = 'unknown';
+    direct = null;
+    leavingFast = false;
     awaitingTrust = false;
     pendingTrust = null;
-    $('#trust').hidden = true;
-    $('#forget').hidden = true;
+    for (const id of ['#trust', '#start', '#forget']) $(id).hidden = true;
+    updateControls();
+    Forget.clearAddress();
     connect();
   }
 
   static clearAddress() {
-    const clean = location.pathname + location.search;
+    const scrub = () => { try { history.replaceState(null, '', location.pathname + location.search); } catch {} };
+    const sheet = history.state?.sheet;
     $('#sheet').hidden = true;
-    history.replaceState(history.state, '', clean);
-    if (!history.state?.sheet) return;
-    addEventListener('popstate', () => history.replaceState(null, '', clean), {once: true});
-    history.back();
+    scrub();
+    addEventListener('popstate', scrub);
+    if (sheet) history.back();
   }
 }
 $('#forget').hidden = !token;
@@ -1025,7 +1034,7 @@ $('#mic').onclick = () => {
 $('#dimBtn').onclick = () => { $('#dim').hidden = false; };
 $('#dim').onclick = () => { $('#dim').hidden = true; };
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') keepAwake();
+  if (document.visibilityState === 'visible' && token) keepAwake();
 });
 
 updateControls();

@@ -12,6 +12,7 @@ const STATE = `(() => {
     trust: shown('#trust'), takeover: shown('#takeover'), start: shown('#start'),
     lens: q('#lensName')?.textContent ?? '', track: typeof stream !== 'undefined' ? stream?.getVideoTracks()[0]?.id ?? '' : '',
     marked: typeof reloadMarker !== 'undefined',
+    clean: location.hash === '' && !history.state?.sheet,
     live: status === 'Live on your computer' && fps > 0,
     text: (document.body?.innerText ?? '').replace(/\\s*\\n\\s*/g, ' | '),
   };
