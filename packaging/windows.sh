@@ -45,6 +45,10 @@ cp "$BIN/akuku_camera.dll" "$D/akuku-camera.dll"
 cp "$BIN32/akuku_camera.dll" "$D/akuku-camera32.dll"
 for f in avcodec-63 avutil-61 swresample-7; do cp "${SC[0]}$f.dll" "$D/"; done
 cp "${FF[0]}bin/swscale-10.dll" "${SC[0]}scrcpy-server" "$D/"
+# The USB cable runs adb, and Akuku asks scrcpy.exe which server version it ships. Windows finds
+# programs next to akuku.exe first, so these work without scrcpy in PATH. scrcpy.exe loads the
+# other DLLs, and the FFmpeg ones above.
+for f in adb.exe AdbWinApi.dll AdbWinUsbApi.dll scrcpy.exe SDL3.dll avformat-63.dll libusb-1.0.dll; do cp "${SC[0]}$f" "$D/"; done
 cp LICENSE THIRD-PARTY.md packaging/READ-ME-FIRST.txt "$D/"
 # The installer, the shortcuts and the uninstall entry take their icon from akuku.ico.
 cp assets/brand/akuku.ico "$D/"

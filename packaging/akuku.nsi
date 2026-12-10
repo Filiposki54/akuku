@@ -33,6 +33,15 @@ VIAddVersionKey LegalCopyright "Filiposki54, MIT license"
   WriteRegStr HKCU "${CAMERA_INSTANCE}" CLSID "${CAMERA_CLSID}"
 !macroend
 
+; The adb server that Akuku started keeps running after Akuku quits and holds adb.exe and its DLLs
+; open, so an update could not replace them and the uninstaller could not delete them.
+!macro StopAdb
+  ${If} ${FileExists} "$INSTDIR\adb.exe"
+    nsExec::Exec '"$INSTDIR\adb.exe" kill-server'
+    Pop $0
+  ${EndIf}
+!macroend
+
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
@@ -41,6 +50,7 @@ Section
   SetOutPath "$INSTDIR"
   nsExec::Exec '"$SYSDIR\taskkill.exe" /IM akuku.exe /F'
   Pop $0
+  !insertmacro StopAdb
   Sleep 300
   Delete "$INSTDIR\*.old"
   System::Call 'kernel32::GetTickCount()i.r0'
@@ -107,6 +117,7 @@ Section Uninstall
   SetOutPath "$INSTDIR"
   nsExec::Exec '"$SYSDIR\taskkill.exe" /IM akuku.exe /F'
   Pop $0
+  !insertmacro StopAdb
   Sleep 300
   SetOutPath "$TEMP"
   Delete "$SMPROGRAMS\Akuku.lnk"
