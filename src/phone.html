@@ -305,7 +305,10 @@ function updateControls() {
   $('#lensName').textContent = current?.label || '';
   const uhd = lenses.some(l => l.uhd);
   $('#r2160').disabled = !cable && !(usbReady && uhd);
-  $('#r2160').title = cable ? '' : !usbReady ? 'Needs a USB cable and USB debugging' : uhd ? '' : 'This phone does not offer 4K';
+  // 4K and the 60 fps mode do not go together: choosing 4K there switches to 30 fps, so the button says so.
+  const thirtyAt4k = fastSixty && !$('#r2160').disabled;
+  $('#r2160 small').textContent = thirtyAt4k ? '30 fps' : 'USB';
+  $('#r2160').title = thirtyAt4k ? 'Choosing 4K switches to 30 fps' : cable ? '' : !usbReady ? 'Needs a USB cable and USB debugging' : uhd ? '' : 'This phone does not offer 4K';
   $('.note').hidden = cable;
   $('#fastInfo').hidden = !fastMode;
   $('#fastTitle').textContent = sixty ? '60 fps mode'
