@@ -687,7 +687,12 @@ mod tests {
         let mut decoder = Decoder::new(ffmpeg::codec::Id::MJPEG, false).unwrap();
         assert!(decoder.decode(b"not a jpeg").is_err(), "garbage rejected");
 
-        let frame = decoder.decode(&jpeg(16, 8)).unwrap().expect("16x8 decodes");
+        let small = jpeg(16, 8);
+        assert!(
+            decoder.decode(&small[..small.len() / 2]).is_err(),
+            "truncated JPEG is an error"
+        );
+        let frame = decoder.decode(&small).unwrap().expect("16x8 decodes");
         assert_eq!((frame.width(), frame.height()), (16, 8));
 
         let wide = jpeg(MAX_FRAME_DIM as u32 + 2, 8);
