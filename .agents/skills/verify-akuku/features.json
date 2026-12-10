@@ -30,7 +30,7 @@
     {"id": "usb.60fps-4k-rules", "what": "60 fps and 4K buttons only when the USB phone or iPhone cable offers them; 60 fps mode locks the quality", "bugs": ["#2", "#7", "#34"],
      "checks": ["e2e/contract/usb-60fps-waits-for-lenses", "e2e/contract/cable-unlocks-4k-60", "cargo/src/server.rs::direct_updates_native_60fps", "cargo/src/server.rs::iphone_cable_offers_4k_and_wifi_does_not"]},
     {"id": "usb.android", "what": "Android over USB with adb and scrcpy: port forward, lens list, 60 fps. A real phone is still needed for the full path",
-     "checks": ["cargo/src/fast.rs::forward_parse_port_validates_output", "cargo/src/cameras.rs::oneplus_9_pro", "cargo/src/cameras.rs::rejects_unsafe_camera_ids_without_corrupting_previous_camera", "cargo/src/tools.rs::safe_token_whitelist"]},
+     "checks": ["cargo/src/fast.rs::forward_parse_port_validates_output", "cargo/src/cameras.rs::oneplus_9_pro", "cargo/src/cameras.rs::rejects_unsafe_camera_ids_without_corrupting_previous_camera", "cargo/src/tools.rs::safe_token_whitelist", "cargo/src/tools.rs::run_output_caps_output_and_lets_the_command_finish"]},
     {"id": "usb.iphone-hotspot", "what": "iPhone over the cable through Personal Hotspot", "bugs": ["#33", "#34"],
      "checks": ["cargo/src/iphone.rs::only_hotspot_clients_count", "cargo/src/server.rs::iphone_cable_offers_4k_and_wifi_does_not"]},
     {"id": "window.idle", "what": "The window shows the QR code, the steps, the USB and iPhone alternatives",
