@@ -1,3 +1,4 @@
+#[cfg(any(target_os = "linux", all(test, unix)))]
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
@@ -28,7 +29,7 @@ pub struct Setup {
 struct StateDir;
 
 impl StateDir {
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", all(test, unix)))]
     fn resolve_linux(xdg: Option<&OsStr>, home: Option<&OsStr>) -> io::Result<PathBuf> {
         let valid_abs = |v: Option<&OsStr>| -> Option<PathBuf> {
             let v = v.filter(|s| !s.is_empty())?;
@@ -524,6 +525,8 @@ mod tests {
         }
     }
 
+    // The cases use Unix paths, which are not absolute on Windows.
+    #[cfg(unix)]
     #[test]
     fn state_dir_rejects_empty_env() {
         for (xdg, home, want) in [
