@@ -64,11 +64,15 @@ that name. The phone microphone needs PipeWire with `pactl`; the USB cable needs
 `scrcpy`.
 
 ```
-akuku [--size 1920x1080] [--no-window] [--no-usb] [--ip ADDRESS] [--device /dev/videoN]
+akuku [--size 1920x1080] [--no-window] [--no-usb] [--no-update-check] [--ip ADDRESS] [--device /dev/videoN]
 ```
 
-`--no-window` and `--device` exist on Linux only; on Windows the options are `--size`, `--ip` and
-`--no-usb`. `-h`/`--help` and `-V`/`--version` work on every platform.
+`--no-window` and `--device` exist on Linux only; on Windows the options are `--size`, `--ip`,
+`--no-usb` and `--no-update-check`. `-h`/`--help` and `-V`/`--version` work on every platform.
+
+On startup Akuku checks for a newer release with one request to github.com (no account and no data
+about the computer) and says so when there is one. `--no-update-check`, or `AKUKU_NO_UPDATE_CHECK=1`,
+turns the check off.
 
 `F` or `F11` toggles full screen. On Linux and Windows Akuku also adds a tray icon: click it, or
 choose *Show / Hide Window*, to hide the preview during a call while the camera keeps running, and
