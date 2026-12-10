@@ -14,5 +14,5 @@ It adds a camera named "Akuku" that you pick in your call.
 The phone connects to the computer directly; the video is not sent to any server.
 Opening the phone page needs internet access.
 
-Optional USB cable: download scrcpy for Windows from
-https://github.com/Genymobile/scrcpy/releases and copy its files into this folder.
+Optional USB cable: turn on USB debugging on the phone and plug it in.
+The adb and scrcpy files it needs are already in this folder.

@@ -32,7 +32,7 @@ and allow the camera.
 | Webcam in Discord, Meet, OBS | ✅ built in | ✅ built in (registered by the installer: DirectShow for 64-bit and 32-bit apps, Media Foundation for the Camera app) | untested (no built-in camera yet) |
 | Phone as a microphone | ✅ | — | — |
 | Wi-Fi, no cable | ✅ | ✅ (tested with a simulated phone) | untested |
-| USB cable, 60 fps and 4K (Android) | ✅ | needs adb + scrcpy, untested | untested |
+| USB cable, 60 fps and 4K (Android) | ✅ | adb and scrcpy come with the installer, untested with a phone | untested |
 | USB cable, iPhone (Personal Hotspot), up to 4K and 60 fps | simulated, untested with a real iPhone | untested | untested |
 
 Developed and tested with Chrome on Android. Other phones and browsers may work but are untested.

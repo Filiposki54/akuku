@@ -41,6 +41,19 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; The adb server that Akuku started keeps running after Akuku quits and holds adb.exe and its DLLs
+; open, so an update could not replace them and the uninstaller could not delete them.
+; Only the adb.exe in this folder is stopped: `adb kill-server` would also stop the adb server of
+; another tool, such as Android Studio. The folder goes in through the environment, so a quote in
+; the user name cannot break the command.
+!macro StopAdb
+  ${If} ${FileExists} "$INSTDIR\adb.exe"
+    System::Call 'kernel32::SetEnvironmentVariable(t "AKUKU_DIR", t "$INSTDIR")'
+    nsExec::Exec /TIMEOUT=15000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-Process adb -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq (Join-Path $$env:AKUKU_DIR 'adb.exe') } | ForEach-Object { $$_.Kill(); $$_.WaitForExit(5000) | Out-Null }"`
+    Pop $0
+  ${EndIf}
+!macroend
+
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
@@ -49,6 +62,7 @@ Section
   SetOutPath "$INSTDIR"
   nsExec::Exec '"$SYSDIR\taskkill.exe" /IM akuku.exe /F'
   Pop $0
+  !insertmacro StopAdb
   Sleep 300
   Delete "$INSTDIR\*.old"
   System::Call 'kernel32::GetTickCount()i.r0'
@@ -115,6 +129,7 @@ Section Uninstall
   SetOutPath "$INSTDIR"
   nsExec::Exec '"$SYSDIR\taskkill.exe" /IM akuku.exe /F'
   Pop $0
+  !insertmacro StopAdb
   Sleep 300
   SetOutPath "$TEMP"
   Delete "$SMPROGRAMS\Akuku.lnk"

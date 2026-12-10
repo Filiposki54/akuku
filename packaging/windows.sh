@@ -18,10 +18,14 @@ fetch ffmpeg.zip e907b01fa4783913151237e37df2a10fa97d99a1598a021bf59d4ae62ffed4c
   https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-shared-9.0.zip
 fetch scrcpy.zip b12a2c4ee8be317422451fc7dcf8ee20a71b5ea7ef9ad73ddd825a25316227a5 \
   https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-win64-v5.0.1.zip
+# adb with its NOTICE (the licenses of adb and the libraries built into it).
+fetch platform-tools.zip 45f4d63113e895ebde0c90f194099a4676b6ac653bd28d54314a9e022bbc1a99 \
+  https://dl.google.com/android/repository/platform-tools_r37.0.1-win.zip
 [ -d "$CACHE/mingw" ] || { mkdir "$CACHE/mingw"; tar -xJf "$CACHE/mingw.tar.xz" -C "$CACHE/mingw" --strip-components=1; }
 [ -d "$CACHE/ffmpeg" ] || unzip -q "$CACHE/ffmpeg.zip" -d "$CACHE/ffmpeg"
 [ -d "$CACHE/scrcpy" ] || unzip -q "$CACHE/scrcpy.zip" -d "$CACHE/scrcpy"
-FF=("$CACHE"/ffmpeg/*/) SC=("$CACHE"/scrcpy/*/)
+[ -d "$CACHE/platform-tools" ] || unzip -q "$CACHE/platform-tools.zip" -d "$CACHE/platform-tools"
+FF=("$CACHE"/ffmpeg/*/) SC=("$CACHE"/scrcpy/*/) PT=$CACHE/platform-tools/platform-tools/
 
 export PATH="$CACHE/mingw/bin:$PATH" FFMPEG_DIR="${FF[0]%/}"
 export LIBCLANG_PATH="${LIBCLANG_PATH:-/usr/lib}"
@@ -45,10 +49,16 @@ cp "$BIN/akuku_camera.dll" "$D/akuku-camera.dll"
 cp "$BIN32/akuku_camera.dll" "$D/akuku-camera32.dll"
 for f in avcodec-63 avutil-61 swresample-7; do cp "${SC[0]}$f.dll" "$D/"; done
 cp "${FF[0]}bin/swscale-10.dll" "${SC[0]}scrcpy-server" "$D/"
+# The USB cable runs adb, and Akuku asks scrcpy.exe which server version it ships. Windows finds
+# programs next to akuku.exe first, so these work without scrcpy in PATH. scrcpy.exe loads the
+# other DLLs, and the FFmpeg ones above.
+for f in adb.exe AdbWinApi.dll AdbWinUsbApi.dll; do cp "$PT$f" "$D/"; done
+for f in scrcpy.exe SDL3.dll avformat-63.dll libusb-1.0.dll; do cp "${SC[0]}$f" "$D/"; done
 cp LICENSE THIRD-PARTY.md packaging/READ-ME-FIRST.txt "$D/"
 # The installer, the shortcuts and the uninstall entry take their icon from akuku.ico.
 cp assets/brand/akuku.ico "$D/"
 cp packaging/texts/* assets/fonts/OFL-*.txt "$D/licenses/"
+cp "${PT}NOTICE.txt" "$D/licenses/android-platform-tools-NOTICE.txt"
 python3 packaging/licenses.py "$TARGET" > "$D/licenses/RUST-LIBRARIES.txt"
 # The 32-bit libunwind from llvm-mingw carries llvm-mingw's own build path, which on GitHub
 # runners sits under the same home folder. Any other path under $HOME is ours and fails the build.
