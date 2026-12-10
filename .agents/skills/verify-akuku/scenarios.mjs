@@ -242,6 +242,23 @@ await check('contract/h264-after-restart', async () => {
   const again = await page.tab.eval(`(async () => { jpegOnly = true; await startCamera(); return jpegOnly; })()`);
   return [again === false, `JPEG fallback after a camera restart: ${again}`];
 });
+await check('contract/4k-in-60fps-says-30fps', async () => {
+  // In the 60 fps mode the 4K button looked like any other choice, but 4K runs only at 30 fps.
+  await page.computerSays('usb:1');
+  await page.computerSays('lenses:main|m|1|Main|1');
+  await page.computerSays('direct:main,1');
+  await page.computerSays('fast:on');
+  const sixty = await prop('#r2160 small', 'textContent');
+  const enabled = !(await prop('#r2160', 'disabled'));
+  await page.computerSays('fast:off');
+  await page.computerSays('direct:');
+  const thirty = await prop('#r2160 small', 'textContent');
+  await page.computerSays('usb:0');
+  await page.computerSays('lenses:');
+  const back = await page.until((x) => x.live, 20_000).then(() => true, () => false);
+  return [sixty === '30 fps' && enabled && thirty === 'USB' && back,
+    `4K in 60 fps mode: "${sixty}" (enabled: ${enabled}), at 30 fps: "${thirty}", live again: ${back}`];
+});
 page.tab.detach();
 main.tab.detach();
 process.exit(failed ? 1 : 0);
