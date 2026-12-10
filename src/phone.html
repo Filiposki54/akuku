@@ -159,6 +159,7 @@ button:disabled{opacity:.38;cursor:default}
 #lens [aria-checked=true]::before{border-color:var(--ink);background:radial-gradient(var(--yellow) 45%,transparent 50%)}
 .note{margin:0;color:var(--dim);font-size:13px}
 #done{align-self:flex-end;padding:10px 22px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:500}
+#forget{align-self:flex-start;padding:10px 18px;border:1px solid var(--line);border-radius:999px;font-weight:500}
 #sheet[data-only=lens] .settings{display:none}
 
 #dim{position:fixed;inset:0;z-index:6;background:#000;display:grid;place-items:center;color:#3c4043;font-size:13px}
@@ -228,6 +229,7 @@ button:disabled{opacity:.38;cursor:default}
     </div>
     <div class="group"><span>Lens</span><div id="lens" role="radiogroup" aria-label="Lens"></div></div>
     <p class="note">Options marked USB need a cable and USB debugging.</p>
+    <button id="forget" class="settings" hidden>Forget this computer</button>
     <button id="done">Done</button>
   </section>
 </div>
@@ -235,7 +237,7 @@ button:disabled{opacity:.38;cursor:default}
 <script>
 let W = 1280, H = 720;
 const $ = s => document.querySelector(s);
-const token = new URLSearchParams(location.hash.slice(1)).get('t');
+let token = new URLSearchParams(location.hash.slice(1)).get('t');
 const video = $('video');
 let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generation = 0;
 let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
@@ -749,6 +751,14 @@ class DirectSocket {
     } catch {}
   }
 
+  static untrust(print) {
+    DirectSocket.sessionTrusted.delete(print);
+    try {
+      const prev = JSON.parse(localStorage.getItem('trustedFingerprints') || '[]');
+      localStorage.setItem('trustedFingerprints', JSON.stringify(Array.isArray(prev) ? prev.filter(x => x !== print) : []));
+    } catch {}
+  }
+
   static requiresConfirmation(print, parsed) {
     if (!parsed || !print) return false;
     if (location.protocol === 'file:') return false;
@@ -952,6 +962,38 @@ function closeSheet() {
   if (history.state?.sheet) history.back();
 }
 addEventListener('popstate', () => { $('#sheet').hidden = true; });
+class Forget {
+  static computer() {
+    const print = DirectSocket.fingerprint(new URLSearchParams(location.hash.slice(1)).get('f') || '');
+    if (print) DirectSocket.untrust(print);
+    Forget.clearAddress();
+    token = null;
+    clearTimeout(retry);
+    const sock = ws;
+    ws = null;
+    sock?.close();
+    stopCamera();
+    stopMic();
+    awaitingTrust = false;
+    pendingTrust = null;
+    $('#trust').hidden = true;
+    $('#forget').hidden = true;
+    connect();
+  }
+
+  static clearAddress() {
+    const clean = location.pathname + location.search;
+    $('#sheet').hidden = true;
+    history.replaceState(history.state, '', clean);
+    if (!history.state?.sheet) return;
+    addEventListener('popstate', () => history.replaceState(null, '', clean), {once: true});
+    history.back();
+  }
+}
+$('#forget').hidden = !token;
+$('#forget').onclick = () => {
+  if (confirm('Forget this computer? To connect again, scan its QR code.')) Forget.computer();
+};
 $('#done').onclick = closeSheet;
 $('#lensBtn').onclick = () => openSheet('lens');
 $('#settingsBtn').onclick = () => openSheet();

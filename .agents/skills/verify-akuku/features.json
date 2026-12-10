@@ -17,6 +17,8 @@
      "checks": ["e2e/takeover", "cargo/src/server.rs::replaced_session_becomes_inactive"]},
     {"id": "phone.broken-link", "what": "A broken or missing pairing link says what to do", "bugs": ["#4", "#9"],
      "checks": ["e2e/broken-link", "e2e/no-token"]},
+    {"id": "phone.forget", "what": "Settings: Forget this computer removes the pairing code and the trust from this phone; scanning the QR code pairs it again",
+     "checks": ["e2e/forget"]},
     {"id": "phone.quality", "what": "Settings: 720p and 1080p change the computer's picture size", "bugs": ["#3", "#8"],
      "checks": ["e2e/quality", "e2e/contract/sizebusy-keeps-newer-status"]},
     {"id": "phone.lens", "what": "Lens: switch to the front camera and back to the main one", "bugs": ["#1"],
