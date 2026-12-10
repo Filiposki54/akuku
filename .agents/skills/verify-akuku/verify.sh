@@ -206,6 +206,12 @@ orient-save-garbage ;; cargo:orient_roundtrips_through_a_given_state_dir ;; src/
 jpeg-any-width ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: && frame.width() as usize <= MAX_FRAME_DIM ==> && true
 jpeg-any-pixels ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: options.set("max_pixels", ==> options.set("max_pixels_unused",
 output-not-drained ;; cargo:run_output_caps_output_and_lets_the_command_finish ;; src/tools.rs: let _ = io::copy(&mut reader, &mut io::sink()); ==> ;
+dead-pause ;; pause ;; $('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1')); ==> $('#pause').onclick = () => {};
+pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return setPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
+pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.set_paused(on == "1"); ==> let _ = on;
+cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if cover.stamp().is_err() { ==> if true {
+cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: bgrz: vec![IDLE_COLOR; (width as usize) * (height as usize)], ==> bgrz: vec![0; (width as usize) * (height as usize)],
+cover-odd-origin ;; cargo:cover_fits_every_size_without_panicking ;; src/output.rs: let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1); ==> let (ox, oy) = ((w - side) / 2, (h - side) / 2);
 LIST
 )
 

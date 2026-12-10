@@ -379,6 +379,118 @@ fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<Vide
     }
 }
 
+/// What a paused stream shows instead of the phone: the idle slate with the Akuku app tile centred
+/// on it, built once per frame size and copied into the virtual camera and the preview window alike.
+struct Cover {
+    width: u32,
+    height: u32,
+    /// Where the tile's top-left corner went, even in both axes so YUYV macropixels stay aligned.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "only the cover tests read the origin")
+    )]
+    at: (u32, u32),
+    bgrz: Vec<u32>,
+    yuyv: Vec<u8>,
+    scale_bgrz: Scaler,
+    scale_yuyv: Scaler,
+}
+
+impl Cover {
+    fn new(width: u32, height: u32) -> Self {
+        let mut cover = Cover {
+            width,
+            height,
+            at: (0, 0),
+            bgrz: vec![IDLE_COLOR; (width as usize) * (height as usize)],
+            yuyv: vec![0; (width as usize) * (height as usize) * 2],
+            scale_bgrz: Scaler::default(),
+            scale_yuyv: Scaler::default(),
+        };
+        crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV);
+        if cover.stamp().is_err() {
+            // A half-stamped cover would show the tile in one output and the plain slate in the
+            // other, so a failure puts both back to the slate.
+            cover.bgrz.fill(IDLE_COLOR);
+            crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV);
+        }
+        cover
+    }
+
+    fn frame(&self) -> Frame {
+        Frame {
+            width: self.width,
+            height: self.height,
+            pixels: self.bgrz.clone(),
+        }
+    }
+
+    /// The app icon over the idle colour as straight RGBA, so its rounded corners keep the slate
+    /// behind them and the tile sits on the same background as the idle picture.
+    fn tile() -> Video {
+        let side = crate::window::AppIcon::SIDE;
+        let (r, g, b) = (
+            (IDLE_COLOR >> 16) as u8,
+            (IDLE_COLOR >> 8) as u8,
+            IDLE_COLOR as u8,
+        );
+        let mut tile = Video::new(Pixel::RGBA, side, side);
+        let stride = tile.stride(0);
+        let data = tile.data_mut(0);
+        for y in 0..side as usize {
+            for x in 0..side as usize {
+                let o = (y * side as usize + x) * 4;
+                let alpha = u32::from(crate::window::AppIcon::RGBA[o + 3]);
+                let over = |c: u8, bg: u8| {
+                    ((u32::from(c) * alpha + u32::from(bg) * (255 - alpha) + 127) / 255) as u8
+                };
+                let px = &mut data[y * stride + x * 4..][..4];
+                px[0] = over(crate::window::AppIcon::RGBA[o], r);
+                px[1] = over(crate::window::AppIcon::RGBA[o + 1], g);
+                px[2] = over(crate::window::AppIcon::RGBA[o + 2], b);
+                px[3] = 255;
+            }
+        }
+        tile
+    }
+
+    /// Stamps the tile centred over the idle slate. Any ffmpeg error leaves the plain idle fill in
+    /// place: a cover without the tile is still a cover.
+    fn stamp(&mut self) -> Result<(), ffmpeg::Error> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let side = ((w.min(h) / 3) & !1).max(2);
+        if side > w || side > h {
+            return Ok(());
+        }
+        let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1);
+        let tile = Self::tile();
+        let (scaled, _) = self
+            .scale_bgrz
+            .run(&tile, Pixel::BGRZ, side as u32, side as u32)?;
+        let stride = scaled.stride(0);
+        let data = scaled.data(0);
+        for y in 0..side {
+            let src = &data[y * stride..][..side * 4];
+            let row = &mut self.bgrz[(oy + y) * w + ox..][..side];
+            for (p, px) in row.iter_mut().zip(src.as_chunks::<4>().0) {
+                *p = u32::from_le_bytes(*px) & 0x00ff_ffff;
+            }
+        }
+        let (scaled, _) = self
+            .scale_yuyv
+            .run(&tile, Pixel::YUYV422, side as u32, side as u32)?;
+        let stride = scaled.stride(0);
+        let data = scaled.data(0);
+        for y in 0..side {
+            let src = &data[y * stride..][..side * 2];
+            let dst = &mut self.yuyv[((oy + y) * w + ox) * 2..][..side * 2];
+            dst.copy_from_slice(src);
+        }
+        self.at = (ox as u32, oy as u32);
+        Ok(())
+    }
+}
+
 struct YuyvOut<'a> {
     width: u32,
     height: u32,
@@ -521,6 +633,9 @@ struct VideoOut {
     frame: Option<Frame>,
     renderer: Renderer,
     sink: Sink,
+    cover: Cover,
+    paused: bool,
+    cover_at: Instant,
 }
 
 impl VideoOut {
@@ -540,6 +655,20 @@ impl VideoOut {
             frame: preview.then(|| Self::idle_frame(width, height)),
             renderer: Renderer::default(),
             sink: Sink::new(width, height, device),
+            cover: Cover::new(width, height),
+            paused: false,
+            cover_at: Instant::now(),
+        }
+    }
+
+    /// Puts the cover on the virtual camera and, while the preview window is up, in the window too,
+    /// the way the idle slate is shown.
+    fn show_cover(&mut self, shared: &Shared) {
+        if let Some(buf) = self.sink.yuyv_mut() {
+            buf.copy_from_slice(&self.cover.yuyv);
+        }
+        if self.frame.is_some() {
+            shared.set_frame(Some(Arc::new(self.cover.frame())));
         }
     }
 
@@ -554,6 +683,10 @@ impl VideoOut {
                 *frame = Self::idle_frame(self.width, self.height);
             }
             self.renderer = Renderer::default();
+            self.cover = Cover::new(self.width, self.height);
+            if self.paused {
+                self.show_cover(shared);
+            }
         }
     }
 }
@@ -594,36 +727,64 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sink.poll(&shared, notify_ref);
         out.sync_size(&shared);
 
+        // The phone only asks: the brake is here, and the cover goes out instead of the picture.
+        let paused = shared.paused();
+        let mut covered = false;
+        if paused && (paused != out.paused || out.cover_at.elapsed() >= IDLE_TICK) {
+            out.paused = true;
+            out.cover_at = Instant::now();
+            out.show_cover(&shared);
+            notify_ref();
+            covered = true;
+        }
+        if !paused && out.paused {
+            // A picture resized while it was hidden must not blend into the one from before.
+            out.paused = false;
+            out.renderer = Renderer::default();
+        }
+
         let changed = match slot.take(IDLE_TICK) {
             Some(Decoded {
                 frame: decoded,
                 blend,
             }) => {
-                let yuyv = out.sink.yuyv_mut().map(|buf| YuyvOut {
-                    width: out.width,
-                    height: out.height,
-                    buf,
-                });
-                match out
-                    .renderer
-                    .render(&decoded, blend.as_ref(), out.frame.as_mut(), yuyv)
-                {
-                    Ok(()) => true,
-                    Err(e) => {
-                        eprintln!("Could not scale the picture: {e}");
-                        false
+                if paused {
+                    // The phone is still sending, so the stream is not stale and the frame rate the
+                    // page shows stays true even though nothing of the picture is shown.
+                    last_frame = Some(Instant::now());
+                    fps_count += 1;
+                    false
+                } else {
+                    let yuyv = out.sink.yuyv_mut().map(|buf| YuyvOut {
+                        width: out.width,
+                        height: out.height,
+                        buf,
+                    });
+                    match out
+                        .renderer
+                        .render(&decoded, blend.as_ref(), out.frame.as_mut(), yuyv)
+                    {
+                        Ok(()) => true,
+                        Err(e) => {
+                            eprintln!("Could not scale the picture: {e}");
+                            false
+                        }
                     }
                 }
             }
             None => {
                 if last_frame.is_some_and(|t| t.elapsed() > STALE) {
                     last_frame = None;
-                    if let Some(frame) = &mut out.frame {
-                        frame.pixels.fill(IDLE_COLOR);
-                        shared.set_frame(None);
+                    // While paused the cover owns both outputs, so a phone that stops sending
+                    // must not blank it between two cover refreshes.
+                    if !out.paused {
+                        if let Some(frame) = &mut out.frame {
+                            frame.pixels.fill(IDLE_COLOR);
+                            shared.set_frame(None);
+                        }
+                        out.sink.fill_idle();
+                        out.renderer = Renderer::default();
                     }
-                    out.sink.fill_idle();
-                    out.renderer = Renderer::default();
                     shared.set_camera(None);
                     notify_ref();
                 }
@@ -648,7 +809,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             fps_count = 0;
             fps_since = Instant::now();
         }
-        if !changed && last_frame.is_some_and(|t| t.elapsed() < IDLE_TICK) {
+        if !changed && !covered && last_frame.is_some_and(|t| t.elapsed() < IDLE_TICK) {
             continue;
         }
         if shared.size() == (out.width, out.height) && out.sink.size() == (out.width, out.height) {
@@ -920,6 +1081,77 @@ mod tests {
                 yuyv[i].abs_diff(want) <= 1,
                 "idle lane {i}: got {}, want {want}",
                 yuyv[i]
+            );
+        }
+    }
+
+    #[test]
+    fn cover_keeps_the_idle_slate_in_the_corners() {
+        for (width, height) in [(320u32, 240u32), (641, 361)] {
+            let cover = Cover::new(width, height);
+            let (w, h) = (width as usize, height as usize);
+            assert_eq!(cover.bgrz.len(), w * h, "{width}x{height} bgrz length");
+            assert_eq!(cover.yuyv.len(), w * h * 2, "{width}x{height} yuyv length");
+            for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+                assert_eq!(
+                    cover.bgrz[y * w + x],
+                    IDLE_COLOR,
+                    "{width}x{height}: pixel {x},{y} is not the idle slate"
+                );
+            }
+            // A macropixel starts on an even pixel of its row, so the corners are the first and the
+            // last whole one.
+            let last = (w - 2) & !1;
+            for (x, y) in [(0, 0), (last, 0), (0, h - 1), (last, h - 1)] {
+                let at = (y * w + x) * 2;
+                assert_eq!(
+                    &cover.yuyv[at..at + 4],
+                    &crate::sink::IDLE_YUYV,
+                    "{width}x{height}: macropixel {x},{y} is not the idle slate"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cover_draws_the_tile_in_the_middle() {
+        for (width, height) in [(320u32, 240u32), (641, 361)] {
+            let cover = Cover::new(width, height);
+            let (w, h) = (width as usize, height as usize);
+            let middle = (h / 3..h * 2 / 3)
+                .flat_map(|y| cover.bgrz[y * w + w / 3..][..w / 3].iter())
+                .any(|&px| px != IDLE_COLOR);
+            assert!(middle, "{width}x{height}: the middle third holds no tile");
+            let ring = (0..w)
+                .flat_map(|x| [(x, 0), (x, h - 1)])
+                .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]))
+                .all(|(x, y)| cover.bgrz[y * w + x] == IDLE_COLOR);
+            assert!(ring, "{width}x{height}: the tile touches the border");
+        }
+    }
+
+    #[test]
+    fn cover_fits_every_size_without_panicking() {
+        for (width, height) in [
+            (2u32, 2u32),
+            (3, 5),
+            (5, 3),
+            (7, 2),
+            (641, 361),
+            (1280, 720),
+        ] {
+            let cover = Cover::new(width, height);
+            let (w, h) = (width as usize, height as usize);
+            assert_eq!(cover.bgrz.len(), w * h, "{width}x{height} bgrz length");
+            assert_eq!(cover.yuyv.len(), w * h * 2, "{width}x{height} yuyv length");
+            let (x, y) = cover.at;
+            assert!(
+                x.is_multiple_of(2) && y.is_multiple_of(2),
+                "{width}x{height}: the tile starts at the odd corner {x},{y}"
+            );
+            assert!(
+                (x as usize) < w && (y as usize) < h,
+                "{width}x{height}: the tile starts at {x},{y}, outside the frame"
             );
         }
     }

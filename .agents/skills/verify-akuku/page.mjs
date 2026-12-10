@@ -11,6 +11,7 @@ const STATE = `(() => {
     status, stats, fps, sub: q('#sub')?.textContent ?? '', kind: document.body?.dataset.state ?? '',
     trust: shown('#trust'), takeover: shown('#takeover'), start: shown('#start'),
     lens: q('#lensName')?.textContent ?? '', track: typeof stream !== 'undefined' ? stream?.getVideoTracks()[0]?.id ?? '' : '',
+    paused: document.body?.dataset.paused === 'true',
     live: status === 'Live on your computer' && fps > 0,
     text: (document.body?.innerText ?? '').replace(/\\s*\\n\\s*/g, ' | '),
   };
@@ -101,6 +102,28 @@ export class Page {
       s.textContent = '#trustText{filter:blur(6px)}';
       document.head.append(s);
       return true;
+    })()`);
+  }
+
+  // Records the text that crosses the data channel, so a check can tell a computer that answers a
+  // message from one that predates it, without asking the page about its own feature.
+  wire() {
+    return this.tab.eval(`(() => {
+      if (window.__verifyWire) return true;
+      const log = { sent: [], got: [] };
+      window.__verifyWire = log;
+      const send = ws.send.bind(ws);
+      ws.send = (data) => { if (typeof data === 'string') log.sent.push(data); return send(data); };
+      const onmessage = ws.onmessage;
+      ws.onmessage = (e) => { if (typeof e.data === 'string') log.got.push(e.data); return onmessage(e); };
+      return true;
+    })()`);
+  }
+
+  wireLog() {
+    return this.tab.eval(`(() => {
+      const w = window.__verifyWire || { sent: [], got: [] };
+      return { sent: w.sent.slice(), got: w.got.slice() };
     })()`);
   }
 
