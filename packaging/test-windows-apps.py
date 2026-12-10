@@ -215,7 +215,10 @@ class Browser:
 
     def open(self, url):
         if self.kind == "chrome":
-            args = [self.exe, "--headless=new", "--use-fake-ui-for-media-stream", f"--user-data-dir={self.profile}",
+            # In an elevated session Chrome starts a copy of itself without admin rights and
+            # exits, so close() could not stop that copy and it kept running.
+            # --do-not-de-elevate keeps it in this process.
+            args = [self.exe, "--headless=new", "--do-not-de-elevate", "--use-fake-ui-for-media-stream", f"--user-data-dir={self.profile}",
                     "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", url]
         else:
             prefs = "".join(f'user_pref("{k}", {json.dumps(v)});\n' for k, v in self.FIREFOX_PREFS.items())
