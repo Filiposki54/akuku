@@ -26,7 +26,7 @@
     {"id": "phone.dim", "what": "Dim blacks out the phone screen while the camera stays live",
      "checks": ["e2e/dim"]},
     {"id": "phone.h264", "what": "H.264 from the phone, back after a camera restart instead of staying on JPEG", "bugs": ["#4", "#9"],
-     "checks": ["e2e/contract/h264-after-restart"]},
+     "checks": ["e2e/contract/h264-after-restart", "cargo/src/output.rs::jpeg_decoder_keeps_frames_within_max_frame_dim"]},
     {"id": "usb.60fps-4k-rules", "what": "60 fps and 4K buttons only when the USB phone or iPhone cable offers them; 60 fps mode locks the quality", "bugs": ["#2", "#7", "#34"],
      "checks": ["e2e/contract/usb-60fps-waits-for-lenses", "e2e/contract/cable-unlocks-4k-60", "cargo/src/server.rs::direct_updates_native_60fps", "cargo/src/server.rs::iphone_cable_offers_4k_and_wifi_does_not"]},
     {"id": "usb.android", "what": "Android over USB with adb and scrcpy: port forward, lens list, 60 fps. A real phone is still needed for the full path",
