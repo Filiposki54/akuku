@@ -215,7 +215,10 @@ class Browser:
 
     def open(self, url):
         if self.kind == "chrome":
-            args = [self.exe, "--headless=new", "--use-fake-ui-for-media-stream", f"--user-data-dir={self.profile}",
+            # In an elevated session Chrome starts a copy of itself without admin rights and
+            # exits, so close() could not stop that copy and it kept running.
+            # --do-not-de-elevate keeps it in this process.
+            args = [self.exe, "--headless=new", "--do-not-de-elevate", "--use-fake-ui-for-media-stream", f"--user-data-dir={self.profile}",
                     "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", url]
         else:
             prefs = "".join(f'user_pref("{k}", {json.dumps(v)});\n' for k, v in self.FIREFOX_PREFS.items())
@@ -261,15 +264,19 @@ class Run:
 
     def browsers(self, kinds, expect, sizes, hold):
         browsers = [Browser(k, self.work) for k in kinds]
-        for b in browsers:
-            if not b.exe:
-                self.results.check(False, f"{b.kind}: not installed", f"{b.kind} missing")
-                return
-            print(f"{b.kind}: {b.version()}", flush=True)
-            b.open(self.server.url(b.kind, expect, sizes, hold))
-        got = self.server.wait(kinds, timeout=60 + len(sizes) * hold * 2)
-        for b in browsers:
-            b.close()
+        missing = [b for b in browsers if not b.exe]
+        for b in missing:
+            self.results.check(False, f"{b.kind}: not installed", f"{b.kind} missing")
+        if missing:
+            return
+        try:
+            for b in browsers:
+                print(f"{b.kind}: {b.version()}", flush=True)
+                b.open(self.server.url(b.kind, expect, sizes, hold))
+            got = self.server.wait(kinds, timeout=60 + len(sizes) * hold * 2)
+        finally:
+            for b in browsers:
+                b.close()
         for kind, result in got.items():
             if result is None:
                 self.results.check(False, f"{kind} ({expect}): no result", f"{kind} gave no result")
