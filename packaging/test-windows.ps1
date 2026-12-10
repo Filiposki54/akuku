@@ -103,10 +103,10 @@ if (Test-Path "$st\rtc-cert.der") {
   }
   Log "camera_app: $($cam -replace "`n",' | ')"
   & $shot 'test-windows-camera.png'
-  $sd = { param($label) if ($cam -match "(?m)^${label}: \d+x\d+ .*sd=([\d.]+)") { [double]$Matches[1] } else { -1 } }
+  $sd = { param($pattern) if ($cam -match "(?m)^${pattern}: \d+x\d+ .*sd=(?<sd>[\d.]+)") { [double]$Matches['sd'] } else { -1 } }
   if ((& $sd 'Akuku') -lt 8) { $fail.Add('the DirectShow Akuku camera shows no picture in a browser') }
   # Windows translates the suffix of the Media Foundation camera: "Akuku (Windows Virtual Camera)" in English.
-  if ($win11 -and (& $sd 'Akuku \([^)\r\n]+\)') -lt 8) { $fail.Add('the Media Foundation Akuku camera shows no picture in a browser') }
+  if ($win11 -and (& $sd 'Akuku .+') -lt 8) { $fail.Add('the Media Foundation Akuku camera shows no picture in a browser') }
 } else { $fail.Add('no rtc-cert.der in state dir') }
 
 $q = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
