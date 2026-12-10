@@ -4,6 +4,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !include FileFunc.nsh
 !include LogicLib.nsh
+!include WinVer.nsh
 
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku"
 !define CAMERA "Software\Classes\CLSID\${CAMERA_CLSID}"
@@ -32,6 +33,13 @@ VIAddVersionKey LegalCopyright "Filiposki54, MIT license"
   WriteRegStr HKCU "${CAMERA_INSTANCE}" FriendlyName "Akuku"
   WriteRegStr HKCU "${CAMERA_INSTANCE}" CLSID "${CAMERA_CLSID}"
 !macroend
+Function .onInit
+  ${WinVerGetBuild} $0
+  ${If} $0 < 22000
+    MessageBox MB_OK|MB_ICONSTOP "Akuku needs Windows 11." /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
 
 ; The adb server that Akuku started keeps running after Akuku quits and holds adb.exe and its DLLs
 ; open, so an update could not replace them and the uninstaller could not delete them.

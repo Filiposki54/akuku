@@ -67,8 +67,8 @@ type CreateVirtualCamera = unsafe extern "system" fn(
 ) -> HRESULT;
 
 /// DirectShow COM filter registration (`DllRegisterServer` / `DllUnregisterServer`).
-/// Uses `IFilterMapper2::RegisterFilter` into `HKLM` so apps on Windows 10 and 11 —
-/// including elevated apps and apps that require `FilterData` — see the Akuku camera.
+/// Uses `IFilterMapper2::RegisterFilter` into `HKLM` so every app, including elevated apps and
+/// apps that require `FilterData`, sees the Akuku camera.
 pub struct DirectShow;
 
 impl DirectShow {
@@ -211,15 +211,16 @@ impl DirectShow {
 
 /// Machine-wide camera installation.
 ///
-/// On Windows 10 and 11, the elevated step copies `akuku-camera.dll` (and `akuku-camera32.dll`
-/// when present) to Program Files and registers the 64-bit and 32-bit DirectShow filters in
-/// `HKLM` via `regsvr32` (`IFilterMapper2::RegisterFilter` with `FilterData`). On Windows 11
-/// it also registers the Media Foundation source and adds the per-user virtual camera.
+/// The elevated step copies `akuku-camera.dll` (and `akuku-camera32.dll` when present) to
+/// Program Files and registers the 64-bit and 32-bit DirectShow filters in `HKLM` via `regsvr32`
+/// (`IFilterMapper2::RegisterFilter` with `FilterData`). It also registers the Media Foundation
+/// source and adds the per-user virtual camera.
 pub struct VirtualCamera;
 
 impl VirtualCamera {
-    /// Registers the DirectShow filters in `HKLM` and, on Windows 11, adds the Media Foundation camera.
+    /// Registers the DirectShow filters in `HKLM` and adds the Media Foundation camera.
     pub fn install(program: &Path) -> Result<()> {
+        let create = Self::api().ok_or_else(|| Error::new(E_FAIL, "Akuku needs Windows 11"))?;
         let sid = Self::current_user()?;
         let dll = program.with_file_name(DLL);
         let dll32 = program.with_file_name(DLL32);
@@ -235,9 +236,7 @@ impl VirtualCamera {
         if !dshow_ready || !mf_ready {
             Self::elevated(program, "install", &sid)?;
         }
-        if let Some(create) = Self::api() {
-            unsafe { Self::camera(create)?.Start(None)? };
-        }
+        unsafe { Self::camera(create)?.Start(None)? };
         Ok(())
     }
 

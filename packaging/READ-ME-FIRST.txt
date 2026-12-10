@@ -1,4 +1,4 @@
-Akuku - test version for Windows 10/11 (64-bit)
+Akuku - test version for Windows 11
 
 1. Unpack the whole zip first. Do not run the program from inside the zip.
 2. Run akuku.exe. If Windows shows a blue warning:

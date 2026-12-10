@@ -5,6 +5,8 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- Windows: Akuku supports Windows 11 only. On Windows 10 the installer stops with "Akuku needs
+  Windows 11." CI no longer runs the camera tests on the Windows 10 camera stack.
 - Phone page: when Akuku stops, the page says "Connection lost, reconnecting…" within about 3 s. Before,
   it kept "Live on your computer" and the last "computer: N fps" for 5-10 s, until WebRTC noticed.
 - Phone page: the frame-rate line sits under the アクク and LIVE pills instead of on top of them. On a
