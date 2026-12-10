@@ -205,6 +205,7 @@ unpaired-ignored ;; +layout/unpaired contract/pairing-reset ;; if (data === 'unp
 reset-not-saved ;; cargo:reset_pairing_saves_a_new_code ;; src/setup.rs: write_private(&dir.join("pairing"), code.as_bytes())?; ==> let _ = &code;
 unpaired-stays-live ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_code ;; src/server.rs: if self.shared.pairing_generation() != self.generation { ==> if self.generation != self.generation {
 stale-ice-pass ;; cargo:reset_pairing_refuses_old_stun_credentials ;; src/rtc.rs: if shared.pairing_generation() != self.generation { ==> if false {
+stale-code-takes-over ;; cargo:code_checked_before_a_reset_does_not_take_over ;; src/server.rs: let id = if current { shared.connect(link) } else { 0 }; ==> let id = shared.connect(link);
 LIST
 )
 

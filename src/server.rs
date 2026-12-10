@@ -470,11 +470,13 @@ pub struct Session {
 
 impl Session {
     pub fn new(shared: Arc<Shared>, link: Link, generation: u64) -> Self {
-        let id = shared.connect(link);
-        if !matches!(shared.fast(), Fast::On | Fast::Starting) {
+        // A code checked just before a reset must not push the newly paired phone aside.
+        let current = generation == shared.pairing_generation();
+        let id = if current { shared.connect(link) } else { 0 };
+        if current && !matches!(shared.fast(), Fast::On | Fast::Starting) {
             shared.push(Packet::Reset);
         }
-        if link != Link::Cable && shared.size() == UHD && !shared.fast_wanted() {
+        if current && link != Link::Cable && shared.size() == UHD && !shared.fast_wanted() {
             shared.set_size(shared.base_size());
         }
         Session {
@@ -878,6 +880,16 @@ mod tests {
         let s2 = Session::new(shared, Link::Wifi, 0);
         assert!(!s1.active());
         assert!(s2.active());
+    }
+
+    #[test]
+    fn code_checked_before_a_reset_does_not_take_over() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        shared.replace_token("fedcba9876543210fedcba9876543210".into());
+        let paired = Session::new(shared.clone(), Link::Wifi, 1);
+        let stale = Session::new(shared, Link::Wifi, 0);
+        assert_eq!(stale.end(), Some(End::Unpaired));
+        assert!(paired.active());
     }
 
     async fn raw_request(addr: SocketAddr, req: &str) -> String {

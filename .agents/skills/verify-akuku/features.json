@@ -46,7 +46,7 @@
     {"id": "tray", "what": "Tray icon: show or hide the window, quit, a live dot while streaming", "bugs": ["#37", "#44"],
      "checks": ["cargo/src/tray/mod.rs::toggle_hides_a_visible_window_and_opens_a_hidden_one", "cargo/src/tray/mod.rs::quit_exits_whether_or_not_the_window_is_visible", "cargo/src/tray/mod.rs::live_states_shows_a_red_dot_in_the_corner"]},
     {"id": "computer.pairing-reset", "what": "Tray: Reset Pairing makes a new QR code; phones with the old code lose access at once and after a restart",
-     "checks": ["cargo/src/setup.rs::reset_pairing_saves_a_new_code", "cargo/src/server.rs::reset_pairing_ends_the_session_and_refuses_the_old_code", "cargo/src/rtc.rs::reset_pairing_refuses_old_stun_credentials", "e2e/contract/pairing-reset"]},
+     "checks": ["cargo/src/setup.rs::reset_pairing_saves_a_new_code", "cargo/src/server.rs::reset_pairing_ends_the_session_and_refuses_the_old_code", "cargo/src/server.rs::code_checked_before_a_reset_does_not_take_over", "cargo/src/rtc.rs::reset_pairing_refuses_old_stun_credentials", "e2e/contract/pairing-reset"]},
     {"id": "cli", "what": "--help and --version exit 0; --version prints the Cargo.toml version", "bugs": ["#15", "#16"],
      "checks": ["job/build/linux-package", "cargo/src/main.rs::parse_size_validates_bounds_parity_and_overflow"]},
     {"id": "vcam.linux", "what": "The Akuku v4l2loopback camera works in Chrome, Firefox and V4L2 readers", "bugs": ["#22"],
