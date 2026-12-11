@@ -27,7 +27,7 @@ if ($env:GITHUB_ACTIONS) {
     Set-ItemProperty $k Value 'Allow'
   }
 }
-function Mf($mode) { (& $check $mode 2>&1) -join ' ' }
+function Mf { (& $check @args 2>&1) -join ' ' }
 
 function Grab($name) {
   $raw = "$work\$name.yuv"
@@ -73,6 +73,11 @@ if ($fed -lt 24 -or $fed -gt 40) { $fail.Add("the camera does not show Akuku's p
 $grab = Mf grab
 "media foundation with Akuku running: $grab"
 if ($grab -notmatch 'mean luma ([\d.]+)' -or [double]$Matches[1] -lt 24 -or [double]$Matches[1] -gt 40) { $fail.Add("the Media Foundation camera does not show Akuku's picture") }
+foreach ($spec in '1280x720@30', '1280x720@60', '3840x2160@30') {
+  $grab = Mf grab $spec
+  "media foundation $spec with Akuku running: $grab"
+  if ($grab -notmatch ([regex]::Escape($spec) + ' .*mean luma [\d.]+')) { $fail.Add("the Media Foundation camera does not deliver $spec") }
+}
 Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
 
 Start-Process "$work\akuku\uninstall.exe" -ArgumentList '/S' -Wait

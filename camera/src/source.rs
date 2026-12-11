@@ -37,8 +37,9 @@ use windows::core::{
 use crate::com::{Agile, ComApartment};
 use crate::shm::{Channel, Reader};
 
-const SIZES: [(u32, u32); 3] = [(1280, 720), (1920, 1080), (640, 360)];
-const FPS: u32 = 30;
+const SIZES: [(u32, u32); 4] = [(1280, 720), (1920, 1080), (640, 360), (3840, 2160)];
+/// Keep 30 fps first so callers that do not ask for a rate keep their existing default.
+const RATES: [u32; 2] = [30, 60];
 const ERROR_SET_NOT_FOUND: HRESULT = HRESULT(0x8007_0492_u32 as i32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,16 +53,22 @@ struct Format {
     pixels: Pixels,
     width: u32,
     height: u32,
+    fps: u32,
 }
 
 impl Format {
     fn offered() -> impl Iterator<Item = Format> {
-        [Pixels::Nv12, Pixels::Yuy2].into_iter().flat_map(|pixels| {
-            SIZES.into_iter().map(move |(width, height)| Format {
-                pixels,
-                width,
-                height,
-            })
+        RATES.into_iter().flat_map(|fps| {
+            [Pixels::Nv12, Pixels::Yuy2]
+                .into_iter()
+                .flat_map(move |pixels| {
+                    SIZES.into_iter().map(move |(width, height)| Format {
+                        pixels,
+                        width,
+                        height,
+                        fps,
+                    })
+                })
         })
     }
 
@@ -85,7 +92,7 @@ impl Format {
                 &MF_MT_FRAME_SIZE,
                 (self.width as u64) << 32 | self.height as u64,
             )?;
-            mt.SetUINT64(&MF_MT_FRAME_RATE, (FPS as u64) << 32 | 1)?;
+            mt.SetUINT64(&MF_MT_FRAME_RATE, (self.fps as u64) << 32 | 1)?;
             mt.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, 1 << 32 | 1)?;
             mt.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             mt.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
@@ -99,18 +106,22 @@ impl Format {
     fn parse(mt: &IMFMediaType) -> Option<Format> {
         let subtype = unsafe { mt.GetGUID(&MF_MT_SUBTYPE) }.ok()?;
         let size = unsafe { mt.GetUINT64(&MF_MT_FRAME_SIZE) }.ok()?;
+        let rate = unsafe { mt.GetUINT64(&MF_MT_FRAME_RATE) }.ok()?;
         let (width, height) = ((size >> 32) as u32, size as u32);
+        let (numerator, denominator) = (rate >> 32, rate as u32);
         let pixels = match subtype {
             s if s == MFVideoFormat_NV12 => Pixels::Nv12,
             s if s == MFVideoFormat_YUY2 => Pixels::Yuy2,
             _ => return None,
         };
+        if denominator == 0 {
+            return None;
+        }
         Format::offered().find(|f| {
-            *f == Format {
-                pixels,
-                width,
-                height,
-            }
+            f.pixels == pixels
+                && f.width == width
+                && f.height == height
+                && f.fps as u64 * denominator as u64 == numerator
         })
     }
 }
@@ -149,7 +160,7 @@ impl Pump {
         stop: &AtomicBool,
     ) {
         let (width, height) = (format.width as usize, format.height as usize);
-        let interval = Duration::from_secs(1) / FPS;
+        let interval = Duration::from_secs(1) / format.fps;
         let mut reader = Reader::new(Channel::MediaFoundation, width, height);
         let mut due = Instant::now();
         while !stop.load(Ordering::Relaxed) {
@@ -201,7 +212,7 @@ impl Pump {
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(MFGetSystemTime())?;
-            sample.SetSampleDuration(10_000_000 / FPS as i64)?;
+            sample.SetSampleDuration(10_000_000 / format.fps as i64)?;
             if let Some(token) = token {
                 sample.SetUnknown(&MFSampleExtension_Token, token)?;
             }
