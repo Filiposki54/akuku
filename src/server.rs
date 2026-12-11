@@ -879,7 +879,7 @@ mod tests {
     #[test]
     fn orient_message_sets_and_echoes() {
         let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
-        let mut sess = Session::new(shared.clone(), Link::Wifi);
+        let mut sess = Session::new(shared.clone(), Link::Wifi, 0);
         assert!(sess.updates().contains(&"orient:0".to_string()));
         sess.text("orient:90m");
         assert_eq!(shared.orient(), Orientation::parse("90m").unwrap());
