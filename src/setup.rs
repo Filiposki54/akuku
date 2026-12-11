@@ -13,6 +13,8 @@ use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
+use crate::shared::{Orientation, PageLink};
+
 const DAY_SECS: u64 = 86_400;
 const VALID_DAYS: u64 = 365;
 const MAX_LIFETIME_SECS: i64 = 398 * 86_400;
@@ -20,10 +22,11 @@ const RENEW_MARGIN_SECS: i64 = 7 * 86_400;
 
 pub struct Setup {
     pub token: String,
-    pub wifi_url: Option<String>,
-    pub local_url: Option<String>,
+    pub wifi: Option<PageLink>,
+    pub local: Option<PageLink>,
     pub rtc: Option<crate::rtc::Server>,
     pub tls: Option<Arc<ServerConfig>>,
+    pub state_dir: PathBuf,
 }
 
 struct StateDir;
@@ -323,23 +326,41 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn token(dir: &Path) -> io::Result<String> {
-    let path = dir.join("pairing");
-    if let Ok(t) = fs::read_to_string(&path) {
-        let t = t.trim();
-        if t.len() >= 16
-            && t.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return Ok(t.to_string());
-        }
+pub struct PairingCode;
+
+impl PairingCode {
+    fn generate() -> io::Result<String> {
+        let mut bytes = [0u8; 18];
+        crate::crypto::Crypto::fill(&mut bytes)
+            .map_err(|_| io::Error::other("no system randomness"))?;
+        Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
     }
-    let mut bytes = [0u8; 18];
-    crate::crypto::Crypto::fill(&mut bytes)
-        .map_err(|_| io::Error::other("no system randomness"))?;
-    let t: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    write_private(&path, t.as_bytes())?;
-    Ok(t)
+
+    fn load(dir: &Path) -> io::Result<String> {
+        let path = dir.join("pairing");
+        if let Ok(t) = fs::read_to_string(&path) {
+            let t = t.trim();
+            if t.len() >= 16
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Ok(t.to_string());
+            }
+        }
+        Self::reset_in(dir)
+    }
+
+    fn reset_in(dir: &Path) -> io::Result<String> {
+        let code = Self::generate()?;
+        write_private(&dir.join("pairing"), code.as_bytes())?;
+        Ok(code)
+    }
+
+    pub fn reset() -> io::Result<String> {
+        let dir = StateDir::path()?;
+        private_dir(&dir)?;
+        Self::reset_in(&dir)
+    }
 }
 
 fn lan_ip() -> Option<Ipv4Addr> {
@@ -442,14 +463,11 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
     }
     let dir = StateDir::path()?;
     private_dir(&dir)?;
-    let token = token(&dir)?;
+    let token = PairingCode::load(&dir)?;
     let ip = ip.or_else(lan_ip);
-    let (local_url, tls) = match ip {
+    let (local, tls) = match ip {
         Some(ip) => match tls_config(&dir, ip) {
-            Ok(tls) => (
-                Some(format!("https://{ip}:{}/#t={token}", crate::WIFI_PORT)),
-                Some(tls),
-            ),
+            Ok(tls) => (Some(PageLink::Served { ip }), Some(tls)),
             Err(e) => {
                 eprintln!("Wi-Fi fallback disabled, certificate problem: {e}");
                 (None, None)
@@ -461,23 +479,23 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
         Ok(cert) => Some(crate::rtc::Server::new(
             cert,
             ip.unwrap_or(Ipv4Addr::LOCALHOST),
-            token.clone(),
         )),
         Err(e) => {
             eprintln!("Direct Wi-Fi disabled, certificate problem: {e}");
             None
         }
     };
-    let wifi_url = ip
+    let wifi = ip
         .zip(rtc.as_ref())
-        .map(|(ip, r)| r.page_url(ip))
-        .or_else(|| local_url.clone());
+        .map(|(ip, r)| r.link(ip))
+        .or_else(|| local.clone());
     Ok(Setup {
         token,
-        wifi_url,
-        local_url,
+        wifi,
+        local,
         rtc,
         tls,
+        state_dir: dir,
     })
 }
 
@@ -496,6 +514,18 @@ pub fn save_size((w, h): (u32, u32)) {
         let _ = private_dir(&dir);
         let _ = write_private(&dir.join("size"), format!("{w}x{h}\n").as_bytes());
     }
+}
+
+pub fn read_orient(dir: &Path) -> Option<Orientation> {
+    Orientation::parse(fs::read_to_string(dir.join("orient")).ok()?.trim())
+}
+
+pub fn write_orient(dir: &Path, orient: Orientation) {
+    let _ = private_dir(dir);
+    let _ = write_private(
+        &dir.join("orient"),
+        format!("{}\n", orient.encode()).as_bytes(),
+    );
 }
 
 #[cfg(test)]
@@ -598,6 +628,33 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+    }
+
+    #[test]
+    fn reset_pairing_saves_a_new_code() {
+        let tmp = TempDir::new("reset_pairing");
+        let first = PairingCode::load(&tmp.path).unwrap();
+        assert_eq!(PairingCode::load(&tmp.path).unwrap(), first);
+
+        let second = PairingCode::reset_in(&tmp.path).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(second.len(), 36);
+        assert!(second.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(PairingCode::load(&tmp.path).unwrap(), second);
+    }
+
+    #[test]
+    fn orient_roundtrips_through_a_given_state_dir() {
+        let tmp = TempDir::new("orient");
+        assert_eq!(read_orient(&tmp.path), None);
+        write_orient(&tmp.path, Orientation::parse("90m").unwrap());
+        assert_eq!(read_orient(&tmp.path), Orientation::parse("90m"));
+        write_private(&tmp.path.join("orient"), b"bogus\n").unwrap();
+        assert_eq!(
+            read_orient(&tmp.path),
+            None,
+            "garbage on disk reads as unset"
+        );
     }
 
     #[test]

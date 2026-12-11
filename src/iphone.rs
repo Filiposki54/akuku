@@ -36,14 +36,15 @@ impl Hotspot {
             let ip = Self::address();
             if ip != last {
                 last = ip;
-                let url = ip.map(|ip| rtc.page_url(ip));
-                match &url {
-                    Some(url) => println!(
-                        "iPhone: Personal Hotspot found, scan the code in the window or open on the iPhone:\n       {url}"
+                let link = ip.map(|ip| rtc.link(ip));
+                match &link {
+                    Some(link) => println!(
+                        "iPhone: Personal Hotspot found, scan the code in the window or open on the iPhone:\n       {}",
+                        link.url(&shared.pairing().token)
                     ),
                     None => println!("iPhone: Personal Hotspot gone"),
                 }
-                shared.set_iphone_url(url);
+                shared.set_iphone_link(link);
             }
             std::thread::sleep(Duration::from_secs(1));
         }

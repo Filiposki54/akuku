@@ -87,7 +87,8 @@ fn connect(shared: &Shared, serial: &str) -> bool {
     }
     thread::sleep(Duration::from_secs(3));
     if shared.link() != Link::Usb {
-        let url = format!("'http://localhost:{}/#t={}'", crate::USB_PORT, shared.token);
+        let token = shared.pairing().token;
+        let url = format!("'http://localhost:{}/#t={token}'", crate::USB_PORT);
         let opened = Adb::DEFAULT.device(
             serial,
             &[

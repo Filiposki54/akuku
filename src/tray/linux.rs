@@ -8,7 +8,9 @@ use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
-use super::{Command, Icon, LIVE_TITLE, QUIT_LABEL, Sender, TITLE, TOGGLE_LABEL, Tone};
+use super::{
+    Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE, TOGGLE_LABEL, Tone,
+};
 
 const ICON_SIZES: [u32; 4] = [22, 32, 48, 64];
 /// Most Linux panels are dark, so the mark is light.
@@ -60,6 +62,13 @@ impl ksni::Tray for Item {
             StandardItem {
                 label: TOGGLE_LABEL.into(),
                 activate: Box::new(|item: &mut Self| item.sender.send(Command::Toggle)),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            StandardItem {
+                label: RESET_LABEL.into(),
+                activate: Box::new(|item: &mut Self| item.sender.send(Command::ResetPairing)),
                 ..Default::default()
             }
             .into(),

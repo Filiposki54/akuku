@@ -41,11 +41,11 @@ Read-only. It checks that this run's Akuku is alive, that it owns TCP and UDP 84
 `scenarios` runs `scenarios.mjs` on the live pairing. Each check writes one `PASS: [id] …`, `FAIL: [id] …` or `SKIP: [id] <reason>` line. A skipped check never counts as a pass:
 
 - `notranslate` (no text open to Chrome Translate);
-- `layout/<state>-<width>`: every state at 360 and 412 px (live, settings, lens, dim, trust, takeover, broken link, no token, connection lost, unreachable), with a screenshot in `shots/`. The viewport must really be that wide, nothing may stick out sideways, and no chip over the picture may cover another;
+- `layout/<state>-<width>`: every state at 360 and 412 px (live, settings, lens, dim, trust, takeover, broken link, no token, connection lost, unreachable, unpaired), with a screenshot in `shots/`. The viewport must really be that wide, nothing may stick out sideways, and no chip over the picture may cover another;
 - `dim`, `quality` (the computer answers with the new size), `lens-switch` (the lens chip names the new lens and the camera restarts with a new track), `mic`, `takeover`, `broken-link`, `no-token`;
 - `forget`: Settings > Forget this computer on its own origin must drop the code from the address bar and from the history entries around it, empty the trusted list, and leave a phone that shows "No pairing code" after Back, Forward and a reload, and the trust screen when the full link is opened again;
 - `stale-live`: Akuku is killed and the page must leave "Live on your computer" within 4.5 s; `reconnect`: Akuku restarts and the same page goes live; `recover`: a page opened while Akuku is down says so and connects once it starts;
-- `contract/…`: the page's answers to computer messages, replayed through its own handler. These are the regressions from #2, #3, #4 and #34; they fail on the page before each fix.
+- `contract/…`: the page's answers to computer messages, replayed through its own handler. These are the regressions from #2, #3, #4 and #34; they fail on the page before each fix. `contract/pairing-reset` runs last, because it leaves the page unpaired.
 
 `verify.sh stop` kills this run's Akuku with `SIGKILL`, `verify.sh start` starts it again with the same pairing. `AKUKU_VERIFY_ONLY=<regex>` runs only the matching check ids. `AKUKU_VERIFY_PAGE=<file>` tests another copy of the page, and `AKUKU_VERIFY_BIN=<binary>` another Akuku, such as a release: CI runs this commit's page with this commit's Akuku and with the latest release (`ci.sh`). `AKUKU_VERIFY_NO_TRUST=1` replays pages older than the trust screen.
 

@@ -1,4 +1,4 @@
-//! The tray icon: show or hide the preview window and quit, so Akuku can stay out of the way
+//! The tray icon: show or hide the preview window, reset the pairing and quit, so Akuku can stay out of the way
 //! during a call. Without a tray (no StatusNotifierWatcher, no D-Bus session, another OS) Akuku
 //! runs exactly as before; the window just cannot be hidden.
 #![cfg_attr(
@@ -18,6 +18,7 @@ use crate::window::UserEvent;
 pub const TITLE: &str = "Akuku";
 pub const LIVE_TITLE: &str = "Akuku · live";
 pub const TOGGLE_LABEL: &str = "Show / Hide Window";
+pub const RESET_LABEL: &str = "Reset Pairing (New QR Code)";
 pub const QUIT_LABEL: &str = "Quit";
 
 /// What the tray asks the window to do.
@@ -31,6 +32,8 @@ pub enum Command {
         allow(dead_code, reason = "only the Linux tray host can go away")
     )]
     Show,
+    /// Makes a new pairing code, so phones paired with the old one lose access.
+    ResetPairing,
     Quit,
 }
 
@@ -40,6 +43,7 @@ pub enum Step {
     Open,
     Close,
     Focus,
+    ResetPairing,
     Exit,
 }
 
@@ -47,6 +51,7 @@ impl Command {
     pub fn step(self, visible: bool) -> Step {
         match (self, visible) {
             (Command::Quit, _) => Step::Exit,
+            (Command::ResetPairing, _) => Step::ResetPairing,
             (Command::Toggle, true) => Step::Close,
             (Command::Toggle | Command::Show, false) => Step::Open,
             (Command::Show, true) => Step::Focus,
