@@ -101,6 +101,38 @@ await check('quality', async () => {
   const back = await main.until((x) => /720p/.test(x.sub) && x.live, 15_000);
   return [/1080p/.test(s.sub) && back.live, `1080p: "${s.sub}", back to 720p: "${back.sub}"`];
 });
+// --- rotation and mirror/flip go to the computer like the other settings
+await check('orient', async () => {
+  // Record what the page sends; the computer echoes the stored orientation back through onOrient.
+  await main.tab.eval(`(() => { window.__sent = []; window.__send = ws.send.bind(ws);
+    window.__wrap = ws.send = (d) => { if (typeof d === 'string') window.__sent.push(d); return window.__send(d); }; return true; })()`);
+  const sent = () => main.tab.eval('window.__sent.join(",")');
+  const orientState = () => main.tab.eval('[rot, flip].join("")');
+  const untilSent = async (needle, ms) => {
+    const end = Date.now() + ms;
+    let s = '';
+    while (Date.now() < end && !(s = await sent()).includes(needle)) await sleep(200);
+    return s;
+  };
+  const untilOrient = async (want, ms) => {
+    const end = Date.now() + ms;
+    let s = '';
+    while (Date.now() < end && (s = await orientState()) !== want) await sleep(200);
+    return s;
+  };
+  await main.click('#o90');
+  await main.click('#fm');
+  const midSent = await untilSent('orient:90m', 5_000);
+  const mid = await untilOrient('90m', 5_000);
+  await main.click('#o0');
+  await main.click('#fn');
+  const endSent = await untilSent('orient:0', 5_000);
+  const end = await untilOrient('0n', 5_000);
+  await main.tab.eval('if (ws.send === window.__wrap) ws.send = window.__send');
+  return [midSent.includes('orient:90') && midSent.includes('orient:90m') && mid === '90m'
+    && endSent.includes('orient:0') && end === '0n',
+    `sent "${midSent}" then "${endSent}"; page orientation ${mid} -> ${end}`];
+});
 await check('lens-switch', async () => {
   // The lens chip must name the new lens and the camera must restart with a new track; the word
   // "Front" alone is always on the page, in the lens sheet.

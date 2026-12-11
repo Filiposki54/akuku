@@ -226,6 +226,21 @@ button:disabled{opacity:.38;cursor:default}
         <button id="m60" aria-pressed="false" disabled>60 fps <small>USB</small></button>
       </div>
     </div>
+    <div class="group settings orient" hidden><span>Rotation</span>
+      <div class="seg" role="group" aria-label="Rotation">
+        <button id="o0" aria-pressed="true">0°</button>
+        <button id="o90" aria-pressed="false">90°</button>
+        <button id="o180" aria-pressed="false">180°</button>
+        <button id="o270" aria-pressed="false">270°</button>
+      </div>
+    </div>
+    <div class="group settings orient" hidden><span>Mirror / flip</span>
+      <div class="seg" role="group" aria-label="Mirror / flip">
+        <button id="fn" aria-pressed="true">Off</button>
+        <button id="fm" aria-pressed="false">Mirror</button>
+        <button id="fv" aria-pressed="false">Flip</button>
+      </div>
+    </div>
     <div class="group"><span>Lens</span><div id="lens" role="radiogroup" aria-label="Lens"></div></div>
     <p class="note">Options marked USB need a cable and USB debugging.</p>
     <button id="done">Done</button>
@@ -240,6 +255,7 @@ const video = $('video');
 let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generation = 0;
 let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
 let cable = false, cableSixty = false;
+let rot = 0, flip = 'n';
 let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0, encoderErrors = 0;
 let jpegOnly = !('VideoEncoder' in window) || !('VideoFrame' in window);
 const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: false, uhd: false, label: 'Main'},
@@ -666,6 +682,26 @@ function onSize(text) {
   if (changed && stream && !already && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
 }
 
+// The computer turns the picture before the virtual camera sees it, so it also stores the
+// choice: rot is the clockwise degrees, flip is 'n'one, 'm'irror or 'v'ertical flip. The
+// controls stay hidden until the computer echoes the choice: an older Akuku never answers,
+// so its users would get buttons that do nothing.
+function setOrient(r, f, send) {
+  rot = r; flip = f;
+  for (const b of [$('#o0'), $('#o90'), $('#o180'), $('#o270')])
+    b.setAttribute('aria-pressed', +b.id.slice(1) === r);
+  for (const b of [$('#fn'), $('#fm'), $('#fv')])
+    b.setAttribute('aria-pressed', b.id === 'f' + f);
+  if (send) sendText('orient:' + r + (f === 'n' ? '' : f));
+}
+
+function onOrient(text) {
+  const m = /^(\d{1,3})([mv]?)$/.exec(text);
+  if (!m || ![0, 90, 180, 270].includes(+m[1])) return;
+  for (const g of document.querySelectorAll('.group.orient')) g.hidden = false;
+  setOrient(+m[1], m[2] || 'n', false);
+}
+
 function onFast(state, error) {
   const before = fast;
   fast = state;
@@ -882,6 +918,7 @@ function connect() {
     }
     if (data.startsWith('fps:')) { computerFps = +data.slice(4); return; }
     if (data.startsWith('size:')) return onSize(data.slice(5));
+    if (data.startsWith('orient:')) return onOrient(data.slice(7));
     if (data.startsWith('lenses:')) return onLenses(data.slice(7));
     if (data.startsWith('direct:')) {
       const [id, hs] = data.slice(7).split(',');
@@ -976,6 +1013,13 @@ $('#lens').onclick = e => {
   closeSheet();
   if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id);
 };
+$('#o0').onclick = () => setOrient(0, flip, true);
+$('#o90').onclick = () => setOrient(90, flip, true);
+$('#o180').onclick = () => setOrient(180, flip, true);
+$('#o270').onclick = () => setOrient(270, flip, true);
+$('#fn').onclick = () => setOrient(rot, 'n', true);
+$('#fm').onclick = () => setOrient(rot, 'm', true);
+$('#fv').onclick = () => setOrient(rot, 'v', true);
 $('#r720').onclick = () => sendText('res:1280x720');
 $('#r1080').onclick = () => sendText('res:1920x1080');
 $('#r2160').onclick = () => {

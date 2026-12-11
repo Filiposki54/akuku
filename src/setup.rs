@@ -13,7 +13,7 @@ use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-use crate::shared::PageLink;
+use crate::shared::{Orientation, PageLink};
 
 const DAY_SECS: u64 = 86_400;
 const VALID_DAYS: u64 = 365;
@@ -26,6 +26,7 @@ pub struct Setup {
     pub local: Option<PageLink>,
     pub rtc: Option<crate::rtc::Server>,
     pub tls: Option<Arc<ServerConfig>>,
+    pub state_dir: PathBuf,
 }
 
 struct StateDir;
@@ -494,6 +495,7 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
         local,
         rtc,
         tls,
+        state_dir: dir,
     })
 }
 
@@ -512,6 +514,18 @@ pub fn save_size((w, h): (u32, u32)) {
         let _ = private_dir(&dir);
         let _ = write_private(&dir.join("size"), format!("{w}x{h}\n").as_bytes());
     }
+}
+
+pub fn read_orient(dir: &Path) -> Option<Orientation> {
+    Orientation::parse(fs::read_to_string(dir.join("orient")).ok()?.trim())
+}
+
+pub fn write_orient(dir: &Path, orient: Orientation) {
+    let _ = private_dir(dir);
+    let _ = write_private(
+        &dir.join("orient"),
+        format!("{}\n", orient.encode()).as_bytes(),
+    );
 }
 
 #[cfg(test)]
@@ -627,6 +641,20 @@ mod tests {
         assert_eq!(second.len(), 36);
         assert!(second.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_eq!(PairingCode::load(&tmp.path).unwrap(), second);
+    }
+
+    #[test]
+    fn orient_roundtrips_through_a_given_state_dir() {
+        let tmp = TempDir::new("orient");
+        assert_eq!(read_orient(&tmp.path), None);
+        write_orient(&tmp.path, Orientation::parse("90m").unwrap());
+        assert_eq!(read_orient(&tmp.path), Orientation::parse("90m"));
+        write_private(&tmp.path.join("orient"), b"bogus\n").unwrap();
+        assert_eq!(
+            read_orient(&tmp.path),
+            None,
+            "garbage on disk reads as unset"
+        );
     }
 
     #[test]

@@ -22,7 +22,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::cameras::{self, Kind};
 use crate::setup::{SIZES, UHD};
-use crate::shared::{Fast, Link, Packet, Shared};
+use crate::shared::{Fast, Link, Orientation, Packet, Shared};
 
 const REPLACED: u16 = 4000;
 const MAX_CONNECTIONS: usize = 16;
@@ -460,6 +460,7 @@ pub struct Session {
     size: Option<(u32, u32)>,
     lenses: Option<String>,
     direct: Option<String>,
+    orient: Option<String>,
 }
 
 impl Session {
@@ -485,6 +486,7 @@ impl Session {
             size: None,
             lenses: None,
             direct: None,
+            orient: None,
         }
     }
 
@@ -545,6 +547,8 @@ impl Session {
             shared.set_mic(on == "1");
         } else if let Some(size) = text.strip_prefix("res:").and_then(parse_size) {
             choose_size(shared, size, self.link);
+        } else if let Some(orient) = text.strip_prefix("orient:").and_then(Orientation::parse) {
+            shared.set_orient(orient);
         }
     }
 
@@ -606,6 +610,11 @@ impl Session {
         if self.direct.as_ref() != Some(&direct) {
             out.push(direct.clone());
             self.direct = Some(direct);
+        }
+        let orient = format!("orient:{}", shared.orient().encode());
+        if self.orient.as_ref() != Some(&orient) {
+            out.push(orient.clone());
+            self.orient = Some(orient);
         }
         if shared.take_size_busy() {
             out.push("sizebusy".into());
@@ -865,6 +874,22 @@ mod tests {
         assert!(!first.contains(&"cable:1".to_string()));
         wifi.text("res:3840x2160");
         assert_eq!(shared.size(), SIZES[0]);
+    }
+
+    #[test]
+    fn orient_message_sets_and_echoes() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let mut sess = Session::new(shared.clone(), Link::Wifi);
+        assert!(sess.updates().contains(&"orient:0".to_string()));
+        sess.text("orient:90m");
+        assert_eq!(shared.orient(), Orientation::parse("90m").unwrap());
+        assert!(sess.updates().contains(&"orient:90m".to_string()));
+        sess.text("orient:nope");
+        assert_eq!(
+            shared.orient().encode(),
+            "90m",
+            "garbage keeps the last value"
+        );
     }
 
     #[test]

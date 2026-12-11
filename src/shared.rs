@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::cameras::{Direct, Lens};
@@ -65,6 +66,56 @@ pub enum Packet {
     Jpeg(Vec<u8>),
     H264 { data: Vec<u8>, key: bool },
     Reset,
+}
+
+/// How the picture is turned on the computer before the preview and the virtual camera see it:
+/// flipped first, then rotated clockwise by `quarter` quarter turns.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Orientation {
+    /// Clockwise quarter turns: 0, 1, 2 or 3.
+    pub quarter: u8,
+    pub flip: Flip,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Flip {
+    #[default]
+    None,
+    /// Left-right mirror.
+    Mirror,
+    /// Top-bottom flip.
+    Vertical,
+}
+
+impl Orientation {
+    /// Parses the wire and disk form: `0`, `90`, `180`, `270`, each optionally with an `m`
+    /// (mirror) or `v` (flip) suffix, e.g. `90m`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (deg, flip) = if let Some(rest) = text.strip_suffix('m') {
+            (rest, Flip::Mirror)
+        } else if let Some(rest) = text.strip_suffix('v') {
+            (rest, Flip::Vertical)
+        } else {
+            (text, Flip::None)
+        };
+        let quarter = match deg {
+            "0" => 0,
+            "90" => 1,
+            "180" => 2,
+            "270" => 3,
+            _ => return None,
+        };
+        Some(Orientation { quarter, flip })
+    }
+
+    pub fn encode(&self) -> String {
+        let suffix = match self.flip {
+            Flip::None => "",
+            Flip::Mirror => "m",
+            Flip::Vertical => "v",
+        };
+        format!("{}{suffix}", u16::from(self.quarter) * 90)
+    }
 }
 
 impl Packet {
@@ -184,6 +235,7 @@ struct State {
     direct: Option<Direct>,
     generation: u64,
     screen_angle: u32,
+    orient: Orientation,
     update: Option<String>,
 }
 
@@ -208,6 +260,7 @@ impl Default for State {
             direct: None,
             generation: 0,
             screen_angle: 0,
+            orient: Orientation::default(),
             update: None,
         }
     }
@@ -221,6 +274,7 @@ pub struct Shared {
     need_key: AtomicBool,
     frame: Mutex<Option<Arc<Frame>>>,
     state: Mutex<State>,
+    state_dir: OnceLock<PathBuf>,
 }
 
 impl Shared {
@@ -236,6 +290,7 @@ impl Shared {
             need_key: AtomicBool::new(false),
             frame: Mutex::new(None),
             state: Mutex::new(State::default()),
+            state_dir: OnceLock::new(),
         }
     }
 
@@ -259,6 +314,12 @@ impl Shared {
     pub fn wifi_url(&self) -> Option<String> {
         let token = self.pairing().token;
         self.wifi.as_ref().map(|link| link.url(&token))
+    }
+
+    /// The state directory, set once at startup. While it is unset (in tests) nothing is
+    /// written to disk.
+    pub fn set_state_dir(&self, dir: PathBuf) {
+        let _ = self.state_dir.set(dir);
     }
 
     pub fn connect(&self, link: Link) -> u64 {
@@ -442,6 +503,22 @@ impl Shared {
         self.state.lock().unwrap().screen_angle
     }
 
+    pub fn set_orient(&self, orient: Orientation) {
+        let mut state = self.state.lock().unwrap();
+        if state.orient == orient {
+            return;
+        }
+        state.orient = orient;
+        drop(state);
+        if let Some(dir) = self.state_dir.get() {
+            crate::setup::write_orient(dir, orient);
+        }
+    }
+
+    pub fn orient(&self) -> Orientation {
+        self.state.lock().unwrap().orient
+    }
+
     pub fn generation(&self) -> u64 {
         self.state.lock().unwrap().generation
     }
@@ -501,6 +578,30 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orientation_parses_and_encodes_the_wire_format() {
+        assert_eq!(
+            Orientation::default(),
+            Orientation {
+                quarter: 0,
+                flip: Flip::None
+            }
+        );
+        assert_eq!(
+            Orientation::parse("90m"),
+            Some(Orientation {
+                quarter: 1,
+                flip: Flip::Mirror
+            })
+        );
+        for text in ["0", "90", "180", "270", "0v", "90m", "180v", "270m"] {
+            assert_eq!(Orientation::parse(text).unwrap().encode(), text, "{text}");
+        }
+        for bad in ["", "45", "360", "90n", "90mm", "x90", "90 m", "-90"] {
+            assert!(Orientation::parse(bad).is_none(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn active_session_and_link_update_atomically() {

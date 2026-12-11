@@ -172,8 +172,9 @@ class Server:
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
-    def url(self, browser, expect, sizes, hold):
-        return f"http://127.0.0.1:{self.port}/?browser={browser}&expect={expect}&sizes={','.join(sizes)}&hold={hold}"
+    def url(self, browser, expect, sizes, hold, default_rate=False):
+        url = f"http://127.0.0.1:{self.port}/?browser={browser}&expect={expect}&sizes={','.join(sizes)}&hold={hold}"
+        return url + ("&rate=default" if default_rate else "")
 
     def wait(self, names, timeout):
         end = time.time() + timeout
@@ -262,7 +263,7 @@ class Run:
         ok, out = check.run("grab", expect, str(seconds), *specs, "--save", str(PROOF))
         self.results.check(ok, out, f"{check.exe.stem} {expect} {' '.join(specs)}")
 
-    def browsers(self, kinds, expect, sizes, hold):
+    def browsers(self, kinds, expect, sizes, hold, default_rate=False):
         browsers = [Browser(k, self.work) for k in kinds]
         missing = [b for b in browsers if not b.exe]
         for b in missing:
@@ -272,7 +273,7 @@ class Run:
         try:
             for b in browsers:
                 print(f"{b.kind}: {b.version()}", flush=True)
-                b.open(self.server.url(b.kind, expect, sizes, hold))
+                b.open(self.server.url(b.kind, expect, sizes, hold, default_rate))
             got = self.server.wait(kinds, timeout=60 + len(sizes) * hold * 2)
         finally:
             for b in browsers:
@@ -287,7 +288,8 @@ class Run:
             for r in result["runs"]:
                 png = r.pop("png", None)
                 if png:
-                    (PROOF / f"{kind}-{expect}-{r['asked']}.png").write_bytes(base64.b64decode(png.split(",", 1)[1]))
+                    suffix = "-default-rate" if default_rate else ""
+                    (PROOF / f"{kind}-{expect}-{r['asked']}{suffix}.png").write_bytes(base64.b64decode(png.split(",", 1)[1]))
                 line = f"{kind} ({expect}) asked {r['asked']}: got {r.get('got')} (track {r.get('settings')}, {r.get('fps')} fps), {r['verdict']}"
                 self.results.check(r["ok"], line, f"{kind} {expect} {r['asked']}: {r['verdict']}")
         return got
@@ -333,6 +335,17 @@ class Run:
             got = self.browsers(["chrome", "firefox"], "bars", sizes, 3)
             if got:
                 self.overlap(got)
+
+            print("--- DirectShow default frame rate")
+            self.browsers(["chrome"], "bars", ["1280x720"], 3, default_rate=True)
+
+            print("--- DirectShow exact frame rates")
+            self.browsers(
+                ["chrome"],
+                "bars",
+                ["1280x720@30", "1920x1080@30", "1280x720@60", "1920x1080@60"],
+                3,
+            )
         finally:
             feeder.kill()
 
