@@ -177,7 +177,9 @@ button:disabled{opacity:.38;cursor:default}
 #tools input[type=checkbox]{width:22px;height:22px}
 #slow{color:inherit;text-decoration:underline;padding:10px 0}
 #panel{gap:14px}
-#dim{color:transparent}
+#feedback:empty{display:none}
+#dim span{animation:hideHint 3s forwards}
+@keyframes hideHint{0%,70%{opacity:1}100%{opacity:0}}
 @media(prefers-reduced-motion:no-preference){
  .brandmark .pupil,.brandmark .glint{animation:look 3s ease-in-out 2}
  @keyframes look{30%{transform:translateX(-55px)}60%{transform:translateX(55px)}}
@@ -185,10 +187,12 @@ button:disabled{opacity:.38;cursor:default}
  @keyframes slide{from{transform:translateY(12px);opacity:0}}
 }
 @media(prefers-color-scheme:dark){
- :root{color-scheme:dark;--white:#151616;--ink:#f6f5ee;--concrete:#303131;--graphite:#c5c6c5;--line:#494949}
+ :root{color-scheme:dark;--white:#151616;--ink:#f6f5ee;--concrete:#303131;--graphite:#c5c6c5;--line:#494949;--error-bg:#512424}
  .seg [aria-pressed=true],.seg [aria-pressed=true] small,#pause[aria-pressed=true] .ico,
  body[data-paused=true] #livePill{color:#111}
  #livePill{color:white}
+ #livePill .livedot{background:white}
+ body[data-paused=true] #livePill .livedot{background:#111}
  .brandmark .ink{fill:#111}
  .brandmark .glint{fill:white}
  #brandPill,body[data-state=ok] .chip{background:#151616e8;color:white}
@@ -290,8 +294,9 @@ button:disabled{opacity:.38;cursor:default}
     <button id="done">Done</button>
   </section>
 </div>
-<div id="dim" hidden>Tap to show the preview</div>
+<div id="dim" hidden><span>Tap to show the preview</span></div>
 <script>
+let automatic = false, slowSeconds = 0;
 let W = 1280, H = 720;
 const $ = s => document.querySelector(s);
 let token = new URLSearchParams(location.hash.slice(1)).get('t');
@@ -334,6 +339,7 @@ function currentLens() {
 }
 
 function updateControls() {
+  showProfile();
   const fastMode = fast === 'on' || fast === 'starting';
   const fastSixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
   const sixty = fastSixty || (cable && cableSixty && !fastMode);
@@ -434,10 +440,12 @@ function frameGrid() {
   grid.style.height = video.videoHeight * scale + 'px';
 }
 video.addEventListener('resize', frameGrid);
-window.addEventListener('resize', frameGrid);
+if (window.ResizeObserver) new ResizeObserver(frameGrid).observe(video);
+else window.addEventListener('resize', frameGrid);
 $('#thirds').onchange = frameGrid;
 
 function cameraTools(track) {
+  showProfile();
   $('#tools').hidden = !track;
   $('#adjust').replaceChildren();
   $('#adjust').inert = false;
@@ -467,8 +475,10 @@ function cameraTools(track) {
       group.inert = true;
       try {
         await track.applyConstraints({advanced:[{...values, [key]:next}]});
-        if (track.getSettings()[key] !== next) throw Error();
-        values[key] = next;
+        const actual = track.getSettings()[key];
+        if (mode ? actual !== next : !Number.isFinite(actual) || Math.abs(actual - next) > Math.max(1e-5, (cap.step || 0) / 2))
+          throw Error();
+        values[key] = actual;
         if (input.isConnected) $('#feedback').textContent = '';
       } catch {
         if (input.isConnected) $('#feedback').textContent = 'Camera could not apply this setting.';
@@ -532,7 +542,8 @@ async function startCamera() {
   updateControls();
   track.onended = () => { if (stream === s) { status('The camera was turned off.', 'warn'); $('#start').hidden = false; } };
   if (track.getCapabilities?.().focusMode?.includes('continuous'))
-    track.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
+    await track.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
+  if (gen !== generation) return;
   video.srcObject = s;
   cameraTools(track);
   setTimeout(() => {
@@ -1051,6 +1062,8 @@ function connect() {
       return updateControls();
     }
     if (data === 'sizebusy') {
+      automatic = false;
+      showProfile();
       const shown = $('#status').textContent;
       setTimeout(() => {
         if (ws === sock && $('#status').textContent === shown)
@@ -1079,7 +1092,6 @@ function connect() {
   };
 }
 
-let automatic = false, slowSeconds = 0;
 function profile(auto, high) {
   automatic = auto;
   slowSeconds = 0;
@@ -1088,9 +1100,9 @@ function profile(auto, high) {
   showProfile();
 }
 function showProfile() {
-  const wifi = !cable && !usbReady && location.hostname !== 'localhost' && !!stream;
+  const wifi = !cable && location.hostname !== 'localhost' && !!stream;
   $('#profiles').hidden = !wifi;
-  if (cable || usbReady || H === 2160) automatic = false;
+  if (cable || fast === 'on' || H === 2160) automatic = false;
   for (const [id, active] of [['auto',automatic],['smooth',!automatic && H === 720],['detail',!automatic && H === 1080]])
     $('#' + id).setAttribute('aria-pressed', active);
 }
@@ -1104,10 +1116,10 @@ setInterval(() => {
   if (fast === 'on') $('#stats').textContent = live ? `computer: ${computerFps} fps` : '';
   else $('#stats').textContent = live && stream
     ? `${sentFrames} fps · ${(bytes * 8 / 1e6).toFixed(1)} Mb/s · computer: ${computerFps} fps` : '';
-  showProfile();
-  const low = live && !paused && !document.hidden && !$('#profiles').hidden && H === 1080
-    && computerFps > 0 && computerFps < 18;
-  slowSeconds = low ? slowSeconds + 1 : 0;
+  const monitor = live && !paused && !document.hidden && !$('#profiles').hidden && H === 1080 && computerFps > 0;
+  if (!monitor) slowSeconds = 0;
+  else if (computerFps < 18) slowSeconds++;
+  else if (computerFps >= 23 || slowSeconds < 5) slowSeconds = 0;
   $('#slow').hidden = automatic || slowSeconds < 5;
   if (automatic && slowSeconds === 5) profile(true, false);
   sentFrames = 0; bytes = 0;
@@ -1147,6 +1159,7 @@ function openSheet(only = '') {
   $('#sheetTitle').textContent = only ? 'Lens' : 'Settings';
   if ($('#sheet').hidden && !history.state?.sheet) history.pushState({sheet: true}, '');
   $('#sheet').hidden = false;
+  $('#panel').scrollTop = 0;
 }
 function closeSheet() {
   if ($('#sheet').hidden) return;
