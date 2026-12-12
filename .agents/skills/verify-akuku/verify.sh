@@ -178,9 +178,11 @@ no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 150
 no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
 broken-link-silent ;; broken-link ;; status('This link is broken. Scan the QR code on your computer again.', 'warn'); ==> status('Connecting…');
 no-token-silent ;; no-token ;; if (!token) { ==> if (false) {
-dead-1080p ;; quality ;; $('#r1080').onclick = () => sendText('res:1920x1080'); ==> $('#r1080').onclick = () => {};
+dead-1080p ;; quality ;; $('#r1080').onclick = () => profile(false, true); ==> $('#r1080').onclick = () => {};
 dead-lens ;; lens-switch ;; if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id); ==> ;
 dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
+no-grid ;; framing ;; grid.hidden = !$('#thirds').checked ==> grid.hidden = true
+dead-auto ;; profiles ;; $('#auto').onclick = () => profile(true, true); ==> $('#auto').onclick = () => {};
 dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};
 dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==> $('#o90').onclick = () => {};
 before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7

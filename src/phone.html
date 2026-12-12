@@ -9,7 +9,7 @@
 <style>
 @font-face{font-family:'Akuku Mark';src:url(data:font/woff2;base64,d09GMgABAAAAAARgABAAAAAACVAAAAQKAAEBRwAAAAAAAAAAAAAAAAAAAAAAAAAAGhYbgRQcMAZgAFwRCAqDHIJgATYCJAMaCxAABCAFiAoHIBckGBAb7wdInoWxY21ZDLEiURteNK7i4WuM9f7uYqKRbJqJhKKlMmSYDtPxEInkOy/N7I/3rJekCzgrOu2BRVrH3T1AKObuCxRR7fbmhQNtMggsjSKOKagB/sOfHxwz3hp0WLcQG+jASigqANfWSTSxUQZ1gU+nE3h/oHd862RmakU0zsynb957nBl6oUA9IAlJEQK1ZuXB1muaCPBegzk9eG+pQIE3EfwcUUckR4E9N0GRiEmt0fvUKwitECEJ5f8NST8RxiVBZf6/ARCSrAyoQ9KmWKzzUlChuFAt1O45X0FmsSFdpJ4A9tqGcQgZSQKgQoJQ+L1YmY0tUAYfOzHm/yRQzgMHEJD6UQswDENCRjtMoJ3INtCoWlJpWLlG4rEmbef//0D6RO90h9o5+c0egEinD/H/P0dQBRpRhTPgGYACIPEatsbWyzvEy8Ftz4Ez4ahz0SgtEomJcGu2TYDjW2T0gRNq7eGiMJvF3U6oyeQ45U0PzAkddW12mvp2LTJUbDIRlpZdpqJrJcBSYbYmbv3iXtZ9MtP1hfzSaZNcjAX/yW9R/z1rpfOxQau1cWVcmLg0fcZvPzMTYKYSotWxar+yiN6VByGjE/odAj/rp93pzZvx//gZfXB/M1VVkFst3fG0Rgzd/8cMZM7LyZdvth9A5l39GJ90oSa1VdKa9joVcp6F35fEjNwjaWppXVJTTOzefrCUdfZpjWdyWVjQ/h2JEDtWYT2zRl2dewWWzqmuO2WzN5ydWLLlSeZc1/iRJP/xY69+NWk3R3j/t8leTOvbWh0SS2d3dvS2mzAQDwCBiNrdx8I+DnAr+mrvhL0AfJroRgDwOW5c4d+b/x7YOYpGAKiSQFDO/z0ALVeB/3sh/QxHq8wvoM8lkO9AvhRXi8Tkz9X/fylQ5acg/dkNz1YEGtzARHEAbkEPYdAOSBq9QrbsPhSLCYQKvamDSrORQbXmTGOugTrTWQb19nMOGiICdZ+v0VJlQCUaYzCOhoqaAJchDXYcISJIxiokPen8tWgCNQ05XBsOTYskJ8CVMypeT+PwcHHUBAIGr0CqVCoaAjUjmRRyNINUvMGkdIyGIFFSXVP36uKjMLaikDqcKkbVt3PSpUiTJluhcoRGLQqtRQZlkksufuXwMlCCxOFp0Ci4APlyFYAokNIhKKegmxibgMSl1f4dzkqilfMXokZJTdbViaYMxHd3I+FUSv0Q325GPJICzoiiQOLghPVxdarXxA7BlFLmpU0miKSMLPkQrWNmb0mgWaS6SGnoScnokXCGSrVCkJ3l2vvaggI4u58JnhxHgyHgpeBp6KWgcVRStarRNGjEVJ7/98sQHM2AfPnnjL3Y3vn36V+4aBYQUv3IL+CiGFhiicVQMA==) format('woff2');font-weight:400;font-style:normal;font-display:swap}
 :root{color-scheme:light;
-  --ink:#111111;--white:#FFFFFF;--concrete:#EDEDEB;--graphite:#5C5C5C;--yellow:#FFC900;--live:#E8322B;
+  --ink:#111111;--white:#f6f5ee;--concrete:#EDEDEB;--graphite:#5C5C5C;--yellow:#ffda35;--live:#E8322B;
   --tile-dot:#E0AF00;--lens-pupil:#2B2B2B;--error-bg:#FDECEA;
   --font-ui:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--font-mark:'Akuku Mark',system-ui,sans-serif;
   --bg:var(--white);--surface:var(--white);--button:var(--concrete);--line:#d9d9d5;--text:var(--ink);
@@ -58,7 +58,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .card .icon{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--button);margin-bottom:4px}
 body:not([data-state=ok]) .card strong{font-size:27px;font-weight:800;letter-spacing:-.015em;line-height:1.15;max-width:11em}
 body:not([data-state=ok]) .card p{font-size:15px;line-height:1.5;max-width:26em}
-.brandmark{width:220px;height:220px;max-width:58vw;max-height:38vh;stroke:none;margin-bottom:8px}
+.brandmark{width:124px;height:124px;max-width:58vw;max-height:38vh;stroke:none;margin-bottom:8px}
 .brandmark .bg{fill:var(--yellow)}.brandmark .ink{fill:var(--ink)}.brandmark .pupil{fill:var(--lens-pupil)}
 .brandmark .glint{fill:var(--white)}.brandmark .rec{fill:var(--live)}
 #notice:not(:has(button:not([hidden]))){display:none}
@@ -107,11 +107,9 @@ body:not([data-state=ok]):has(#notice button:not([hidden])) #bar .ctl{display:no
 body[data-state=ok] #app{grid-template:"tile" 1fr "top" auto "bar" auto/1fr;gap:0;padding:0}
 body[data-state=ok] #tile{border-radius:0}
 body[data-state=ok] #top{grid-area:top;position:relative;display:block;margin:0;border-radius:0;
-  background:var(--white);color:var(--ink);min-width:0;padding:24px 18px 4px}
-body[data-state=ok] #top::before{content:"";position:absolute;top:0;left:0;right:0;height:12px;
+  background:var(--white);color:var(--ink);min-width:0;padding:14px 18px 4px}
+body[data-state=ok] #top::before{content:"";position:absolute;top:0;left:0;right:0;height:5px;
   background-color:var(--yellow);background-image:radial-gradient(circle,var(--tile-dot) 3px,transparent 3.5px);background-size:16px 12px}
-.liveHead{display:none}
-body[data-state=ok] .liveHead{display:block;margin:0 0 3px;font-size:24px;font-weight:800;letter-spacing:-.015em;line-height:1.15;color:var(--ink)}
 body[data-state=ok] .statusRow{display:block}
 body[data-state=ok] #dot{display:none}
 body[data-state=ok] #status{font-size:15px;font-weight:600;line-height:1.4;color:var(--ink)}
@@ -141,7 +139,6 @@ body[data-state=ok] #mic[aria-pressed=false] .ico{background:var(--concrete);col
     background:var(--white);padding:10px 12px max(12px,env(safe-area-inset-bottom))}
   body[data-state=ok] .ctl{flex-direction:row;min-width:0;gap:12px;padding:5px 6px;font-size:13px}
   body[data-state=ok] .ctl .ico{width:42px;height:42px;flex:none}
-  body[data-state=ok] .liveHead{font-size:20px}
 }
 
 #sheet{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;background:rgba(0,0,0,.5)}
@@ -171,6 +168,31 @@ button:disabled{opacity:.38;cursor:default}
 
 #dim{position:fixed;inset:0;z-index:6;background:#000;display:grid;place-items:center;color:#3c4043;font-size:13px}
 @media (orientation:landscape){#panel{max-width:480px;border-radius:28px 28px 0 0}}
+.card{overflow:auto;align-content:safe center}
+#grid{position:absolute;inset:0;margin:auto;pointer-events:none;
+  background:linear-gradient(90deg,transparent calc(100% - 1px),#fff9 0) 0 0/33.333% 100%,
+  linear-gradient(transparent calc(100% - 1px),#fff9 0) 0 0/100% 33.333%}
+#tools label{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}
+#tools input{max-width:48%;accent-color:#927000}
+#tools input[type=checkbox]{width:22px;height:22px}
+#slow{color:inherit;text-decoration:underline;padding:10px 0}
+#panel{gap:14px}
+#dim{color:transparent}
+@media(prefers-reduced-motion:no-preference){
+ .brandmark .pupil,.brandmark .glint{animation:look 3s ease-in-out 2}
+ @keyframes look{30%{transform:translateX(-55px)}60%{transform:translateX(55px)}}
+ #panel{animation:slide .18s ease-out}
+ @keyframes slide{from{transform:translateY(12px);opacity:0}}
+}
+@media(prefers-color-scheme:dark){
+ :root{color-scheme:dark;--white:#151616;--ink:#f6f5ee;--concrete:#303131;--graphite:#c5c6c5;--line:#494949}
+ .seg [aria-pressed=true],.seg [aria-pressed=true] small,#pause[aria-pressed=true] .ico,
+ body[data-paused=true] #livePill{color:#111}
+ #livePill{color:white}
+ .brandmark .ink{fill:#111}
+ .brandmark .glint{fill:white}
+ #brandPill,body[data-state=ok] .chip{background:#151616e8;color:white}
+}
 </style>
 <div id="app">
   <header id="top">
@@ -178,14 +200,13 @@ button:disabled{opacity:.38;cursor:default}
       <span class="badge">AK / 01</span>
       <span class="wordmark"><span class="jp">アクク</span><span class="en">AKUKU</span></span>
     </div>
-    <strong class="liveHead">Akuku! We can see you.</strong>
-    <div class="statusRow">
+    <button id="slow" hidden>Low frame rate · Switch to 720p</button><div class="statusRow">
       <span id="dot"></span>
       <div><div id="status" role="status">Connecting to the computer…</div><div id="sub" hidden></div></div>
     </div>
   </header>
   <main id="tile">
-    <video autoplay muted playsinline></video>
+    <video autoplay muted playsinline></video><div id="grid" hidden></div>
     <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 7.5A9 9 0 1 0 19.1 7.5Q12 11 4.9 7.5Z"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span><span id="livePillText">LIVE</span></span></div>
     <span id="stats" class="chip"></span>
     <span id="lensChip" class="chip"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg><span id="lensName">Main</span></span>
@@ -197,8 +218,8 @@ button:disabled{opacity:.38;cursor:default}
     </div>
     <div id="notice" class="card">
       <svg class="brandmark" viewBox="0 0 1024 1024" role="img" aria-label="Akuku"><rect class="bg" width="1024" height="1024" rx="232"/><circle class="ink" cx="512" cy="604" r="304"/><circle class="pupil" cx="512" cy="640" r="116"/><circle class="glint" cx="598" cy="586" r="40"/><rect class="bg" x="150" y="150" width="724" height="200"/><ellipse class="bg" cx="512" cy="330" rx="440" ry="140"/><circle class="rec" cx="836" cy="188" r="44"/></svg>
-      <strong>Show yourself to the computer.</strong>
-      <p>The browser will ask for the camera. The picture goes straight to your computer, no cloud.</p>
+      <strong>Connect your camera.</strong>
+      <p>Only connect to a computer you recognize. Your video goes directly to it.</p>
       <p id="startText">The camera is off.</p>
       <button id="start" class="primary" hidden>Turn camera on</button>
       <p id="takeoverText">This phone is not live. You can take over:</p>
@@ -225,6 +246,16 @@ button:disabled{opacity:.38;cursor:default}
 <div id="sheet" hidden>
   <section id="panel" role="dialog" aria-labelledby="sheetTitle">
     <h2 id="sheetTitle">Settings</h2>
+    <div class="group settings" id="tools" hidden>
+      <label>Framing grid<input id="thirds" type="checkbox"></label>
+      <div id="adjust"></div><small id="feedback" role="status"></small>
+    </div>
+    <div class="group settings" id="profiles"><span>Wi-Fi profile</span>
+      <div class="seg" role="group" aria-label="Wi-Fi profile">
+        <button id="smooth">Smooth</button><button id="auto">Auto</button><button id="detail">Detail</button>
+      </div>
+      <small>Auto starts at 1080p and drops to 720p if frames slow down.</small>
+    </div>
     <div class="group settings"><span>Quality</span>
       <div class="seg" role="group" aria-label="Quality">
         <button id="r720" aria-pressed="true">720p</button>
@@ -259,7 +290,7 @@ button:disabled{opacity:.38;cursor:default}
     <button id="done">Done</button>
   </section>
 </div>
-<div id="dim" hidden>Camera is live · tap to show the preview</div>
+<div id="dim" hidden>Tap to show the preview</div>
 <script>
 let W = 1280, H = 720;
 const $ = s => document.querySelector(s);
@@ -394,11 +425,66 @@ async function keepAwake() {
 let stalls = 0;
 const BUSY = 'The camera gives no picture. Another tab or app may be using it: close it, then tap “Turn camera on”.';
 
+function frameGrid() {
+  const grid = $('#grid');
+  grid.hidden = !$('#thirds').checked || !stream || !video.videoWidth;
+  if (grid.hidden) return;
+  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+  grid.style.width = video.videoWidth * scale + 'px';
+  grid.style.height = video.videoHeight * scale + 'px';
+}
+video.addEventListener('resize', frameGrid);
+window.addEventListener('resize', frameGrid);
+$('#thirds').onchange = frameGrid;
+
+function cameraTools(track) {
+  $('#tools').hidden = !track;
+  $('#adjust').replaceChildren();
+  $('#adjust').inert = false;
+  $('#feedback').textContent = '';
+  frameGrid();
+  if (!track?.getCapabilities) return;
+  const caps = track.getCapabilities(), initial = track.getSettings(), values = {};
+  for (const [key, title] of Object.entries({zoom:'Zoom', brightness:'Brightness',
+    exposureCompensation:'Exposure ±', focusMode:'Lock focus', exposureMode:'Lock exposure'})) {
+    const cap = caps[key], mode = key.endsWith('Mode');
+    if (initial[key] == null || !cap) continue;
+    if (mode ? !cap.includes('manual') || !cap.includes('continuous') : !(cap.max > cap.min)) continue;
+    const label = document.createElement('label'), input = document.createElement('input');
+    if (mode) input.type = 'checkbox';
+    else Object.assign(input, {type:'range', min:cap.min, max:cap.max, step:cap.step || 'any'});
+    const sync = () => {
+      const current = track.getSettings()[key];
+      if (mode) input.checked = current === 'manual';
+      else input.value = current;
+    };
+    sync();
+    label.append(title, input);
+    $('#adjust').append(label);
+    input.onchange = async () => {
+      const next = mode ? (input.checked ? 'manual' : 'continuous') : input.valueAsNumber;
+      const group = $('#adjust');
+      group.inert = true;
+      try {
+        await track.applyConstraints({advanced:[{...values, [key]:next}]});
+        if (track.getSettings()[key] !== next) throw Error();
+        values[key] = next;
+        if (input.isConnected) $('#feedback').textContent = '';
+      } catch {
+        if (input.isConnected) $('#feedback').textContent = 'Camera could not apply this setting.';
+      } finally {
+        if (input.isConnected) { sync(); group.inert = false; }
+      }
+    };
+  }
+}
+
 function stopCamera() {
   generation++;
   stream?.getTracks().forEach(t => t.stop());
   stream = null;
   video.srcObject = null;
+  cameraTools(null);
 }
 
 async function startCamera() {
@@ -424,7 +510,9 @@ async function startCamera() {
   } catch (e) {
     if (gen !== generation) return;
     const hints = {
-      NotAllowedError: 'Allow this page to use the camera, then tap “Turn camera on”.',
+      NotAllowedError: /iPhone|iPad/.test(navigator.userAgent)
+        ? 'Open website settings in Safari, allow Camera and try again.'
+        : 'Open site permissions in your browser, allow Camera and try again.',
       NotReadableError: BUSY,
     };
     status(hints[e.name] || 'Could not turn the camera on: ' + e.message, 'warn');
@@ -446,6 +534,7 @@ async function startCamera() {
   if (track.getCapabilities?.().focusMode?.includes('continuous'))
     track.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
   video.srcObject = s;
+  cameraTools(track);
   setTimeout(() => {
     if (gen !== generation || document.hidden) return;
     if (video.videoWidth) { stalls = 0; return; }
@@ -984,11 +1073,30 @@ function connect() {
       return;
     }
     status(opened ? 'Connection lost, reconnecting…'
-                  : 'Can\u2019t reach the computer. Is Akuku running there? Retrying…', 'warn');
+                  : 'Can\u2019t reach the computer. Check the same Wi-Fi or try USB. Retrying…', 'warn');
     if (!stream && !awaitingTrust && !DirectSocket.broken && fast !== 'on' && fast !== 'starting') startCamera();
     retry = setTimeout(connect, 1500);
   };
 }
+
+let automatic = false, slowSeconds = 0;
+function profile(auto, high) {
+  automatic = auto;
+  slowSeconds = 0;
+  $('#slow').hidden = true;
+  sendText(high ? 'res:1920x1080' : 'res:1280x720');
+  showProfile();
+}
+function showProfile() {
+  const wifi = !cable && !usbReady && location.hostname !== 'localhost' && !!stream;
+  $('#profiles').hidden = !wifi;
+  if (cable || usbReady || H === 2160) automatic = false;
+  for (const [id, active] of [['auto',automatic],['smooth',!automatic && H === 720],['detail',!automatic && H === 1080]])
+    $('#' + id).setAttribute('aria-pressed', active);
+}
+$('#auto').onclick = () => profile(true, true);
+$('#detail').onclick = () => profile(false, true);
+$('#smooth').onclick = $('#slow').onclick = () => profile(false, false);
 
 setInterval(() => {
   Watchdog.check(ws);
@@ -996,6 +1104,12 @@ setInterval(() => {
   if (fast === 'on') $('#stats').textContent = live ? `computer: ${computerFps} fps` : '';
   else $('#stats').textContent = live && stream
     ? `${sentFrames} fps · ${(bytes * 8 / 1e6).toFixed(1)} Mb/s · computer: ${computerFps} fps` : '';
+  showProfile();
+  const low = live && !paused && !document.hidden && !$('#profiles').hidden && H === 1080
+    && computerFps > 0 && computerFps < 18;
+  slowSeconds = low ? slowSeconds + 1 : 0;
+  $('#slow').hidden = automatic || slowSeconds < 5;
+  if (automatic && slowSeconds === 5) profile(true, false);
   sentFrames = 0; bytes = 0;
 }, 1000);
 
@@ -1028,6 +1142,7 @@ $('#m30').onclick = () => {
   sendText('mode:30');
 };
 function openSheet(only = '') {
+  showProfile();
   $('#sheet').dataset.only = only;
   $('#sheetTitle').textContent = only ? 'Lens' : 'Settings';
   if ($('#sheet').hidden && !history.state?.sheet) history.pushState({sheet: true}, '');
@@ -1094,8 +1209,8 @@ $('#o270').onclick = () => setOrient(270, flip, true);
 $('#fn').onclick = () => setOrient(rot, 'n', true);
 $('#fm').onclick = () => setOrient(rot, 'm', true);
 $('#fv').onclick = () => setOrient(rot, 'v', true);
-$('#r720').onclick = () => sendText('res:1280x720');
-$('#r1080').onclick = () => sendText('res:1920x1080');
+$('#r720').onclick = () => profile(false, false);
+$('#r1080').onclick = () => profile(false, true);
 $('#r2160').onclick = () => {
   if (H === 2160) return;
   if (cable && fast !== 'on' && fast !== 'starting') return sendText('res:3840x2160');
