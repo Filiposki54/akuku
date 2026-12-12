@@ -8,10 +8,7 @@ of this repository (see [LICENSE](../../LICENSE)).
 
 | File | Purpose |
 | --- | --- |
-| `icon.svg` | 1024 master: yellow tile, ink lens with pupil and highlight peeking from under the yellow "eyelid", red live dot. |
-| `icon-64.svg` | 64 px variant: no pupil, larger highlight (r48) and live dot (r56). |
-| `icon-32.svg` | 32 px variant: tile, lens and eyelid only, no live dot. |
-| `icon-16.svg` | 16 px variant: tile (rx200), lens (cy590 r380) and eyelid (cy270 rx520 ry160), no live dot. |
+| `icon.svg` | Single 1024 master: yellow tile, ink lens with pupil and highlight peeking from under the yellow "eyelid", red live dot. |
 | `icon-inverted.svg` | For yellow backgrounds: ink tile and eyelid, yellow lens, ink highlight, red live dot. |
 
 ## Tray icons (viewBox 0 0 24 24)
@@ -26,12 +23,7 @@ of this repository (see [LICENSE](../../LICENSE)).
 ## Raster files
 
 `png/icon-{16,24,32,48,64,128,256,512,1024}.png`, `icon-64.rgba`, `tray/tray-{white,black}{,-live}-{16,20,22,24,28,32,40,48,64}.rgba`,
-and `akuku.ico` (16, 24, 32, 48, 64, 256) are generated — do not edit them by hand; re-run `scripts/brand-icons.sh` after changing any SVG. Each app icon raster size uses the closest variant:
-
-- 16 px ← `icon-16.svg`
-- 24, 32 px ← `icon-32.svg`
-- 48, 64 px ← `icon-64.svg`
-- 128 px and up ← `icon.svg` (master)
+`akuku.ico` (16, 24, 32, 48, 64, 256), and `site/icon-{32,256}.png` are generated from `icon.svg` and the tray SVGs — do not edit them by hand; re-run `scripts/brand-icons.sh` after changing any SVG.
 
 ## Regenerating
 

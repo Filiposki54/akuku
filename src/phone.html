@@ -163,10 +163,11 @@ button:disabled{opacity:.45;cursor:default}
 @keyframes hideHint{0%,70%{opacity:1}100%{opacity:0}}
 @media(prefers-reduced-motion:no-preference){#sheet{animation:slide .16s ease-out}@keyframes slide{from{transform:translateY(10px);opacity:0}}}
 </style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="brandMark" viewBox="0 0 1024 1024"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="604" r="304" fill="#111111"/><circle cx="512" cy="640" r="116" fill="#2B2B2B"/><circle cx="598" cy="586" r="40" fill="#FFFFFF"/><rect x="150" y="150" width="724" height="200" fill="#FFC900"/><ellipse cx="512" cy="330" rx="440" ry="140" fill="#FFC900"/><circle cx="836" cy="188" r="44" fill="#E8322B"/></symbol></svg>
 <div id="app">
   <header id="top">
     <div class="lockup">
-      <svg class="brandmark" viewBox="0 0 1024 1024" role="img" aria-label="Akuku"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="604" r="304" fill="#111111"/><circle cx="512" cy="640" r="116" fill="#2B2B2B"/><circle cx="598" cy="586" r="40" fill="#FFFFFF"/><rect x="150" y="150" width="724" height="200" fill="#FFC900"/><ellipse cx="512" cy="330" rx="440" ry="140" fill="#FFC900"/><circle cx="836" cy="188" r="44" fill="#E8322B"/></svg>
+      <svg class="brandmark" viewBox="0 0 1024 1024" role="img" aria-label="Akuku"><use href="#brandMark"/></svg>
       Akuku <span class="jp">アクク</span>
     </div>
     <button id="slow" hidden>Low frame rate · Switch to 720p</button>
@@ -176,7 +177,7 @@ button:disabled{opacity:.45;cursor:default}
   </header>
   <main id="tile">
     <video autoplay muted playsinline></video><div id="grid" hidden></div><div id="hudReadout" aria-hidden="true"></div>
-    <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="590" r="340" fill="#111111"/><ellipse cx="512" cy="300" rx="480" ry="150" fill="#FFC900"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span><span id="livePillText">LIVE</span></span></div>
+    <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 1024 1024" aria-hidden="true"><use href="#brandMark"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span><span id="livePillText">LIVE</span></span></div>
     <span id="stats" class="chip"></span>
     <span id="lensChip" class="chip"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg><span id="lensName">Main</span></span>
     <div id="fastInfo" class="card" hidden>
