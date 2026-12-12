@@ -168,6 +168,7 @@ cleanup() {
 # so a red check is the mutation's doing. A mutation that leaves its checks green means a test that
 # cannot fail: fix it or delete it.
 MUTATIONS=$(cat <<'LIST'
+dead-demo ;; install-demo ;; image.hidden = !image.hidden; ==> image.hidden = false;
 trust-skipped ;; trust-screen ;; return !DirectSocket.isTrusted(print); ==> return false;
 no-frames ;; live ;; inflight >= 4) return; ==> inflight >= 0) return;
 translated-page ;; notranslate ;; @a26945d
@@ -276,7 +277,12 @@ mutate() {
       survived=1; continue 2
     done
     page=$out/$id.html
-    if [[ $src == @* ]]; then
+    if [[ $id == dead-demo ]]; then
+      cp "$ROOT/site/index.html" "$page" || fail "missing install site"
+      replace_once "$page" "${src%% ==> *}" "${src#* ==> }" || fail "missing demo action"
+      export AKUKU_VERIFY_SITE=$page
+      page=$PAGE
+    elif [[ $src == @* ]]; then
       git -C "$ROOT" show "${src#@}:src/phone.html" > "$page" || fail "no page at ${src#@}"
     else
       cp "$PAGE" "$page"
@@ -291,6 +297,7 @@ mutate() {
     notrust=; grep -q requiresConfirmation "$page" || notrust=1
     AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
       "$HERE/ci.sh" "$BIN" "$out/$id" > "$out/$id.log" 2>&1
+    unset AKUKU_VERIFY_SITE
     red=(); green=(); setup=(); errored=()
     for c in $expect; do
       # A setup check must still pass, so the checks after it ran on the state they expect.
