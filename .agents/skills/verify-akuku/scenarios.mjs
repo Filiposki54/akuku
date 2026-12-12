@@ -104,7 +104,7 @@ await check('profiles', async () => {
   const visible = await main.tab.eval(`document.querySelector('#auto').getClientRects().length > 0`);
   await main.click('#auto');
   const high = await main.until(x => x.live && /1080p/.test(x.sub), 10000);
-  await main.click('#smooth');
+  await main.click('#r720');
   const low = await main.until(x => x.live && /720p/.test(x.sub), 10000);
   await main.click('#done');
   return [visible && high.live && /1080p/.test(high.sub) && low.live && /720p/.test(low.sub), 'Auto starts at 1080p, Smooth returns to 720p'];
