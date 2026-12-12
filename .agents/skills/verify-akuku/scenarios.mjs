@@ -74,21 +74,22 @@ await check('install-demo', async () => {
   const site = await openTab(port, pathToFileURL(process.env.AKUKU_VERIFY_SITE || root + '/site/index.html').href);
   try {
     await site.viewport(360, 780);
-    const ok = await site.eval(`(() => {
+    const problem = await site.eval(`(() => {
       const shown = selector => !!document.querySelector(selector)?.getClientRects().length;
+      const fits = () => innerWidth === 360 && document.body.scrollWidth <= innerWidth;
       const [win, linux] = document.querySelectorAll('nav button');
       win.click();
-      if (!shown('.download') || shown('#cmd')) return false;
+      if (!shown('.download') || shown('#cmd') || !fits()) return 'Windows';
       linux.click();
-      if (!shown('#cmd') || shown('.download')) return false;
+      if (!shown('#cmd') || shown('.download') || !fits()) return 'Linux';
       const demo = document.querySelector('figure button');
       demo.click();
-      if (shown('figure img') || !shown('figure svg')) return false;
+      if (shown('figure img') || !shown('figure svg') || !fits()) return 'preview';
       demo.click();
-      return shown('figure img') && !shown('figure svg') && document.body.scrollWidth <= innerWidth;
+      return shown('figure img') && !shown('figure svg') && fits() ? '' : 'setup';
     })()`);
     await site.shot(run + '/shots/install.png');
-    return [ok, 'switch installers and return from preview to setup'];
+    return [!problem, problem || 'switch installers and return from preview to setup'];
   } finally { await site.close(); }
 });
 

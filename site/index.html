@@ -15,7 +15,7 @@
 }
 :root{
   --ink:#111111;--white:#f6f5ee;--concrete:#EDEDEB;--graphite:#5C5C5C;
-  --yellow:#ffda35;--tile-dot:#E0AF00;--live:#E8322B;
+  --yellow:#ffda35;--tile-dot:#E0AF00;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--white);color:var(--ink);font:17px/1.55 Inter,system-ui,sans-serif}
@@ -25,11 +25,10 @@ header svg{flex:none;width:44px;height:44px}
 .jp{font-family:'Dela Gothic One',Inter,system-ui,sans-serif;font-size:26px;letter-spacing:.04em;line-height:1}
 .en{font-weight:800;font-size:15px;letter-spacing:.25em;transform:translateY(1px)}
 .tilestrip{height:12px;background-color:var(--yellow);background-image:radial-gradient(circle,var(--tile-dot) 3px,transparent 3.5px);background-size:16px 12px}
-h1{font-size:clamp(34px,7vw,60px);line-height:1.08;letter-spacing:-.02em;font-weight:800;margin:36px 0 14px;text-wrap:balance}
+h1{font-size:clamp(34px,7vw,60px);line-height:1.08;letter-spacing:-.05em;font-weight:800;margin:0 0 14px;text-wrap:balance}
 .lead{font-size:20px;color:var(--graphite);max-width:34em;margin:0 0 28px}
-.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
-.download{display:inline-flex;align-items:center;gap:10px;padding:14px 28px;border-radius:999px;background:var(--ink);color:var(--white);font-weight:600;text-decoration:none}
-.download i{width:10px;height:10px;border-radius:50%;background:var(--yellow)}
+.download{display:inline-flex;align-items:center;gap:10px;padding:14px 28px;font-weight:600;text-decoration:none}
+.download i{width:10px;height:10px;border-radius:50%;background:#111}
 a{color:var(--ink);text-decoration-color:var(--yellow);text-decoration-thickness:2px;text-underline-offset:3px}
 .download:focus-visible,a:focus-visible,button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 img{display:block;width:100%;height:auto;margin:0}
@@ -45,25 +44,20 @@ li span,.notes p{color:var(--graphite)}
 h2{font-size:22px;margin:24px 0 6px;font-weight:700}
 .notes p{margin:0;max-width:44em}
 footer{margin-top:48px}
-.linux{display:flex;align-items:center;gap:10px;margin:22px 0 6px;max-width:44em;background:var(--concrete);border-radius:12px;padding:8px 8px 8px 16px}
+.linux{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:44em;background:var(--concrete);border-radius:12px;padding:14px}
 .linux b{flex:none;font-weight:700}
-.linux code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
-.linux button{flex:none;padding:8px 16px;border:0;border-radius:999px;background:var(--ink);color:var(--white);font:inherit;font-size:15px;cursor:pointer}
-.hint{color:var(--graphite);font-size:14px;margin:0}
+.linux code{flex-basis:100%;min-width:0;overflow-wrap:anywhere;font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
+.linux button{flex:none;padding:8px 16px;border:0;font:inherit;font-size:15px;cursor:pointer}
+.hint{color:var(--graphite);font-size:14px;margin:12px 0 0}
 [hidden]{display:none}
 header a{margin-left:auto;font-size:14px}
 .hero{display:grid;grid-template-columns:1fr 1.15fr;align-items:center;gap:40px;margin:48px 0}
 .hero>*{min-width:0}
-h1{margin-top:0;letter-spacing:-.05em}
 button{color:inherit;font:inherit;cursor:pointer}
 nav{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
 nav button,figure button{background:none;border:0;border-radius:10px;padding:10px 14px;font-weight:600}
 nav [aria-pressed=true]{background:var(--concrete)}
 .download,.linux button{border-radius:12px;background:var(--yellow);color:#111}
-.download i{background:#111}
-.hint{margin-top:12px}
-.linux{flex-wrap:wrap}
-.linux code{flex-basis:100%;white-space:normal;overflow-wrap:anywhere}
 .stage{position:relative;background:#151616;border-radius:18px;overflow:hidden}
 .stage svg:not([hidden]){display:block;width:100%;height:auto}
 figcaption{display:flex;align-items:center;justify-content:space-between;margin-top:8px;gap:10px}
@@ -163,7 +157,7 @@ function selectPlatform(selected) {
 }
 for (const button of platforms) button.onclick = () => selectPlatform(button);
 if (/Linux/.test(navigator.platform) && !/Android/.test(navigator.userAgent)) selectPlatform(platforms[1]);
-else if (/^Win/.test(navigator.platform)) selectPlatform(platforms[0]);
+else selectPlatform(platforms[0]);
 document.querySelector('nav').hidden = false;
 
 const demo = document.querySelector('figure button');
