@@ -168,6 +168,7 @@ cleanup() {
 # so a red check is the mutation's doing. A mutation that leaves its checks green means a test that
 # cannot fail: fix it or delete it.
 MUTATIONS=$(cat <<'LIST'
+dead-demo ;; install-demo ;; image.hidden = !image.hidden; ==> image.hidden = false;
 trust-skipped ;; trust-screen ;; return !DirectSocket.isTrusted(print); ==> return false;
 no-frames ;; live ;; inflight >= 4) return; ==> inflight >= 0) return;
 translated-page ;; notranslate ;; @a26945d
@@ -259,7 +260,7 @@ rust_mutant() {
 
 mutate() {
   [[ -x $BIN ]] || cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
-  local out line id expect src page only c notrust survived=0 red green setup errored
+  local out line id expect src page site only c notrust survived=0 red green setup errored
   out=$RUNS/mutate-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
   rm -f "${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}/baseline-ok"
   while IFS= read -r line; do
@@ -277,7 +278,15 @@ mutate() {
       survived=1; continue 2
     done
     page=$out/$id.html
-    if [[ $src == @* ]]; then
+    site=$ROOT/site/index.html
+    if [[ $id == dead-demo ]]; then
+      site=$out/site/index.html
+      if ! cp -r "$ROOT/site" "$out/site" || ! replace_once "$site" "${src%% ==> *}" "${src#* ==> }"; then
+        echo "FAIL: [mutant/$id] missing install demo action" | tee -a "$out/result.txt"
+        survived=1; continue
+      fi
+      page=$PAGE
+    elif [[ $src == @* ]]; then
       git -C "$ROOT" show "${src#@}:src/phone.html" > "$page" || fail "no page at ${src#@}"
     else
       cp "$PAGE" "$page"
@@ -290,7 +299,7 @@ mutate() {
     only=$(tr ' ' '\n' <<<"$expect" | sed 's/^+//' | paste -sd'|')
     # Pages from before the trust screen (#27) go straight to live.
     notrust=; grep -q requiresConfirmation "$page" || notrust=1
-    AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
+    AKUKU_VERIFY_SITE=$site AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
       "$HERE/ci.sh" "$BIN" "$out/$id" > "$out/$id.log" 2>&1
     red=(); green=(); setup=(); errored=()
     for c in $expect; do

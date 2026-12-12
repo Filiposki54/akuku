@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Akuku: your phone is your webcam</title>
 <meta name="description" content="Use your phone as a webcam. Scan a code, that's all. Free and open source.">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
 <link rel="apple-touch-icon" sizes="256x256" href="icon-256.png">
 <style>
@@ -14,79 +14,128 @@
   font-weight:400;font-style:normal;font-display:swap;
 }
 :root{
-  --ink:#111111;--white:#FFFFFF;--concrete:#EDEDEB;--graphite:#5C5C5C;
-  --yellow:#FFC900;--tile-dot:#E0AF00;--live:#E8322B;
+  --ink:#111111;--white:#f6f5ee;--concrete:#EDEDEB;--graphite:#5C5C5C;
+  --yellow:#ffda35;--tile-dot:#E0AF00;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--white);color:var(--ink);font:17px/1.55 Inter,system-ui,sans-serif}
-main{max-width:960px;margin:0 auto;padding:0 20px 40px}
+main{max-width:1100px;margin:0 auto;padding:0 20px 40px}
 header{display:flex;align-items:center;gap:14px;padding:28px 0 22px}
 header svg{flex:none;width:44px;height:44px}
 .jp{font-family:'Dela Gothic One',Inter,system-ui,sans-serif;font-size:26px;letter-spacing:.04em;line-height:1}
 .en{font-weight:800;font-size:15px;letter-spacing:.25em;transform:translateY(1px)}
 .tilestrip{height:12px;background-color:var(--yellow);background-image:radial-gradient(circle,var(--tile-dot) 3px,transparent 3.5px);background-size:16px 12px}
-.stationstrip{margin-top:12px;background:var(--ink);color:var(--white);text-align:center;font-size:14px;letter-spacing:.06em;padding:10px 16px;white-space:nowrap;overflow:hidden}
-.stationstrip .live{color:var(--live);font-weight:700}
-h1{font-size:clamp(34px,7vw,60px);line-height:1.08;letter-spacing:-.02em;font-weight:800;margin:36px 0 14px;text-wrap:balance}
+h1{font-size:clamp(34px,7vw,60px);line-height:1.08;letter-spacing:-.05em;font-weight:800;margin:0 0 14px;text-wrap:balance}
 .lead{font-size:20px;color:var(--graphite);max-width:34em;margin:0 0 28px}
-.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
-.download{display:inline-flex;align-items:center;gap:10px;padding:14px 28px;border-radius:999px;background:var(--ink);color:var(--white);font-weight:600;text-decoration:none}
-.download i{width:10px;height:10px;border-radius:50%;background:var(--yellow)}
+.download{display:inline-flex;align-items:center;gap:10px;padding:14px 28px;font-weight:600;text-decoration:none}
+.download i{width:10px;height:10px;border-radius:50%;background:#111}
 a{color:var(--ink);text-decoration-color:var(--yellow);text-decoration-thickness:2px;text-underline-offset:3px}
 .download:focus-visible,a:focus-visible,button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
-img{display:block;width:100%;height:auto;margin:44px 0 12px;border:1px solid var(--concrete);border-radius:16px}
+img{display:block;width:100%;height:auto;margin:0}
 figure{margin:0}
 figcaption,footer{color:var(--graphite);font-size:14px}
 ol{list-style:none;counter-reset:n;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:28px;padding:0;margin:48px 0}
 li{counter-increment:n}
 li::before{content:counter(n);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--concrete);color:var(--ink);font-weight:700;margin-bottom:12px}
-li:first-child::before{background:var(--yellow)}
+li:first-child::before{background:var(--yellow);color:#111}
 strong{display:block;font-size:19px;font-weight:700}
 li span,.notes p{color:var(--graphite)}
 .notes{border-top:1px solid var(--concrete);padding-top:28px}
 h2{font-size:22px;margin:24px 0 6px;font-weight:700}
 .notes p{margin:0;max-width:44em}
 footer{margin-top:48px}
-.linux{display:flex;align-items:center;gap:10px;margin:22px 0 6px;max-width:44em;background:var(--concrete);border-radius:12px;padding:8px 8px 8px 16px}
+.linux{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:44em;background:var(--concrete);border-radius:12px;padding:14px}
 .linux b{flex:none;font-weight:700}
-.linux code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
-.linux button{flex:none;padding:8px 16px;border:0;border-radius:999px;background:var(--ink);color:var(--white);font:inherit;font-size:15px;cursor:pointer}
-.hint{color:var(--graphite);font-size:14px;margin:0}
-@media (max-width:520px){
-  .stationstrip{font-size:11px;letter-spacing:.02em;padding:10px 8px}
-  header svg{width:38px;height:38px}
-  .jp{font-size:22px}
+.linux code{flex-basis:100%;min-width:0;overflow-wrap:anywhere;font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
+.linux button{flex:none;padding:8px 16px;border:0;font:inherit;font-size:15px;cursor:pointer}
+.hint{color:var(--graphite);font-size:14px;margin:12px 0 0}
+[hidden]{display:none}
+header a{margin-left:auto;font-size:14px}
+.hero{display:grid;grid-template-columns:1fr 1.15fr;align-items:center;gap:40px;margin:48px 0}
+.hero>*{min-width:0}
+button{color:inherit;font:inherit;cursor:pointer}
+nav{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
+nav button,figure button{background:none;border:0;border-radius:10px;padding:10px 14px;font-weight:600}
+nav [aria-pressed=true]{background:var(--concrete)}
+.download,.linux button{border-radius:12px;background:var(--yellow);color:#111}
+.stage{position:relative;background:#151616;border-radius:18px;overflow:hidden}
+.stage svg:not([hidden]){display:block;width:100%;height:auto}
+figcaption{display:flex;align-items:center;justify-content:space-between;margin-top:8px;gap:10px}
+figure button{border:1px solid currentColor;flex:none}
+@media(prefers-reduced-motion:no-preference){
+ .stage svg{animation:appear .24s ease-out}
+ @keyframes appear{from{opacity:0;transform:translateY(8px)}}
+}
+@media(prefers-color-scheme:dark){
+ :root{--ink:#fafafa;--white:#151616;--concrete:#303131;--graphite:#c5c6c5}
+}
+@media(max-width:820px){
+ .hero{grid-template-columns:1fr;margin:32px 0;gap:28px}
+ header svg{width:36px;height:36px}
+ .jp{font-size:20px}
 }
 </style>
 <main>
   <header>
-    <svg viewBox="0 0 1024 1024" role="img" aria-label="Akuku icon"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="604" r="304" fill="#111111"/><circle cx="512" cy="640" r="116" fill="#2B2B2B"/><circle cx="598" cy="586" r="40" fill="#FFFFFF"/><rect x="150" y="150" width="724" height="200" fill="#FFC900"/><ellipse cx="512" cy="330" rx="440" ry="140" fill="#FFC900"/><circle cx="836" cy="188" r="44" fill="#E8322B"/></svg>
+    <svg viewBox="0 0 1024 1024" role="img" aria-label="Akuku icon"><rect width="1024" height="1024" rx="232" fill="#ffda35"/><circle cx="512" cy="604" r="304" fill="#111111"/><circle cx="512" cy="640" r="116" fill="#2B2B2B"/><circle cx="598" cy="586" r="40" fill="#FFFFFF"/><rect x="150" y="150" width="724" height="200" fill="#ffda35"/><ellipse cx="512" cy="330" rx="440" ry="140" fill="#ffda35"/><circle cx="836" cy="188" r="44" fill="#E8322B"/></svg>
     <span class="jp">アクク</span>
     <span class="en">AKUKU</span>
+    <a href="https://github.com/Filiposki54/akuku">Source code</a>
   </header>
   <div class="tilestrip" aria-hidden="true"></div>
-  <div class="stationstrip" aria-hidden="true">← スマホ phone · <span class="live">● LIVE</span> · WebRTC · パソコン computer →</div>
+  <section class="hero">
+  <div>
   <h1>Your phone is your webcam.</h1>
-  <p class="lead">Scan a code, that's all. No app on the phone, no account, no cable.</p>
-  <div class="actions">
+  <p class="lead">Install Akuku on your computer. Scan the code with your phone. No phone app, no account.</p>
+  <nav aria-label="Computer system" hidden>
+    <button aria-controls="windows">Windows 11</button>
+    <button aria-controls="linux">Linux</button>
+  </nav>
+  <div id="windows">
     <a class="download" href="https://github.com/Filiposki54/akuku/releases/latest/download/AkukuSetup.exe"><i aria-hidden="true"></i>Download for Windows 11</a>
-    <a href="https://github.com/Filiposki54/akuku">Source code</a>
+    <p class="hint">The installer is unsigned. Windows may show a SmartScreen warning. Check the download source before continuing.</p>
   </div>
+  <div id="linux">
   <div class="linux">
     <b>Linux</b>
     <code id="cmd">curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh</code>
     <button id="copy" type="button">Copy</button>
   </div>
-  <p class="hint">Windows shows a blue “protected your PC” box: choose “More info”, then “Run anyway”. Akuku is not signed yet.<br>
-  Linux: paste the line in a terminal. It asks for your password once. Paste it again later to update.</p>
+    <p class="hint">Run in Terminal. The camera driver needs your password. Repeat the command to update.</p>
+  </div>
+  </div>
   <figure>
-    <img src="window.png" width="960" height="540" alt="The Akuku window with a QR code to scan">
-    <figcaption>The whole interface on your computer. The code shown here is an example.</figcaption>
+    <div class="stage">
+      <img src="window.png" width="960" height="540" alt="Example pairing screen">
+      <svg hidden viewBox="0 0 480 270" role="img" aria-label="The same video appears on the phone and computer">
+        <defs>
+          <g id="scene">
+            <rect width="260" height="160" fill="#acc6c3"/>
+            <circle cx="200" cy="50" r="32" fill="#ffda35"/>
+            <path d="M0 130L90 36 210 160H0" fill="#587c7a"/>
+            <path d="M0 160L160 80 260 155V160" fill="#244945"/>
+          </g>
+          <clipPath id="screen"><rect width="100" height="160" rx="12"/></clipPath>
+        </defs>
+        <rect x="36" y="46" width="284" height="184" rx="16" fill="#393939"/>
+        <use href="#scene" x="48" y="58"/>
+        <path stroke="#eee" stroke-width="6" stroke-linecap="round" d="M32 236H324"/>
+        <g transform="translate(347 58)">
+          <rect x="-7" y="-7" width="114" height="174" rx="17" fill="#eee"/>
+          <g clip-path="url(#screen)"><use href="#scene" x="-60"/></g>
+        </g>
+        <text x="50" y="32" fill="#fff" font-family="monospace" font-size="14">● LIVE  /  AKUKU</text>
+      </svg>
+    </div>
+    <figcaption><span aria-live="polite">Demo · Scan the code on your own computer.</span>
+      <button hidden>Show preview →</button>
+    </figcaption>
   </figure>
+  </section>
   <ol>
     <li><strong>Install Akuku</strong><span>Windows: open AkukuSetup.exe. Linux: paste the command above in a terminal. Akuku opens by itself.</span></li>
     <li><strong>Scan the code</strong><span>Aim your phone camera at the code, on the same Wi-Fi network.</span></li>
-    <li><strong>Allow the camera</strong><span>The browser asks only once. Your picture appears on the computer right away.</span></li>
+    <li><strong>Allow the camera</strong><span>Trust your computer, allow camera access and choose Akuku in your video app.</span></li>
   </ol>
   <section class="notes">
     <h2>In a call</h2>
@@ -99,6 +148,29 @@ footer{margin-top:48px}
   <footer>Free and open source under the MIT license. <a href="https://github.com/Filiposki54/akuku">GitHub</a></footer>
 </main>
 <script>
+const platforms = document.querySelectorAll('nav button');
+function selectPlatform(selected) {
+  for (const button of platforms) {
+    button.setAttribute('aria-pressed', button === selected);
+    document.getElementById(button.getAttribute('aria-controls')).hidden = button !== selected;
+  }
+}
+for (const button of platforms) button.onclick = () => selectPlatform(button);
+if (/Linux/.test(navigator.platform) && !/Android/.test(navigator.userAgent)) selectPlatform(platforms[1]);
+else selectPlatform(platforms[0]);
+document.querySelector('nav').hidden = false;
+
+const demo = document.querySelector('figure button');
+demo.hidden = false;
+demo.onclick = () => {
+  const image = document.querySelector('figure img');
+  image.hidden = !image.hidden;
+  document.querySelector('figure svg').toggleAttribute('hidden', !image.hidden);
+  document.querySelector('figcaption span').textContent = image.hidden
+    ? 'Demo · Choose Akuku in your call.' : 'Demo · Scan the code on your own computer.';
+  demo.textContent = image.hidden ? '← Show setup' : 'Show preview →';
+};
+
 document.getElementById('copy').onclick = async e => {
   try {
     await navigator.clipboard.writeText(document.getElementById('cmd').textContent);
