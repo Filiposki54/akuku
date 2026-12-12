@@ -21,6 +21,8 @@ use crate::update::UpdateCheck;
 
 // The brand palette: ink, white, concrete, graphite and yellow, plus the one red of the live dot.
 const INK: u32 = 0x11_11_11;
+const STAGE: u32 = 0x151616;
+const SOFT: u32 = 0xba_be_bd;
 const WHITE: u32 = 0xff_ff_ff;
 const CONCRETE: u32 = 0xed_ed_eb;
 const GRAPHITE: u32 = 0x5c_5c_5c;
@@ -111,7 +113,7 @@ struct App {
     visible: bool,
     placement: Placement,
     normal_size: Option<PhysicalSize<u32>>,
-    clean: bool,
+    details: bool,
     qr: Option<(String, Qr)>,
     iphone: Option<(String, Qr)>,
     title: String,
@@ -303,48 +305,49 @@ impl Shell {
         )
     }
 
-    fn draw(&self, c: &mut Canvas, dark: bool) {
+    fn header(&self, c: &mut Canvas, status: &str) {
         let s = self.scale;
-        let header = Self::HEADER * s;
-        c.round_rect(0.0, 0.0, self.width, header, 0.0, (INK, 1.0));
-
-        let mark = 26.0 * s;
-        let (x, y) = (14.0 * s, (header - mark) / 2.0);
-        Self::icon(c, x, y, mark);
-        let fonts = draw::fonts();
-        let text_x = x + mark + 10.0 * s;
-        let jp = 18.0 * s;
-        // The horizontal lockup: アクク, then AKUKU on the same baseline.
-        let baseline = header / 2.0 + jp * 0.36;
-        let wide = c.text_spaced(
-            &fonts.display,
-            jp,
-            text_x,
-            baseline,
+        let f = draw::fonts();
+        let mid = Self::HEADER * s * 0.5;
+        let margin = 24.0 * s;
+        Self::icon(c, margin, mid - 14.0 * s, 28.0 * s);
+        let x = margin + 38.0 * s;
+        let logo = c.text_spaced(
+            &f.extra_bold,
+            25.0 * s,
+            x,
+            mid + 8.0 * s,
             (WHITE, 1.0),
-            "アクク",
-            0.04 * jp,
+            "Akuku",
+            -0.8 * s,
         );
-        let latin = 12.0 * s;
-        c.text_spaced(
-            &fonts.extra_bold,
-            latin,
-            text_x + wide + 10.0 * s,
-            baseline,
-            (YELLOW, 1.0),
-            "AKUKU",
-            0.25 * latin,
-        );
-
-        let strip = Self::STRIP * s;
-        c.round_rect(0.0, header, self.width, strip, 0.0, (YELLOW, 1.0));
-        let step = 8.0 * s;
-        let mut dot = step / 2.0;
-        while dot < self.width {
-            c.circle(dot, header + strip / 2.0, step * 0.1, (TILE_DOT, 1.0));
-            dot += step;
+        if self.width > 490.0 * s {
+            c.text(
+                &f.display,
+                15.0 * s,
+                x + logo + 13.0 * s,
+                mid + 6.0 * s,
+                (SOFT, 0.65),
+                "アクク",
+            );
         }
+        let size = 13.0 * s;
+        let left = self.width - margin - draw::measure(&f.mono, size, status);
+        if left > x + logo + 30.0 * s {
+            c.circle(left - 13.0 * s, mid, 3.8 * s, (YELLOW, 1.0));
+            c.text(&f.mono, size, left, mid + 4.5 * s, (CONCRETE, 1.0), status);
+        }
+        let strip = Self::STRIP * s;
+        c.round_rect(0.0, self.top - strip, self.width, strip, 0.0, (YELLOW, 1.0));
+        let mut dot = 4.0 * s;
+        while dot < self.width {
+            c.circle(dot, self.top - strip / 2.0, s, (TILE_DOT, 1.0));
+            dot += 8.0 * s;
+        }
+    }
 
+    fn draw(&self, c: &mut Canvas, dark: bool) {
+        self.header(c, "Akuku camera");
         if self.wide() {
             c.round_rect(
                 self.width - self.sidebar,
@@ -357,8 +360,7 @@ impl Shell {
         }
     }
 
-    /// The small app icon without the lens pupil, as on the 32px asset: yellow tile, dark lens,
-    /// yellow eyelid over it.
+    /// The same lens, glint and recording light as the phone wordmark.
     fn icon(c: &mut Canvas, x: f32, y: f32, size: f32) {
         let u = size / 1024.0;
         c.round_rect(x, y, size, size, 232.0 * u, (YELLOW, 1.0));
@@ -370,6 +372,150 @@ impl Shell {
             150.0 * u,
             (YELLOW, 1.0),
         );
+        c.circle(x + 512.0 * u, y + 640.0 * u, 129.0 * u, (YELLOW, 1.0));
+        c.circle(x + 605.0 * u, y + 571.0 * u, 48.0 * u, (WHITE, 1.0));
+        c.circle(x + 825.0 * u, y + 177.0 * u, 56.0 * u, (RED, 1.0));
+    }
+
+    /// The normal scan screen leaves the QR quiet zone intact. Smaller windows stack the
+    /// headline below the code. Connection errors and USB prompts use the detailed panel.
+    fn scan(&self, c: &mut Canvas, qr: &Qr, idle: &Idle, banner: Option<&str>) {
+        let f = draw::fonts();
+        let (w, h) = (self.width, self.height);
+        let s = self.scale;
+        let hotspot = idle.scan == Some(Idle::HOTSPOT);
+        let stacked = w < 620.0 * s && h > w * 1.12;
+        let unit = s
+            .min(w / if stacked { 360.0 } else { 820.0 })
+            .min((h - self.top) / if stacked { 540.0 } else { 398.0 });
+        c.buf.fill(STAGE);
+        self.header(
+            c,
+            if hotspot {
+                "Personal Hotspot"
+            } else {
+                "Waiting for phone"
+            },
+        );
+        let footer = 64.0 * unit;
+        let mut area = Rect::new(0.0, self.top, w, h - self.top - footer);
+        if let Some(text) = banner {
+            area.h -= draw_banner(c, &area, unit, text);
+        }
+        let unit = unit.min(area.h / if stacked { 495.0 } else { 262.0 });
+        let max_side = if stacked {
+            (area.h * 0.52).min(w - 52.0 * unit)
+        } else {
+            (w * 0.42).min(area.h - 56.0 * unit)
+        };
+        let side = qr.fitted(max_side.min(342.0 * unit) as usize) as f32;
+        let cx = if stacked { w / 2.0 } else { w * 0.255 };
+        let cy = if stacked {
+            area.y + area.h * 0.30
+        } else {
+            area.y + area.h / 2.0
+        };
+        let (x, y) = ((cx - side / 2.0).round(), (cy - side / 2.0).round());
+        draw_qr(qr, c, x as usize, y as usize, side as usize);
+        // Framing marks sit outside the white border.
+        for dx in [-1.0, 1.0] {
+            for dy in [-1.0, 1.0] {
+                let px = cx + dx * (side / 2.0 + 12.0 * unit);
+                let py = cy + dy * (side / 2.0 + 12.0 * unit);
+                let len = 22.0 * unit;
+                let stroke = 3.0 * unit;
+                c.round_rect(
+                    px - len * dx.max(0.0),
+                    py,
+                    len + stroke,
+                    stroke,
+                    unit,
+                    (YELLOW, 1.0),
+                );
+                c.round_rect(
+                    px,
+                    py - len * dy.max(0.0),
+                    stroke,
+                    len + stroke,
+                    unit,
+                    (YELLOW, 1.0),
+                );
+            }
+        }
+        let x = if stacked { 26.0 * unit } else { w * 0.52 };
+        let mut y = if stacked {
+            area.y + area.h * 0.61
+        } else {
+            cy - 109.0 * unit
+        };
+        let size = if stacked { 40.0 } else { 57.0 } * unit;
+        let label = if hotspot {
+            "01   /   PERSONAL HOTSPOT"
+        } else {
+            "01   /   WI-FI"
+        };
+        c.text_spaced(&f.mono, 14.0 * unit, x, y, (YELLOW, 1.0), label, 1.1 * unit);
+        y += 14.0 * unit;
+        for line in [
+            "Scan with",
+            if hotspot {
+                "your iPhone."
+            } else {
+                "your phone."
+            },
+        ] {
+            y += size * 0.95;
+            c.text_spaced(&f.extra_bold, size, x, y, (WHITE, 1.0), line, -1.7 * unit);
+        }
+        y += 13.0 * unit;
+        let lines = if hotspot {
+            [
+                "Keep Personal Hotspot on.",
+                "Open Camera and scan this code.",
+            ]
+        } else {
+            [
+                "Use the same Wi-Fi on both devices.",
+                "Open your phone camera and scan the code.",
+            ]
+        };
+        let body = if stacked { 15.0 } else { 18.0 } * unit;
+        for line in lines {
+            y += 1.36 * body;
+            c.text(&f.regular, body, x, y, (SOFT, 1.0), line);
+        }
+        let next = if idle.fault.is_some() {
+            "Preview only · No system camera"
+        } else {
+            "Next, allow camera access on your phone."
+        };
+        c.text(&f.bold, body, x, y + body * 2.0, (YELLOW, 1.0), next);
+        let base = h - footer;
+        c.round_rect(0.0, base, w, 1.0, 0.0, (WHITE, 0.13));
+        let x = 25.0 * unit;
+        let note = if idle.fault.is_some() {
+            "No system camera · Check the camera installation."
+        } else if hotspot {
+            "Keep the iPhone connected by cable."
+        } else if stacked {
+            "No Wi-Fi? Connect with USB."
+        } else {
+            "No Wi-Fi?   Android · plug in USB      iPhone · enable Personal Hotspot first"
+        };
+        let baseline = base + footer * 0.58;
+        c.text(&f.regular, 15.0 * unit, x, baseline, (CONCRETE, 1.0), note);
+        if !stacked {
+            let security = "Encrypted connection";
+            let size = 13.0 * unit;
+            c.text(
+                &f.mono,
+                size,
+                w - x - draw::measure(&f.mono, size, security),
+                baseline,
+                (SOFT, 1.0),
+                security,
+            );
+        }
     }
 }
 
@@ -1375,12 +1521,43 @@ impl Technical {
 
 /// What the sidebar says while the picture is coming through.
 struct Live {
+    details: bool,
+    ready: bool,
+    connection: String,
     dark: bool,
     headline: &'static str,
     rows: Vec<(&'static str, String)>,
 }
 
 impl Live {
+    const FOOT: f32 = 54.0;
+
+    fn footer(&self, c: &mut Canvas, s: f32) {
+        let f = draw::fonts();
+        let y = c.h as f32 - Self::FOOT * s;
+        let color = if self.ready { 0xab_eb_bd } else { YELLOW };
+        let x = 24.0 * s;
+        c.round_rect(0.0, y, c.w as f32, 1.0, 0.0, (WHITE, 0.14));
+        c.circle(x + 4.0 * s, y + 27.0 * s, 4.0 * s, (color, 1.0));
+        c.text(
+            &f.bold,
+            18.0 * s,
+            x + 18.0 * s,
+            y + 33.0 * s,
+            (color, 1.0),
+            self.headline,
+        );
+        let size = 13.0 * s;
+        c.text(
+            &f.mono,
+            size,
+            c.w as f32 - x - draw::measure(&f.mono, size, Self::HINT),
+            y + 32.0 * s,
+            (SOFT, 1.0),
+            Self::HINT,
+        );
+    }
+
     const BAA: &'static str = "ばあ!";
     const HINT: &'static str = "M mini · D details · F full screen";
 
@@ -1408,7 +1585,16 @@ impl Live {
         if let Some(cached) = chrome.as_ref() {
             c.buf.copy_from_slice(&cached.pixels);
         }
-        let preview = shell.preview();
+        let preview = if self.details {
+            shell.preview()
+        } else {
+            Rect::new(
+                0.0,
+                shell.top,
+                shell.width,
+                shell.height - shell.top - Self::FOOT * scale,
+            )
+        };
         Blit::into(
             &frame.pixels,
             frame.width as usize,
@@ -1423,7 +1609,7 @@ impl Live {
 
     /// Everything the sidebar shows, so the cache can tell when it went stale.
     fn key(&self) -> String {
-        let mut key = format!("{} {}", self.dark, self.headline);
+        let mut key = format!("{} {} {}", self.details, self.dark, self.headline);
         for (label, value) in &self.rows {
             key.push('\u{1}');
             key.push_str(label);
@@ -1514,14 +1700,19 @@ impl Chrome {
 
     fn new(shell: &Shell, scale: f32, live: &Live, key: &str) -> Chrome {
         let (w, h) = (shell.width as usize, shell.height as usize);
-        let mut pixels = vec![INK; w * h];
+        let mut pixels = vec![STAGE; w * h];
         let mut canvas = Canvas {
             buf: &mut pixels,
             w,
             h,
         };
-        shell.draw(&mut canvas, live.dark);
-        live.sidebar(&mut canvas, &shell.panel(), scale);
+        if live.details {
+            shell.draw(&mut canvas, live.dark);
+            live.sidebar(&mut canvas, &shell.panel(), scale);
+        } else {
+            shell.header(&mut canvas, &live.connection);
+            live.footer(&mut canvas, scale);
+        }
         Chrome {
             key: key.to_string(),
             pixels,
@@ -1550,12 +1741,17 @@ impl Pills {
         let (label, fill, ink) = if paused {
             ("PAUSED", YELLOW, INK)
         } else {
-            ("LIVE", RED, WHITE)
+            ("LIVE", PILL, WHITE)
         };
         let width = 2.0 * pad + 2.0 * dot + gap + Font::ExtraBold.measure(size, tracking, label);
         let mid = y + height / 2.0;
-        c.round_rect(x, y, width, height, height / 2.0, (fill, alpha));
-        c.circle(x + pad + dot, mid, dot, (ink, alpha));
+        c.round_rect(x, y, width, height, 7.0 * scale, (fill, alpha));
+        c.circle(
+            x + pad + dot,
+            mid,
+            dot,
+            (if paused { INK } else { RED }, alpha),
+        );
         c.text_spaced(
             &fonts.extra_bold,
             size,
@@ -1578,7 +1774,7 @@ impl Pills {
         }
         let text = draw::ellipsize(&fonts.mono, size, technical, room);
         let pill = 2.0 * pad + draw::measure(&fonts.mono, size, &text);
-        c.round_rect(text_x, y, pill, height, height / 2.0, (PILL, 0.78 * alpha));
+        c.round_rect(text_x, y, pill, height, 7.0 * scale, (PILL, 0.84 * alpha));
         c.text(
             &fonts.mono,
             size,
@@ -1635,7 +1831,7 @@ impl App {
             visible: true,
             placement: Placement::default(),
             normal_size: None,
-            clean: false,
+            details: false,
             qr,
             iphone: None,
             title: String::new(),
@@ -1913,11 +2109,14 @@ impl App {
         if let Some(info) = s.camera() {
             rows.push(("Phone", info));
         }
-        rows.push(("Connection", self.connection_line()));
+        let connection = self.connection_line();
+        rows.push(("Connection", connection.clone()));
         let camera = self.camera_row();
+        let paused = s.paused();
+        let ready = camera.is_some() && !paused;
         let headline = if camera.is_none() {
             "Preview only"
-        } else if s.paused() {
+        } else if paused {
             "Picture paused"
         } else {
             "Choose Akuku in your call."
@@ -1929,6 +2128,9 @@ impl App {
         };
         rows.push(("System camera", camera.unwrap_or_else(|| missing.into())));
         Live {
+            details: self.details,
+            connection,
+            ready,
             rows,
             dark: self.dark(),
             headline,
@@ -1976,7 +2178,7 @@ impl App {
         let frame = self.shared.frame();
         let paused = self.shared.paused();
         if frame.is_none() {
-            self.clean = false;
+            self.details = false;
             if self.normal_size.is_some() {
                 self.mini();
             }
@@ -2012,7 +2214,10 @@ impl App {
             // Full screen, or a window too narrow for a sidebar: the picture takes everything it
             // can and the pills fade away once the mouse and the keys rest.
             (Some(f), _, Some(technical))
-                if fullscreen || self.clean || self.normal_size.is_some() || !shell.wide() =>
+                if fullscreen
+                    || self.normal_size.is_some()
+                    || !shell.wide()
+                    || shell.height < 210.0 * scale =>
             {
                 Blit::fill(
                     &f.pixels,
@@ -2107,6 +2312,14 @@ fn draw_banner(c: &mut Canvas, area: &Rect, scale: f32, text: &str) -> f32 {
 
 fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: Option<&str>) {
     let shell = Shell::new(c.w as f32, c.h as f32, scale);
+    if (idle.steps || idle.scan == Some(Idle::HOTSPOT))
+        && let Some(qr) = qr
+        && shell.width >= 320.0 * scale
+        && shell.height >= 240.0 * scale
+    {
+        shell.scan(c, qr, idle, banner);
+        return;
+    }
     shell.draw(c, idle.dark);
     let preview = shell.preview();
     let reserved = banner.map_or(0.0, |text| draw_banner(c, &preview, scale, text));
@@ -2222,7 +2435,7 @@ impl ApplicationHandler<UserEvent> for App {
                                         >= Shell::WIDE_ENOUGH
                             }) =>
                     {
-                        self.clean = !self.clean
+                        self.details = !self.details
                     }
                     _ => {}
                 }
