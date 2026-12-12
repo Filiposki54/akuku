@@ -156,6 +156,53 @@ await check('mic', async () => {
   return [label === 'Mic on' && s.status === 'Live on your computer', `label "${label}", status "${s.status}", note "${s.sub}"`];
 });
 
+// --- Pause hides the picture while the phone stays live. The wire decides what to expect: an Akuku
+// older than this page ignores `pause:`, so CI's second run (this page, the latest release) cannot
+// pause at all and the page must still be live and unchanged rather than pretend.
+const wireText = (log, way, want) => log[way].some(want);
+
+async function untilWire(page, way, want, ms) {
+  const end = Date.now() + ms;
+  let log = await page.wireLog();
+  while (!wireText(log, way, want) && Date.now() < end) {
+    await sleep(200);
+    log = await page.wireLog();
+  }
+  return log;
+}
+
+await check('pause', async () => {
+  await main.wire();
+  await main.click('#pause');
+  let log = await untilWire(main, 'sent', (t) => t === 'pause:1', 4_000);
+  if (!wireText(log, 'sent', (t) => t === 'pause:1')) {
+    return [false, `the button sent nothing: ${JSON.stringify(log.sent.slice(-3))}`];
+  }
+  log = await untilWire(main, 'got', (t) => t.startsWith('paused:'), 4_000);
+  const label = () => main.tab.eval(`document.querySelector('#pauseLabel').textContent`);
+  const pill = () => main.tab.eval(`document.querySelector('#livePill').textContent`);
+  const still = await main.state();
+  if (!wireText(log, 'got', (t) => t === 'paused:1')) {
+    // No answer, so this computer predates the feature. The paused look is a property of the page,
+    // so the layout of it is still measured, from the page's own handler.
+    await main.computerSays('paused:1');
+    await snap(main, 'paused');
+    await main.computerSays('paused:0');
+    return [still.live && !still.paused && (await label()) === 'Pause' && (await pill()) === 'LIVE',
+      `this computer predates pause: still live ${still.live} ${still.fps} fps, button "${await label()}", `
+      + `no echo after ${JSON.stringify(log.sent.slice(-1))}`];
+  }
+  await snap(main, 'paused');
+  const onLabel = await label();
+  const onPill = await pill();
+  await main.click('#pause');
+  const off = await main.until((x) => !x.paused && x.live, 8_000);
+  const back = await label();
+  return [still.paused && onLabel === 'Resume' && onPill === 'PAUSED' && still.live && off.live && back === 'Pause',
+    `paused: ${still.paused}, button "${onLabel}", pill "${onPill}", still live: ${still.live} ${still.fps} fps; `
+    + `resumed: ${off.live}, button "${back}"`];
+});
+
 // --- a second phone takes over, and the first one takes it back
 await check('takeover', async () => {
   const other = new Page(await openTab(port, url(1)));

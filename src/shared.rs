@@ -228,6 +228,7 @@ struct State {
     fast: Fast,
     fps: u32,
     mic: bool,
+    paused: bool,
     size: (u32, u32),
     base_size: (u32, u32),
     size_busy: bool,
@@ -253,6 +254,7 @@ impl Default for State {
             fast: Fast::Off,
             fps: 0,
             mic: false,
+            paused: false,
             size: (1280, 720),
             base_size: (1280, 720),
             size_busy: false,
@@ -572,6 +574,16 @@ impl Shared {
 
     pub fn mic(&self) -> bool {
         self.state.lock().unwrap().mic
+    }
+
+    /// Whether the phone's picture is hidden behind the cover while it keeps streaming. Nothing
+    /// restarts: the phone goes on sending and the computer goes on decoding.
+    pub fn set_paused(&self, on: bool) {
+        self.state.lock().unwrap().paused = on;
+    }
+
+    pub fn paused(&self) -> bool {
+        self.state.lock().unwrap().paused
     }
 }
 
