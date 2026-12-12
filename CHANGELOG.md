@@ -5,6 +5,8 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- Phone page: Settings has "Forget this computer". It removes the pairing code from the address and
+  history and the computer from the trusted list, and returns to "Scan the QR code".
 - Tray: "Reset Pairing (New QR Code)" makes a new pairing code and shows the new QR code. Phones paired
   with the old code are disconnected at once and cannot connect again, also after a restart. The phone
   page tells them to scan the new code.

@@ -186,6 +186,8 @@ dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==
 before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7
 mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.state === 'ok') $('#sub').textContent = text; ==> if (false) $('#sub').textContent = text;
 jpeg-forever ;; contract/h264-after-restart ;; @c26016a
+forget-keeps-trust ;; forget ;; if (print) DirectSocket.untrust(print); ==> ;
+forget-keeps-code ;; forget ;; Forget.clearAddress(); ==> ;
 cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
 silent-4k-in-60 ;; contract/4k-in-60fps-says-30fps ;; @0cb76e8
 qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {

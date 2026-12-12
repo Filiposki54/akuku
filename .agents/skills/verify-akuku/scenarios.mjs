@@ -341,6 +341,47 @@ await check('contract/4k-in-60fps-says-30fps', async () => {
   return [sixty === '30 fps' && enabled && no4k && thirty === 'USB' && back,
     `4K in 60 fps mode: "${sixty}" (enabled: ${enabled}), phone without 4K keeps "USB": ${no4k}, at 30 fps: "${thirty}", live again: ${back}`];
 });
+// --- Forget this computer: the phone drops the code and the trust, and only a new scan pairs it again
+await check('forget', async () => {
+  const p = new Page(await openTab(port, url(2)));
+  try {
+    await p.redact();
+    await trustAndGoLive(p);
+    const print = await p.tab.eval(`DirectSocket.fingerprint(new URLSearchParams(location.hash.slice(1)).get('f'))`);
+    const trusted = () => p.tab.eval(`(localStorage.getItem('trustedFingerprints') || '').includes(${JSON.stringify(print)})`);
+    const beforeTrusted = await trusted();
+    await p.tab.eval(`window.confirm = () => true`);
+    await p.click('#settingsBtn');
+    await p.click('#forget');
+    const s = await p.until((x) => /No pairing code/.test(x.status), 5_000);
+    const hash = () => p.tab.eval(`location.hash`);
+    const afterTrusted = await trusted();
+    const socket = await p.tab.eval(`ws === null && token === null && stream === null`);
+    await p.until((x) => x.clean, 5_000);
+    const walk = (direction) => p.tab.eval(`new Promise((r) => {
+      const t = setTimeout(() => r('no popstate'), 3000);
+      addEventListener('popstate', () => { clearTimeout(t); r(location.hash); }, {once: true});
+      history.${direction}();
+    })`);
+    const left = await walk('forward');
+    const back = await walk('back');
+    await p.tab.eval(`window.reloadMarker = true; setTimeout(() => location.reload(), 0)`);
+    const reloaded = await p.until((x) => x.marked === false && /No pairing code/.test(x.status), 10_000);
+    const reloadedHash = await hash();
+    await p.tab.navigate('about:blank');
+    await p.tab.navigate(url(2));
+    const again = await p.until((x) => x.trust, 15_000);
+    const ok = beforeTrusted && !afterTrusted && socket && /No pairing code/.test(s.status) && left === '' && back === ''
+      && /No pairing code/.test(reloaded.status) && reloadedHash === '' && again.trust;
+    const address = (h) => (h === '' ? 'clean' : h.startsWith('#') ? 'code still in the address' : h);
+    return [ok, `trusted before: ${beforeTrusted}, after: ${afterTrusted}; "${s.status}"; socket, code and camera dropped: ${socket}; `
+      + `forward: ${address(left)}, back: ${address(back)}, reload: "${reloaded.status}", address ${address(reloadedHash)}; the link again: ${again.trust ? 'trust screen' : again.status}`];
+  } finally {
+    await p.tab.close();
+    await page.click('#takeover').catch(() => {});
+    await page.until((x) => x.live, 25_000);
+  }
+});
 await check('contract/pairing-reset', async () => {
   // The computer made a new pairing code: this phone must stop, say why and not reconnect on its own.
   await page.computerSays('unpaired');
