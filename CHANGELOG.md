@@ -5,6 +5,16 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+## v0.6.0
+
+- Desktop: press M during a stream for a compact preview, D to toggle details in a wide
+  window, or F for full screen. Pinning and resizing depend on the window manager.
+  The preview distinguishes a missing system camera from a paused picture.
+- Phone: Settings adds a framing grid and camera controls for supported lenses. Wi-Fi
+  profiles offer Smooth (720p), Detail (1080p) and Auto, which starts at 1080p and
+  requests 720p after five seconds below 18 fps. Manual mode suggests the change instead.
+- The install page selects a desktop installer and shows how to start a video call.
+  The site, phone and desktop adapt to the system theme where available.
 - Phone page: Settings has "Forget this computer". It removes the pairing code from the address and
   history and the computer from the trusted list, and returns to "Scan the QR code".
 - Tray: "Reset Pairing (New QR Code)" makes a new pairing code and shows the new QR code. Phones paired
