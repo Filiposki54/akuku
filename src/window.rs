@@ -361,19 +361,9 @@ impl Shell {
         }
     }
 
-    /// Small brand mark from assets/brand/icon-32.svg.
+    /// Brand mark from assets/brand/icon.svg.
     fn icon(c: &mut Canvas, x: f32, y: f32, size: f32) {
-        const GOLD: u32 = 0xff_c9_00;
-        let u = size / 1024.0;
-        c.round_rect(x, y, size, size, 232.0 * u, (GOLD, 1.0));
-        c.circle(x + 512.0 * u, y + 590.0 * u, 340.0 * u, (INK, 1.0));
-        c.ellipse(
-            x + 512.0 * u,
-            y + 300.0 * u,
-            480.0 * u,
-            150.0 * u,
-            (GOLD, 1.0),
-        );
+        c.brand_icon(x, y, size);
     }
 
     /// The normal scan screen leaves the QR quiet zone intact. Smaller windows stack the
