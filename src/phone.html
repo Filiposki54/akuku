@@ -106,13 +106,13 @@ body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
  .card strong{font-size:30px;max-width:none}
  .card p{font-size:14px}
 }
-#hudReadout{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3;pointer-events:none;background:#111313d8;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid #ffda3555;color:var(--yellow);padding:8px 14px;border-radius:12px;font:700 18px/1 var(--mono);opacity:0;transition:opacity .12s}
+#hudReadout{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3;pointer-events:none;background:#111313d8;backdrop-filter:blur(12px);border:1px solid #ffda3555;color:var(--yellow);padding:8px 14px;border-radius:12px;font:700 18px/1 var(--mono);opacity:0;transition:opacity .12s}
 #hudReadout.show{opacity:1}
-#sheet{grid-area:sheet;min-width:0;max-height:min(44vh,340px);display:flex;justify-content:center;background:linear-gradient(180deg,#293132e6,#181a1bed);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-top:1px solid #ffffff1a;overflow:hidden;z-index:3}
+#sheet{grid-area:sheet;min-width:0;max-height:min(44vh,340px);display:flex;justify-content:center;background:linear-gradient(180deg,#293132e6,#181a1bed);backdrop-filter:blur(18px);border-top:1px solid #ffffff1a;overflow:hidden;z-index:3}
 #panel{width:100%;max-width:520px;display:flex;flex-direction:column;min-height:0;color:var(--text)}
 #sheetTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
 .tabs{display:flex;flex:none;height:46px;border-bottom:1px solid #ffffff18;padding:0 6px}
-.tab{flex:1;min-width:0;min-height:44px;color:var(--muted);font:650 13px/1 inherit;position:relative;display:grid;place-items:center}
+.tab{flex:1;min-width:0;min-height:44px;color:var(--muted);font-size:13px;font-weight:650;position:relative;display:grid;place-items:center}
 .tab[aria-selected=true]{color:var(--text)}
 .tab[aria-selected=true]::after{content:"";position:absolute;left:12px;right:12px;bottom:0;height:2.5px;border-radius:2px;background:var(--yellow)}
 #done{flex:none;width:44px;min-height:44px;display:grid;place-items:center;color:var(--muted);font-size:17px;border-radius:10px}
@@ -127,30 +127,30 @@ body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
 .seg [aria-pressed=true] small{color:#151616}
 button:disabled{opacity:.45;cursor:default}
 #lens{display:flex;flex-direction:column;gap:6px}
-#lens button{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;font:600 14px/1 inherit;text-align:left;border-radius:11px;border:1px solid #ffffff14;background:#ffffff0a}
+#lens button{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;font-size:14px;font-weight:600;text-align:left;border-radius:11px;border:1px solid #ffffff14;background:#ffffff0a}
 #lens button::before{content:"";width:15px;height:15px;flex:none;border-radius:50%;border:2px solid var(--muted)}
 #lens [aria-checked=true]{border-color:var(--yellow);background:#ffda351c;color:var(--yellow)}
 #lens [aria-checked=true]::before{border-color:var(--yellow);background:radial-gradient(var(--yellow) 45%,transparent 50%)}
 #lens button small{margin-left:auto;padding:2px 6px;border-radius:5px;background:#ffffff14;font:600 11px/1.2 var(--mono)}
 .note{margin:0;color:var(--dim);font-size:12px}
-#forget{align-self:center;min-height:44px;padding:8px 14px;color:#ff8f87;font:600 13px/1 inherit}
+#forget{align-self:center;min-height:44px;padding:8px 14px;color:#ff8f87;font-size:13px;font-weight:600}
 #dim{position:fixed;inset:0;z-index:6;background:#000;display:grid;place-items:center;color:#3c4043;font-size:13px}
 #grid{position:absolute;inset:0;margin:auto;pointer-events:none;background:linear-gradient(90deg,transparent calc(100% - 1px),#fff9 0) 0 0/33.333% 100%,linear-gradient(transparent calc(100% - 1px),#fff9 0) 0 0/100% 33.333%}
 #tools{gap:10px}
 #paramRow,.toggleRow{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
 #paramRow:empty{display:none}
-.paramBtn{min-height:48px;border-radius:11px;border:1px solid #ffffff14;background:#ffffff0d;color:var(--text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 6px}
+.paramBtn{min-height:48px;border-radius:11px;border:1px solid #fff2;background:#fff1;color:var(--text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 6px}
 .paramBtn .lbl{font-size:10.5px;color:var(--muted);font-weight:650;text-transform:uppercase;letter-spacing:.04em}
 .paramBtn .val{font:700 13px/1 var(--mono)}
 .paramBtn[aria-pressed=true]{background:var(--yellow);color:#151616;border-color:var(--yellow)}
 .paramBtn[aria-pressed=true] .lbl{color:#151616aa}
-#rulerBox{position:relative;height:48px;border-radius:12px;background:#0d0f0fb0;border:1px solid #ffffff14;overflow:hidden;touch-action:none}
+#rulerBox{position:relative;height:48px;border-radius:12px;background:#0d0f0fb0;border:1px solid #fff2;overflow:hidden;touch-action:none}
 #rulerTicks{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:space-between;padding:0 12px 7px;pointer-events:none}
-#rulerTicks i{width:1.5px;height:10px;background:#ffffff42;border-radius:1px}
-#rulerTicks i.m{height:21px;background:#ffffff88}
+#rulerTicks i{width:1.5px;height:10px;background:#fff4;border-radius:1px}
+#rulerTicks i.m{height:21px;background:#fff8}
 #rulerNeedle{position:absolute;top:5px;bottom:5px;width:3px;border-radius:2px;background:var(--yellow);box-shadow:0 0 10px #ffda3588;transform:translateX(-50%);pointer-events:none}
 #ruler{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize}
-.chipToggle{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 8px;border-radius:11px;border:1px solid #ffffff14;background:#ffffff0d;font:600 12.5px/1 inherit;cursor:pointer}
+.chipToggle{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 8px;border-radius:11px;border:1px solid #fff2;background:#fff1;font-size:12.5px;font-weight:600;cursor:pointer}
 .chipToggle input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
 .chipToggle::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:currentColor;opacity:.38}
 .chipToggle:has(input:checked){background:#ffda3522;border-color:var(--yellow);color:var(--yellow)}
@@ -455,14 +455,15 @@ function cameraTools(track) {
   if (!track && activeTab === 'camera' && !$('#sheet').hidden) selectTab('stream');
   if (!track?.getCapabilities) return;
   const caps = track.getCapabilities(), initial = track.getSettings(), values = {};
-  const ranges = [];
-  let applying = false, queued = null;
+  const ranges = [], pending = new Map();
+  let applying = false;
   const flush = async () => {
-    if (applying || !queued) return;
+    if (applying) return;
     applying = true;
-    while (queued) {
-      const {key, next, mode, cap, onDone} = queued;
-      queued = null;
+    while (pending.size) {
+      const [key, job] = pending.entries().next().value;
+      pending.delete(key);
+      const {next, mode, cap, onDone} = job;
       try {
         await track.applyConstraints({advanced:[{...values, [key]:next}]});
         const actual = track.getSettings()[key];
@@ -470,7 +471,7 @@ function cameraTools(track) {
         values[key] = actual;
         if (track.readyState === 'live') $('#feedback').textContent = '';
       } catch { if (track.readyState === 'live') $('#feedback').textContent = 'Camera could not apply this setting.'; }
-      finally { onDone?.(); }
+      finally { if (!pending.has(key)) onDone?.(); }
     }
     applying = false;
   };
@@ -486,7 +487,7 @@ function cameraTools(track) {
       label.className = 'chipToggle'; input.type = 'checkbox'; text.textContent = title;
       const sync = () => { input.checked = track.getSettings()[key] === 'manual'; };
       sync(); label.append(input, text); $('#adjust').append(label);
-      input.onchange = () => { queued = {key, next: input.checked ? 'manual' : 'continuous', mode: true, cap, onDone: () => input.isConnected && sync()}; flush(); };
+      input.onchange = () => { pending.set(key, {next: input.checked ? 'manual' : 'continuous', mode: true, cap, onDone: () => input.isConnected && sync()}); flush(); };
     } else {
       const btn = document.createElement('button'), lbl = document.createElement('span'), val = document.createElement('span');
       btn.className = 'paramBtn'; lbl.className = 'lbl'; lbl.textContent = title; val.className = 'val';
@@ -515,7 +516,7 @@ function cameraTools(track) {
       $('#hudReadout').classList.add('show'); $('#panel').classList.add('scrubbing');
       clearTimeout(scrubHide);
       scrubHide = setTimeout(() => { $('#hudReadout').classList.remove('show'); $('#panel').classList.remove('scrubbing'); }, 450);
-      queued = {key: item.key, next, mode: false, cap: item.cap, onDone: () => item.btn.isConnected && syncRange(item)};
+      pending.set(item.key, {next, mode: false, cap: item.cap, onDone: () => item.btn.isConnected && syncRange(item)});
       flush();
     };
   }
