@@ -1,3 +1,5 @@
+use rustls::SupportedCipherSuite;
+use rustls::crypto::hash::{Context, HashAlgorithm};
 use rustls::crypto::{CryptoProvider, GetRandomFailed};
 
 pub struct Crypto;
@@ -12,5 +14,21 @@ impl Crypto {
 
     pub fn fill(buf: &mut [u8]) -> Result<(), GetRandomFailed> {
         Self::provider().secure_random.fill(buf)
+    }
+
+    /// A streaming SHA-256 hasher backed by the same crypto provider as TLS.
+    pub fn sha256() -> Box<dyn Context> {
+        Self::provider()
+            .cipher_suites
+            .into_iter()
+            .find_map(|suite| match suite {
+                SupportedCipherSuite::Tls13(s)
+                    if s.common.hash_provider.algorithm() == HashAlgorithm::SHA256 =>
+                {
+                    Some(s.common.hash_provider.start())
+                }
+                _ => None,
+            })
+            .expect("TLS 1.3 SHA-256 suite")
     }
 }

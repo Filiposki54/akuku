@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::cameras::{Direct, Lens};
+use crate::update::{UpdateState, Version};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Link {
@@ -244,7 +245,10 @@ struct State {
     generation: u64,
     screen_angle: u32,
     orient: Orientation,
-    update: Option<String>,
+    update: UpdateState,
+    shutting_down: bool,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    relaunch: Option<PathBuf>,
 }
 
 impl Default for State {
@@ -270,7 +274,10 @@ impl Default for State {
             generation: 0,
             screen_angle: 0,
             orient: Orientation::default(),
-            update: None,
+            update: UpdateState::Idle,
+            shutting_down: false,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            relaunch: None,
         }
     }
 }
@@ -337,6 +344,14 @@ impl Shared {
     /// written to disk.
     pub fn set_state_dir(&self, dir: PathBuf) {
         let _ = self.state_dir.set(dir);
+    }
+
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    pub fn state_dir(&self) -> Option<&PathBuf> {
+        self.state_dir.get()
     }
 
     pub fn connect(&self, link: Link) -> u64 {
@@ -480,13 +495,79 @@ impl Shared {
         self.frame.lock().unwrap().clone()
     }
 
-    /// Records the newer release version found by the update check.
-    pub fn set_update(&self, version: Option<String>) {
-        self.state.lock().unwrap().update = version;
+    /// Records the current update check / install state.
+    pub fn set_update_state(&self, update: UpdateState) {
+        self.state.lock().unwrap().update = update;
     }
 
-    pub fn update(&self) -> Option<String> {
+    /// Sets `Available(version)` only when no manual check or install is already active.
+    pub fn set_update_available(&self, version: Version) {
+        let mut s = self.state.lock().unwrap();
+        if matches!(s.update, UpdateState::Idle | UpdateState::UpToDate) {
+            s.update = UpdateState::Available(version);
+        }
+    }
+
+    /// Transitions to `Checking` unless an update check or install is already running.
+    pub fn begin_update_check(&self) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.update.is_busy() {
+            return false;
+        }
+        s.update = UpdateState::Checking;
+        true
+    }
+
+    /// Transitions to `Downloading` unless an update check, install or shutdown is active.
+    pub fn begin_update_install(&self, version: Version) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.update.is_busy() || s.shutting_down {
+            return false;
+        }
+        s.update = UpdateState::Downloading {
+            version,
+            done: 0,
+            total: None,
+        };
+        true
+    }
+
+    /// Transitions from `Downloading` to `Installing` unless shutdown already started.
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    pub fn begin_update_commit(&self, version: Version) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.shutting_down {
+            return false;
+        }
+        s.update = UpdateState::Installing(version);
+        true
+    }
+
+    /// Marks the app as shutting down unless an update commit (`Installing`) is in progress.
+    pub fn request_shutdown(&self) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if matches!(s.update, UpdateState::Installing(_)) {
+            return false;
+        }
+        s.shutting_down = true;
+        true
+    }
+
+    pub fn update_state(&self) -> UpdateState {
         self.state.lock().unwrap().update.clone()
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn set_relaunch(&self, exe: PathBuf) {
+        self.state.lock().unwrap().relaunch = Some(exe);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn take_relaunch(&self) -> Option<PathBuf> {
+        self.state.lock().unwrap().relaunch.take()
     }
 
     pub fn set_camera(&self, info: Option<String>) {
