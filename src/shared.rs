@@ -208,11 +208,18 @@ impl ActiveLink {
         id != 0 && self.id == id
     }
 
-    fn disconnect(&mut self, id: u64) {
+    fn disconnect(&mut self, id: u64) -> bool {
         if id != 0 && self.id == id {
-            self.id = 0;
-            self.link = Link::None;
+            self.clear();
+            true
+        } else {
+            false
         }
+    }
+
+    fn clear(&mut self) {
+        self.id = 0;
+        self.link = Link::None;
     }
 }
 
@@ -311,6 +318,14 @@ impl Shared {
             pairing.generation += 1;
         }
         self.want_fast(false);
+        let was_paused = {
+            let mut s = self.state.lock().unwrap();
+            s.active.clear();
+            std::mem::replace(&mut s.paused, false)
+        };
+        if was_paused {
+            self.push(Packet::Reset);
+        }
     }
 
     pub fn wifi_url(&self) -> Option<String> {
@@ -333,7 +348,22 @@ impl Shared {
     }
 
     pub fn disconnect(&self, id: u64) {
-        self.state.lock().unwrap().active.disconnect(id);
+        let was_paused = {
+            let mut s = self.state.lock().unwrap();
+            if s.active.disconnect(id) {
+                let was = s.paused;
+                if was {
+                    s.fast_wanted = false;
+                }
+                s.paused = false;
+                was
+            } else {
+                false
+            }
+        };
+        if was_paused {
+            self.push(Packet::Reset);
+        }
     }
 
     pub fn link(&self) -> Link {
@@ -638,6 +668,37 @@ mod tests {
         shared.disconnect(second);
         assert!(!shared.is_active(second));
         assert_eq!(shared.link(), Link::None);
+    }
+
+    #[test]
+    fn disconnect_and_reset_clear_pause() {
+        let shared = Shared::new("tok".into(), None);
+        let first = shared.connect(Link::Wifi);
+        shared.set_paused(true);
+        let second = shared.connect(Link::Wifi);
+
+        // Dropping a replaced session must not unpause the active one.
+        shared.disconnect(first);
+        assert!(shared.paused());
+
+        // Dropping the active session clears pause, stops USB fast mode and flushes queued frames
+        // so paused video cannot leak after disconnect.
+        shared.want_fast(true);
+        shared.push(Packet::Jpeg(vec![1, 2, 3]));
+        shared.disconnect(second);
+        assert!(!shared.paused());
+        assert!(!shared.fast_wanted());
+        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
+        assert!(shared.take(Duration::ZERO).is_none());
+
+        let _third = shared.connect(Link::Wifi);
+        shared.set_paused(true);
+        shared.push(Packet::Jpeg(vec![4, 5, 6]));
+        shared.replace_token("new".into());
+        assert!(!shared.paused());
+        assert_eq!(shared.link(), Link::None);
+        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
+        assert!(shared.take(Duration::ZERO).is_none());
     }
 
     #[test]

@@ -7,7 +7,7 @@ use ffmpeg::frame::Video;
 use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
 
-use crate::shared::{Flip, Frame, Orientation, Packet, Shared};
+use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
 use crate::sink::Sink;
 
 pub type Notify = Box<dyn Fn() + Send>;
@@ -658,6 +658,52 @@ impl VideoOut {
         }
     }
 
+    /// Blanks both outputs back to the idle slate so the window leaves the live view.
+    fn clear_idle(&mut self, shared: &Shared) {
+        if let Some(frame) = &mut self.frame {
+            frame.pixels.fill(IDLE_COLOR);
+            shared.set_frame(None);
+        }
+        self.sink.fill_idle();
+        self.renderer = Renderer::default();
+    }
+
+    /// Whether a video source is currently active (a connected phone or an unpaused USB camera).
+    fn accepts_frame(shared: &Shared) -> bool {
+        shared.link() != Link::None || shared.fast_wanted()
+    }
+
+    /// Applies the phone's pause flag: draws the cover while paused on an active session, and
+    /// clears back to idle when unpaused after the stream stopped or the phone disconnected.
+    fn sync_pause(
+        &mut self,
+        shared: &Shared,
+        last_frame: &mut Option<Instant>,
+        notify: &dyn Fn(),
+    ) -> bool {
+        let paused = shared.paused() && shared.link() != Link::None;
+        if paused && (paused != self.paused || self.cover_at.elapsed() >= IDLE_TICK) {
+            self.paused = true;
+            self.cover_at = Instant::now();
+            self.show_cover(shared);
+            notify();
+            return true;
+        }
+        if !paused && self.paused {
+            self.paused = false;
+            if last_frame.is_none() || !Self::accepts_frame(shared) {
+                *last_frame = None;
+                self.clear_idle(shared);
+                shared.set_camera(None);
+                notify();
+            } else {
+                // A picture resized while it was hidden must not blend into the one from before.
+                self.renderer = Renderer::default();
+            }
+        }
+        false
+    }
+
     fn sync_size(&mut self, shared: &Shared) {
         let want = shared.size();
         if want != (self.width, self.height) {
@@ -714,31 +760,21 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sync_size(&shared);
 
         // The phone only asks: the brake is here, and the cover goes out instead of the picture.
-        let paused = shared.paused();
-        let mut covered = false;
-        if paused && (paused != out.paused || out.cover_at.elapsed() >= IDLE_TICK) {
-            out.paused = true;
-            out.cover_at = Instant::now();
-            out.show_cover(&shared);
-            notify_ref();
-            covered = true;
-        }
-        if !paused && out.paused {
-            // A picture resized while it was hidden must not blend into the one from before.
-            out.paused = false;
-            out.renderer = Renderer::default();
-        }
+        let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
 
         let changed = match slot.take(IDLE_TICK) {
             Some(Decoded {
                 frame: decoded,
                 blend,
             }) => {
-                if paused {
+                if out.paused {
                     // The phone is still sending, so the stream is not stale and the frame rate the
                     // page shows stays true even though nothing of the picture is shown.
                     last_frame = Some(Instant::now());
                     fps_count += 1;
+                    false
+                } else if !VideoOut::accepts_frame(&shared) {
+                    // Drop any frame left in the decoder or a shutting-down USB stream after disconnect.
                     false
                 } else {
                     let yuyv = out.sink.yuyv_mut().map(|buf| YuyvOut {
@@ -764,12 +800,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                     // While paused the cover owns both outputs, so a phone that stops sending
                     // must not blank it between two cover refreshes.
                     if !out.paused {
-                        if let Some(frame) = &mut out.frame {
-                            frame.pixels.fill(IDLE_COLOR);
-                            shared.set_frame(None);
-                        }
-                        out.sink.fill_idle();
-                        out.renderer = Renderer::default();
+                        out.clear_idle(&shared);
                     }
                     shared.set_camera(None);
                     notify_ref();
@@ -1182,5 +1213,40 @@ mod tests {
             decoder.decode(&jpeg(4200, 4200)).is_err(),
             "frame over MAX_FRAME_DIM squared refused before allocation"
         );
+    }
+
+    #[test]
+    fn unpausing_after_disconnect_clears_cover() {
+        let shared = Shared::new("tok".into(), None);
+        let mut out = VideoOut::new(&shared, None, true);
+        let mut last_frame = None;
+
+        // Without a connected phone, pause must never show the cover.
+        shared.set_paused(true);
+        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_none());
+
+        // Connected and paused shows the cover; after frames go stale and the phone disconnects,
+        // the cover clears back to idle so the window returns to the pairing screen.
+        let id = shared.connect(Link::Wifi);
+        assert!(out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_some());
+        shared.disconnect(id);
+        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_none());
+
+        // Disconnecting while paused with a still-fresh last_frame also clears immediately and
+        // refuses any queued decoded frame left in the pipeline.
+        let id = shared.connect(Link::Wifi);
+        shared.set_paused(true);
+        last_frame = Some(Instant::now());
+        assert!(VideoOut::accepts_frame(&shared));
+        assert!(out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_some());
+        shared.disconnect(id);
+        assert!(!VideoOut::accepts_frame(&shared));
+        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_none());
+        assert!(last_frame.is_none());
     }
 }

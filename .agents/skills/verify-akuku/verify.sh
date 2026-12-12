@@ -224,6 +224,9 @@ pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/serv
 cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if cover.stamp().is_err() { ==> if true {
 cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: bgrz: vec![IDLE_COLOR; (width as usize) * (height as usize)], ==> bgrz: vec![0; (width as usize) * (height as usize)],
 cover-odd-origin ;; cargo:cover_fits_every_size_without_panicking ;; src/output.rs: let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1); ==> let (ox, oy) = ((w - side) / 2, (h - side) / 2);
+pause-sticks-on-disconnect ;; cargo:disconnect_and_reset_clear_pause ;; src/shared.rs: s.paused = false; ==> let _ = &s;
+cover-sticks-after-disconnect ;; cargo:unpausing_after_disconnect_clears_cover ;; src/output.rs: if last_frame.is_none() || !Self::accepts_frame(shared) { ==> if false {
+camera-stays-on-disconnect ;; stale-live ;; stopCamera(); stopMic(); setPaused(false); ==> stopMic(); setPaused(false);
 LIST
 )
 
