@@ -6,18 +6,20 @@ use std::time::{Duration, Instant};
 use ab_glyph::FontRef;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 #[cfg(target_os = "linux")]
 use winit::platform::wayland::WindowAttributesExtWayland;
-use winit::window::{Fullscreen, Icon, Theme, Window, WindowId, WindowLevel};
+use winit::window::{CursorIcon, Fullscreen, Icon, Theme, Window, WindowId, WindowLevel};
 
 use crate::draw::{self, Canvas, Paint};
 use crate::setup::PairingCode;
 use crate::shared::{Fast, Frame, Link, Shared, UsbState};
 use crate::tray::{self, Step, Tray};
-use crate::update::UpdateCheck;
+use crate::update::{
+    BannerAction, BannerView, Notify, Quit, UpdateCheck, UpdateState, Updater, Version,
+};
 
 // The brand palette: ink, white, concrete, graphite and yellow, plus the one red of the live dot.
 const INK: u32 = 0x11_11_11;
@@ -27,6 +29,7 @@ const WHITE: u32 = 0xff_ff_ff;
 const CONCRETE: u32 = 0xed_ed_eb;
 const GRAPHITE: u32 = 0x5c_5c_5c;
 const YELLOW: u32 = 0xff_da_35;
+const YELLOW_HOVER: u32 = 0xf0_c8_1e;
 const TILE_DOT: u32 = 0xe0_af_00;
 /// The brand red, and only where the station says something is live or something is broken: the
 /// LIVE pill and the marker beside a failure.
@@ -94,6 +97,8 @@ pub enum UserEvent {
     /// New state or a new frame to show.
     Refresh,
     Tray(tray::Command),
+    /// An update is ready to take over; exit cleanly so it can install or relaunch.
+    Quit,
 }
 
 /// Where the window was when the tray hid it, to reopen it the same way. Hiding closes the window,
@@ -109,6 +114,7 @@ struct App {
     shared: Arc<Shared>,
     /// Absent only in the drawing tests, which run without an event loop, so without a tray.
     tray: Option<Tray>,
+    proxy: Option<EventLoopProxy<UserEvent>>,
     window: Option<(Rc<Window>, Surface)>,
     visible: bool,
     placement: Placement,
@@ -121,6 +127,13 @@ struct App {
     overlay_active: bool,
     /// Whether the tray icon shows the live dot, so it is redrawn only when that changes.
     live: bool,
+    /// Last update menu entry sent to the tray, so it updates only when changed.
+    tray_update: (String, bool),
+    /// Hit targets of the currently rendered update banner, in physical pixels.
+    banner: BannerLayout,
+    cursor: Option<(f32, f32)>,
+    banner_hover: Option<BannerHit>,
+    banner_pressed: Option<BannerHit>,
     /// The still parts of the live window, kept between frames.
     chrome: Option<Chrome>,
 }
@@ -132,9 +145,10 @@ pub fn event_loop() -> EventLoop<UserEvent> {
 }
 
 pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
-    let tray = Tray::start(event_loop.create_proxy());
+    let proxy = event_loop.create_proxy();
+    let tray = Tray::start(proxy.clone());
     event_loop
-        .run_app(&mut App::new(shared, Some(tray)))
+        .run_app(&mut App::new(shared, Some(tray), Some(proxy)))
         .expect("window error");
 }
 
@@ -211,7 +225,7 @@ fn draw_qr(qr: &Qr, c: &mut Canvas, x: usize, y: usize, side: usize) {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Rect {
     x: f32,
     y: f32,
@@ -230,6 +244,10 @@ impl Rect {
 
     fn right(&self) -> f32 {
         self.x + self.w
+    }
+
+    fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x <= self.right() && y >= self.y && y <= self.bottom()
     }
 
     /// The same rectangle in whole pixels, clipped to a `w`×`h` buffer.
@@ -368,7 +386,14 @@ impl Shell {
 
     /// The normal scan screen leaves the QR quiet zone intact. Smaller windows stack the
     /// headline below the code. Connection errors and USB prompts use the detailed panel.
-    fn scan(&self, c: &mut Canvas, qr: &Qr, idle: &Idle, banner: Option<&str>) {
+    fn scan(
+        &self,
+        c: &mut Canvas,
+        qr: &Qr,
+        idle: &Idle,
+        banner: Option<&BannerView>,
+        hovered: Option<BannerHit>,
+    ) -> BannerLayout {
         let f = draw::fonts();
         let (w, h) = (self.width, self.height);
         let s = self.scale;
@@ -390,9 +415,10 @@ impl Shell {
         );
         let footer = 64.0 * unit;
         let mut area = Rect::new(0.0, self.top, w, h - self.top - footer);
-        if let Some(text) = banner {
-            area.h -= draw_banner(c, &area, unit, text);
-        }
+        let banner_layout = banner
+            .map(|view| draw_banner(c, &area, unit, view, hovered))
+            .unwrap_or_default();
+        area.h -= banner_layout.reserved;
         let unit = unit.min(area.h / if stacked { 495.0 } else { 262.0 });
         let max_side = if stacked {
             (area.h * 0.47).min(w - 52.0 * unit)
@@ -507,6 +533,7 @@ impl Shell {
                 security,
             );
         }
+        banner_layout
     }
 }
 
@@ -1812,12 +1839,17 @@ impl App {
         }
     }
 
-    fn new(shared: Arc<Shared>, tray: Option<Tray>) -> Self {
+    fn new(
+        shared: Arc<Shared>,
+        tray: Option<Tray>,
+        proxy: Option<EventLoopProxy<UserEvent>>,
+    ) -> Self {
         let mut qr = None;
         Qr::sync(&mut qr, shared.wifi_url());
         App {
             shared,
             tray,
+            proxy,
             window: None,
             visible: true,
             placement: Placement::default(),
@@ -1829,6 +1861,11 @@ impl App {
             activity: Instant::now(),
             overlay_active: false,
             live: false,
+            tray_update: (tray::CHECK_UPDATE_LABEL.into(), true),
+            banner: BannerLayout::default(),
+            cursor: None,
+            banner_hover: None,
+            banner_pressed: None,
             chrome: None,
         }
     }
@@ -1842,7 +1879,7 @@ impl App {
         Qr::sync(&mut self.iphone, iphone);
     }
 
-    /// Tells the tray when the picture starts or stops going out, so its live dot follows.
+    /// Tells the tray when the picture starts or stops going out, or when update status changes.
     fn sync_tray(&mut self) {
         let live = self.shared.frame().is_some() && !self.shared.paused();
         if live != self.live {
@@ -1850,6 +1887,76 @@ impl App {
             if let Some(tray) = &self.tray {
                 tray.set_live(live);
             }
+        }
+        let update_item = self.shared.update_state().tray_item();
+        if update_item != self.tray_update {
+            self.tray_update = update_item.clone();
+            if let Some(tray) = &self.tray {
+                tray.set_update(update_item.0, update_item.1);
+            }
+        }
+    }
+
+    fn update_notify(&self) -> Notify {
+        let proxy = self.proxy.clone();
+        Arc::new(move || {
+            if let Some(proxy) = &proxy {
+                let _ = proxy.send_event(UserEvent::Refresh);
+            }
+        })
+    }
+
+    fn update_quit(&self) -> Quit {
+        let proxy = self.proxy.clone();
+        Arc::new(move || {
+            if let Some(proxy) = &proxy {
+                let _ = proxy.send_event(UserEvent::Quit);
+            }
+        })
+    }
+
+    fn start_update_check(&self) {
+        UpdateCheck::spawn_manual(self.shared.clone(), self.update_notify());
+    }
+
+    fn start_update_install(&self, version: Version) {
+        Updater::spawn(
+            self.shared.clone(),
+            version,
+            self.update_notify(),
+            self.update_quit(),
+        );
+    }
+
+    fn run_banner_action(&mut self, action: BannerAction) {
+        match action {
+            BannerAction::Install(version) => self.start_update_install(version),
+            BannerAction::Check => self.start_update_check(),
+            BannerAction::Dismiss => {
+                self.shared.set_update_state(UpdateState::Idle);
+                self.refresh();
+            }
+        }
+    }
+
+    fn handle_tray_update(&mut self, event_loop: &ActiveEventLoop) {
+        match self.shared.update_state() {
+            UpdateState::Available(version)
+            | UpdateState::Failed {
+                version: Some(version),
+                ..
+            } => self.start_update_install(version),
+            UpdateState::Idle
+            | UpdateState::UpToDate
+            | UpdateState::Failed { version: None, .. } => {
+                self.start_update_check();
+                if !self.visible && self.shared.frame().is_none() {
+                    self.open(event_loop);
+                }
+            }
+            UpdateState::Checking
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing(_) => {}
         }
     }
 
@@ -1911,7 +2018,12 @@ impl App {
                 }
             }
             Step::ResetPairing => self.reset_pairing(event_loop),
-            Step::Exit => event_loop.exit(),
+            Step::Update => self.handle_tray_update(event_loop),
+            Step::Exit => {
+                if self.shared.request_shutdown() {
+                    event_loop.exit();
+                }
+            }
         }
     }
 
@@ -2175,9 +2287,13 @@ impl App {
             }
         }
         let idle = frame.is_none().then(|| self.idle());
-        let banner = self.shared.update().map(|v| UpdateCheck::banner(&v));
+        let banner = self
+            .shared
+            .update_state()
+            .banner(Updater::can_self_update(&self.shared));
         let live = frame.is_some().then(|| self.live());
         let technical = live.as_ref().map(|_| self.technical_line());
+        let hovered = self.banner_hover;
         let Some((window, surface)) = self.window.as_mut() else {
             return;
         };
@@ -2201,7 +2317,7 @@ impl App {
         };
         let shell = Shell::new(dw as f32, dh as f32, scale);
         let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
-        match (&frame, &live, &technical) {
+        let next_banner = match (&frame, &live, &technical) {
             // Full screen, or a window too narrow for a sidebar: the picture takes everything it
             // can and the pills fade away once the mouse and the keys rest.
             (Some(f), _, Some(technical))
@@ -2233,6 +2349,7 @@ impl App {
                     paused,
                     if paused { 1.0 } else { fade.clamp(0.0, 1.0) },
                 );
+                BannerLayout::default()
             }
             (Some(f), Some(live), Some(technical)) => {
                 self.overlay_active = false;
@@ -2245,17 +2362,37 @@ impl App {
                     technical,
                     paused,
                 );
+                BannerLayout::default()
             }
             _ => {
                 self.overlay_active = false;
                 canvas.buf.fill(INK);
                 let qr = self.iphone.as_ref().or(self.qr.as_ref()).map(|(_, qr)| qr);
                 if let Some(idle) = &idle {
-                    draw_idle(&mut canvas, scale, qr, idle, banner.as_deref());
+                    draw_idle(&mut canvas, scale, qr, idle, banner.as_ref(), hovered)
+                } else {
+                    BannerLayout::default()
                 }
             }
-        }
+        };
         let _ = buffer.present();
+        self.banner = next_banner;
+        self.sync_banner_cursor();
+    }
+
+    fn sync_banner_cursor(&mut self) {
+        let hit = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
+        if hit != self.banner_hover {
+            self.banner_hover = hit;
+            if let Some((window, _)) = &self.window {
+                window.set_cursor(if hit.is_some() {
+                    CursorIcon::Pointer
+                } else {
+                    CursorIcon::Default
+                });
+                window.request_redraw();
+            }
+        }
     }
 
     fn refresh(&mut self) {
@@ -2272,44 +2409,166 @@ impl App {
     }
 }
 
-/// A quiet notice centred at the bottom of the preview area. Returns the height it takes,
-/// with its margins, so the content above can leave room for it.
-fn draw_banner(c: &mut Canvas, area: &Rect, scale: f32, text: &str) -> f32 {
-    let fonts = draw::fonts();
-    let size = 13.5 * scale;
-    let (pad, edge, dot) = (14.0 * scale, 14.0 * scale, 4.0 * scale);
-    let height = 30.0 * scale;
-    let max_text = area.w - 2.0 * edge - 2.0 * pad - 2.0 * dot - 10.0 * scale;
-    if max_text < 40.0 * scale || area.h < 6.0 * height {
-        return 0.0;
-    }
-    let text = draw::ellipsize(&fonts.regular, size, text, max_text);
-    let width = 2.0 * pad + 2.0 * dot + 10.0 * scale + draw::measure(&fonts.regular, size, &text);
-    let x = area.x + (area.w - width) / 2.0;
-    let y = area.bottom() - edge - height;
-    c.round_rect(x, y, width, height, height / 2.0, (CONCRETE, 1.0));
-    c.circle(x + pad + dot, y + height / 2.0, dot, (YELLOW, 1.0));
-    let baseline = y + height / 2.0 + size * 0.36;
-    c.text(
-        &fonts.regular,
-        size,
-        x + pad + 2.0 * dot + 10.0 * scale,
-        baseline,
-        (INK, 1.0),
-        &text,
-    );
-    height + 2.0 * edge
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BannerHit {
+    Primary,
+    Dismiss,
 }
 
-fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: Option<&str>) {
+#[derive(Clone, Debug, Default)]
+struct BannerLayout {
+    reserved: f32,
+    primary: Option<(Rect, BannerAction)>,
+    dismiss: Option<Rect>,
+}
+
+impl BannerLayout {
+    fn hit(&self, x: f32, y: f32) -> Option<BannerHit> {
+        if self.primary.as_ref().is_some_and(|(r, _)| r.contains(x, y)) {
+            return Some(BannerHit::Primary);
+        }
+        if self.dismiss.is_some_and(|r| r.contains(x, y)) {
+            return Some(BannerHit::Dismiss);
+        }
+        None
+    }
+}
+
+/// An interactive update notice centred at the bottom of the preview area. Returns the
+/// reserved height and clickable button rectangles so content stays clear and clicks hit.
+fn draw_banner(
+    c: &mut Canvas,
+    area: &Rect,
+    scale: f32,
+    view: &BannerView,
+    hovered: Option<BannerHit>,
+) -> BannerLayout {
+    let fonts = draw::fonts();
+    let size = 13.5 * scale;
+    let btn_size = 12.5 * scale;
+    let (pad_l, edge, dot) = (14.0 * scale, 14.0 * scale, 4.0 * scale);
+    let height = 36.0 * scale;
+    let btn_h = 26.0 * scale;
+    let btn_pad = 12.0 * scale;
+    let gap = 10.0 * scale;
+    let dismiss_d = 24.0 * scale;
+
+    let btn_w = view
+        .button
+        .as_ref()
+        .map(|(label, _)| draw::measure(&fonts.bold, btn_size, label) + 2.0 * btn_pad);
+    let progress_w = view
+        .progress
+        .filter(|_| btn_w.is_none() && area.w >= 360.0 * scale)
+        .map(|_| 68.0 * scale);
+    let controls_w = btn_w.map_or(0.0, |w| gap + w)
+        + if view.dismiss {
+            6.0 * scale + dismiss_d
+        } else {
+            0.0
+        }
+        + progress_w.map_or(0.0, |w| gap + w);
+    let pad_r = if btn_w.is_some() || view.dismiss {
+        6.0 * scale
+    } else {
+        14.0 * scale
+    };
+
+    let max_text = area.w - 2.0 * edge - pad_l - pad_r - 2.0 * dot - gap - controls_w;
+    if max_text < 40.0 * scale || area.h < 6.0 * height {
+        return BannerLayout::default();
+    }
+    let text = draw::ellipsize(&fonts.regular, size, &view.text, max_text);
+    let text_w = draw::measure(&fonts.regular, size, &text);
+    let width = pad_l + 2.0 * dot + gap + text_w + controls_w + pad_r;
+    let x = area.x + (area.w - width) / 2.0;
+    let y = area.bottom() - edge - height;
+    let mid = y + height / 2.0;
+
+    let bg = if view.alarm { ALARM } else { CONCRETE };
+    let dot_color = if view.alarm { RED } else { YELLOW };
+    c.round_rect(x, y, width, height, height / 2.0, (bg, 1.0));
+    c.circle(x + pad_l + dot, mid, dot, (dot_color, 1.0));
+    let baseline = mid + size * 0.36;
+    let text_x = x + pad_l + 2.0 * dot + gap;
+    c.text(&fonts.regular, size, text_x, baseline, (INK, 1.0), &text);
+
+    let mut cursor_x = text_x + text_w;
+    if let (Some(pw), Some(progress)) = (progress_w, view.progress) {
+        cursor_x += gap;
+        let bar_h = 6.0 * scale;
+        let bar_y = mid - bar_h / 2.0;
+        c.round_rect(cursor_x, bar_y, pw, bar_h, bar_h / 2.0, (INK, 0.14));
+        let fill_w = (pw * progress.clamp(0.0, 1.0)).max(bar_h);
+        c.round_rect(cursor_x, bar_y, fill_w, bar_h, bar_h / 2.0, (YELLOW, 1.0));
+        cursor_x += pw;
+    }
+
+    let mut primary = None;
+    if let (Some((label, action)), Some(bw)) = (&view.button, btn_w) {
+        cursor_x += gap;
+        let rect = Rect::new(cursor_x, mid - btn_h / 2.0, bw, btn_h);
+        let fill = match (action, hovered == Some(BannerHit::Primary)) {
+            (BannerAction::Dismiss, true) => 0xdf_df_db,
+            (BannerAction::Dismiss, false) => WHITE,
+            (_, true) => YELLOW_HOVER,
+            (_, false) => YELLOW,
+        };
+        c.round_rect(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0, (fill, 1.0));
+        c.text(
+            &fonts.bold,
+            btn_size,
+            rect.x + btn_pad,
+            mid + btn_size * 0.36,
+            (INK, 1.0),
+            label,
+        );
+        primary = Some((rect, action.clone()));
+        cursor_x += bw;
+    }
+
+    let mut dismiss = None;
+    if view.dismiss {
+        cursor_x += 6.0 * scale;
+        let rect = Rect::new(cursor_x, mid - dismiss_d / 2.0, dismiss_d, dismiss_d);
+        if hovered == Some(BannerHit::Dismiss) {
+            c.round_rect(rect.x, rect.y, rect.w, rect.h, dismiss_d / 2.0, (INK, 0.12));
+        }
+        let x_size = 14.0 * scale;
+        let x_w = draw::measure(&fonts.bold, x_size, "×");
+        c.text(
+            &fonts.bold,
+            x_size,
+            rect.x + (dismiss_d - x_w) / 2.0,
+            mid + x_size * 0.34,
+            (INK, 0.8),
+            "×",
+        );
+        dismiss = Some(rect);
+    }
+
+    BannerLayout {
+        reserved: height + 2.0 * edge,
+        primary,
+        dismiss,
+    }
+}
+
+fn draw_idle(
+    c: &mut Canvas,
+    scale: f32,
+    qr: Option<&Qr>,
+    idle: &Idle,
+    banner: Option<&BannerView>,
+    hovered: Option<BannerHit>,
+) -> BannerLayout {
     let shell = Shell::new(c.w as f32, c.h as f32, scale);
     if (idle.steps || idle.scan == Some(Idle::HOTSPOT))
         && let Some(qr) = qr
         && shell.width >= 320.0 * scale
         && shell.height >= 240.0 * scale
     {
-        shell.scan(c, qr, idle, banner);
-        return;
+        return shell.scan(c, qr, idle, banner, hovered);
     }
     shell.draw(
         c,
@@ -2321,8 +2580,10 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
         },
     );
     let preview = shell.preview();
-    let reserved = banner.map_or(0.0, |text| draw_banner(c, &preview, scale, text));
-    let room = (preview.h - reserved).max(0.0);
+    let banner_layout = banner
+        .map(|view| draw_banner(c, &preview, scale, view, hovered))
+        .unwrap_or_default();
+    let room = (preview.h - banner_layout.reserved).max(0.0);
 
     if shell.wide() {
         let panel = shell.panel();
@@ -2339,7 +2600,7 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
             &preview,
             preview.y + ((room - stack.height()) / 2.0).max(0.0),
         );
-        return;
+        return banner_layout;
     }
 
     // A narrow window keeps everything on the dark area, under the code. The richest version
@@ -2371,6 +2632,7 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
         &column,
         preview.y + ((room - stack.height()) / 2.0).max(0.0),
     );
+    banner_layout
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -2384,6 +2646,7 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Refresh => self.refresh(),
             UserEvent::Tray(command) => self.tray(event_loop, command),
+            UserEvent::Quit => event_loop.exit(),
         }
     }
 
@@ -2401,17 +2664,55 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                if self.shared.request_shutdown() {
+                    event_loop.exit();
+                }
+            }
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::Resized(_)
             | WindowEvent::ThemeChanged(_)
             | WindowEvent::ScaleFactorChanged { .. } => self.refresh(),
-            WindowEvent::CursorMoved { .. } => {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Some((position.x as f32, position.y as f32));
+                self.sync_banner_cursor();
                 if self.activity.elapsed() > Duration::from_millis(250) {
                     self.activity = Instant::now();
                     self.refresh();
                 }
             }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                self.banner_pressed = None;
+                self.sync_banner_cursor();
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => match state {
+                ElementState::Pressed => {
+                    self.banner_pressed = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
+                }
+                ElementState::Released => {
+                    let pressed = self.banner_pressed.take();
+                    let released = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
+                    if pressed.is_some() && pressed == released {
+                        match released {
+                            Some(BannerHit::Primary) => {
+                                if let Some((_, action)) = self.banner.primary.clone() {
+                                    self.run_banner_action(action);
+                                }
+                            }
+                            Some(BannerHit::Dismiss) => {
+                                self.shared.set_update_state(UpdateState::Idle);
+                                self.refresh();
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            },
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
@@ -2542,8 +2843,8 @@ mod tests {
             .expect("a camera path with no name under /sys");
         #[cfg(target_os = "linux")]
         shared.set_camera_device(Some(device.clone()));
-        let mut app = App::new(shared.clone(), None);
-        let shot = |app: &App, banner: Option<&str>, w: usize, h: usize| -> Vec<u32> {
+        let mut app = App::new(shared.clone(), None, None);
+        let shot = |app: &App, banner: Option<&BannerView>, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
             let qr = app.iphone.as_ref().or(app.qr.as_ref()).map(|(_, qr)| qr);
             draw_idle(
@@ -2556,6 +2857,7 @@ mod tests {
                 qr,
                 &app.idle(),
                 banner,
+                None,
             );
             buf
         };
@@ -2573,7 +2875,8 @@ mod tests {
             save(name, &shot(&app, None, w, h), w, h);
         }
         shared.set_usb(UsbState::Absent, None);
-        let banner = UpdateCheck::banner("0.6.0");
+        let v060 = Version::parse("0.6.0").unwrap();
+        let banner = UpdateState::Available(v060.clone()).banner(true).unwrap();
         for (name, w, h) in [
             ("update-wide", 960, 540),
             ("update-tall", 917, 1032),
@@ -2581,6 +2884,31 @@ mod tests {
         ] {
             save(name, &shot(&app, Some(&banner), w, h), w, h);
         }
+        let downloading = UpdateState::Downloading {
+            version: v060.clone(),
+            done: 21,
+            total: Some(50),
+        }
+        .banner(true)
+        .unwrap();
+        save(
+            "update-downloading",
+            &shot(&app, Some(&downloading), 960, 540),
+            960,
+            540,
+        );
+        let failed = UpdateState::Failed {
+            version: Some(v060),
+            reason: "could not reach download server".into(),
+        }
+        .banner(true)
+        .unwrap();
+        save(
+            "update-failed",
+            &shot(&app, Some(&failed), 960, 540),
+            960,
+            540,
+        );
         // The two failures the window really sees: the USB camera not starting, and no system
         // camera to hand the picture to.
         let session = shared.connect(Link::Usb);
@@ -2694,8 +3022,13 @@ mod tests {
         for s in [&shared, &bare] {
             s.set_camera_device(Some("/dev/video10".into()));
         }
-        let (app, no_link) = (App::new(shared.clone(), None), App::new(bare.clone(), None));
-        let banner = UpdateCheck::banner("0.6.0");
+        let (app, no_link) = (
+            App::new(shared.clone(), None, None),
+            App::new(bare.clone(), None, None),
+        );
+        let banner = UpdateState::Available(Version::parse("0.6.0").unwrap())
+            .banner(true)
+            .unwrap();
         // A QR code is rows of white and ink modules: count white-to-ink edges. A blank card adds two per row.
         let edges = |buf: &[u32]| {
             buf.windows(2)
@@ -2712,10 +3045,10 @@ mod tests {
             bare.set_usb(usb, None);
             for (w, h) in [(960, 540), (917, 1032), (700, 620), (480, 360), (320, 240)] {
                 // Known gap: at 320 x 240 the update banner leaves no room for the code.
-                let banners: &[Option<&str>] = if w < 480 {
+                let banners: &[Option<&BannerView>] = if w < 480 {
                     &[None]
                 } else {
-                    &[None, Some(banner.as_str())]
+                    &[None, Some(&banner)]
                 };
                 for &banner in banners {
                     let draw = |app: &App| {
@@ -2730,6 +3063,7 @@ mod tests {
                             app.qr.as_ref().map(|(_, qr)| qr),
                             &app.idle(),
                             banner,
+                            None,
                         );
                         buf
                     };
@@ -2760,7 +3094,7 @@ mod tests {
         ));
         #[cfg(any(target_os = "linux", windows))]
         shared.set_camera_device(Some("/dev/video10".into()));
-        let app = App::new(shared.clone(), None);
+        let app = App::new(shared.clone(), None, None);
 
         // A phone that still needs something done on it is a request, not a failure.
         shared.set_usb(UsbState::Unauthorized, None);
@@ -2822,5 +3156,68 @@ mod tests {
         ] {
             assert_eq!(Technical::resolution(text).as_deref(), want, "{text:?}");
         }
+    }
+
+    #[test]
+    fn update_banner_button_hit_tests_and_triggers_action() {
+        let shared = Arc::new(Shared::new("code".into(), None));
+        let mut app = App::new(shared.clone(), None, None);
+        let (w, h) = (960, 540);
+        let mut buf = vec![INK; w * h];
+        let mut canvas = Canvas {
+            buf: &mut buf,
+            w,
+            h,
+        };
+        let area = Rect::new(0.0, 57.0, w as f32, h as f32 - 57.0 - 64.0);
+        let v = Version::parse("0.6.0").unwrap();
+
+        let available = UpdateState::Available(v.clone()).banner(true).unwrap();
+        let layout = draw_banner(&mut canvas, &area, 1.0, &available, None);
+        let (rect, action) = layout
+            .primary
+            .as_ref()
+            .expect("available banner has a clickable button");
+        assert_eq!(*action, BannerAction::Install(v.clone()));
+        assert_eq!(
+            layout.hit(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0),
+            Some(BannerHit::Primary)
+        );
+        assert_eq!(layout.hit(rect.x - 10.0, rect.y + rect.h / 2.0), None);
+        assert!(layout.dismiss.is_none());
+
+        // Clicking Dismiss on UpToDate clears the banner back to Idle.
+        shared.set_update_state(UpdateState::UpToDate);
+        let up_to_date = shared.update_state().banner(true).unwrap();
+        let ok_layout = draw_banner(&mut canvas, &area, 1.0, &up_to_date, None);
+        let (_, dismiss_action) = ok_layout.primary.expect("up-to-date has OK button");
+        app.run_banner_action(dismiss_action);
+        assert_eq!(shared.update_state(), UpdateState::Idle);
+
+        // While downloading, no button is clickable.
+        let downloading = UpdateState::Downloading {
+            version: v.clone(),
+            done: 50,
+            total: Some(100),
+        }
+        .banner(true)
+        .unwrap();
+        let busy = draw_banner(&mut canvas, &area, 1.0, &downloading, None);
+        assert!(busy.primary.is_none());
+        assert!(busy.dismiss.is_none());
+
+        // On failure, both Retry and Dismiss buttons hit-test cleanly.
+        let failed = UpdateState::Failed {
+            version: Some(v),
+            reason: "offline".into(),
+        }
+        .banner(true)
+        .unwrap();
+        let err = draw_banner(&mut canvas, &area, 1.0, &failed, None);
+        let dismiss = err.dismiss.expect("failed banner has a dismiss button");
+        assert_eq!(
+            err.hit(dismiss.x + dismiss.w / 2.0, dismiss.y + dismiss.h / 2.0),
+            Some(BannerHit::Dismiss)
+        );
     }
 }

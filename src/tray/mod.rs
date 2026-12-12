@@ -19,6 +19,7 @@ pub const TITLE: &str = "Akuku";
 pub const LIVE_TITLE: &str = "Akuku · live";
 pub const TOGGLE_LABEL: &str = "Show / Hide Window";
 pub const RESET_LABEL: &str = "Reset Pairing (New QR Code)";
+pub const CHECK_UPDATE_LABEL: &str = "Check for Updates";
 pub const QUIT_LABEL: &str = "Quit";
 
 /// What the tray asks the window to do.
@@ -34,6 +35,8 @@ pub enum Command {
     Show,
     /// Makes a new pairing code, so phones paired with the old one lose access.
     ResetPairing,
+    /// Checks for a newer release or installs the one already found.
+    Update,
     Quit,
 }
 
@@ -44,6 +47,7 @@ pub enum Step {
     Close,
     Focus,
     ResetPairing,
+    Update,
     Exit,
 }
 
@@ -52,6 +56,7 @@ impl Command {
         match (self, visible) {
             (Command::Quit, _) => Step::Exit,
             (Command::ResetPairing, _) => Step::ResetPairing,
+            (Command::Update, _) => Step::Update,
             (Command::Toggle, true) => Step::Close,
             (Command::Toggle | Command::Show, false) => Step::Open,
             (Command::Show, true) => Step::Focus,
@@ -115,6 +120,22 @@ impl Tray {
 
     #[cfg(not(any(target_os = "linux", windows)))]
     pub fn set_live(&self, _: bool) {}
+
+    /// Updates the label and enabled state of the tray's update menu entry.
+    #[cfg(target_os = "linux")]
+    pub fn set_update(&self, label: String, enabled: bool) {
+        self.inner.set_update(label, enabled);
+    }
+
+    #[cfg(windows)]
+    pub fn set_update(&self, label: String, enabled: bool) {
+        if let Some(tray) = &self.inner {
+            tray.set_update(label, enabled);
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub fn set_update(&self, _: String, _: bool) {}
 }
 
 /// Which way round the mark reads, so it stays visible on the panel behind it.

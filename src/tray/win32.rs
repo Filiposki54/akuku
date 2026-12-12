@@ -12,16 +12,17 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, MF_SEPARATOR, MF_STRING,
-    PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow,
-    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
-    WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
-    WS_OVERLAPPED,
+    DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
+    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
 use super::{
-    Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE, TOGGLE_LABEL, Tone,
+    CHECK_UPDATE_LABEL, Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE,
+    TOGGLE_LABEL, Tone,
 };
 
 const CALLBACK: u32 = WM_APP + 1;
@@ -29,11 +30,14 @@ const ICON_ID: u32 = 1;
 const MENU_TOGGLE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_RESET: usize = 3;
+const MENU_UPDATE: usize = 4;
 
 struct State {
     sender: Sender,
     data: NOTIFYICONDATAW,
     taskbar_created: u32,
+    update_label: String,
+    update_enabled: bool,
 }
 
 thread_local! {
@@ -112,6 +116,8 @@ impl Tray {
                 sender,
                 data,
                 taskbar_created,
+                update_label: CHECK_UPDATE_LABEL.into(),
+                update_enabled: true,
             })
         });
         Ok(Tray { hwnd, instance })
@@ -137,6 +143,15 @@ impl Tray {
         if !replaced {
             let _ = unsafe { DestroyIcon(icon) };
         }
+    }
+
+    pub fn set_update(&self, label: String, enabled: bool) {
+        STATE.with_borrow_mut(|s| {
+            if let Some(state) = s.as_mut() {
+                state.update_label = label;
+                state.update_enabled = enabled;
+            }
+        });
     }
 
     unsafe fn icon(instance: HINSTANCE, live: bool) -> windows::core::Result<HICON> {
@@ -193,18 +208,25 @@ impl Tray {
     }
 
     /// Shows the menu at the pointer and returns the chosen command.
-    unsafe fn menu(hwnd: HWND) -> Option<Command> {
+    unsafe fn menu(hwnd: HWND, update_label: &str, update_enabled: bool) -> Option<Command> {
         let menu = unsafe { CreatePopupMenu() }.ok()?;
-        let (toggle, reset, quit) = (
+        let (toggle, reset, update, quit) = (
             Self::wide(TOGGLE_LABEL),
             Self::wide(RESET_LABEL),
+            Self::wide(update_label),
             Self::wide(QUIT_LABEL),
         );
+        let update_flags = if update_enabled {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
         let mut point = POINT::default();
         let chosen = unsafe {
             let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, MENU_RESET, PCWSTR(reset.as_ptr()));
+            let _ = AppendMenuW(menu, update_flags, MENU_UPDATE, PCWSTR(update.as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, PCWSTR(quit.as_ptr()));
             let _ = GetCursorPos(&mut point);
@@ -219,6 +241,7 @@ impl Tray {
         match chosen {
             MENU_TOGGLE => Some(Command::Toggle),
             MENU_RESET => Some(Command::ResetPairing),
+            MENU_UPDATE if update_enabled => Some(Command::Update),
             MENU_QUIT => Some(Command::Quit),
             _ => None,
         }
@@ -231,17 +254,28 @@ impl Tray {
         lparam: LPARAM,
     ) -> LRESULT {
         // Clone what is needed and release the borrow: the menu's modal loop calls back in here.
-        let Some((sender, data, taskbar_created)) = STATE.with_borrow(|s| {
-            s.as_ref()
-                .map(|s| (s.sender.clone(), s.data, s.taskbar_created))
-        }) else {
+        let Some((sender, data, taskbar_created, update_label, update_enabled)) = STATE
+            .with_borrow(|s| {
+                s.as_ref().map(|s| {
+                    (
+                        s.sender.clone(),
+                        s.data,
+                        s.taskbar_created,
+                        s.update_label.clone(),
+                        s.update_enabled,
+                    )
+                })
+            })
+        else {
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         };
         match msg {
             CALLBACK => {
                 let command = match lparam.0 as u32 {
                     WM_LBUTTONUP => Some(Command::Toggle),
-                    WM_RBUTTONUP | WM_CONTEXTMENU => unsafe { Self::menu(hwnd) },
+                    WM_RBUTTONUP | WM_CONTEXTMENU => unsafe {
+                        Self::menu(hwnd, &update_label, update_enabled)
+                    },
                     _ => None,
                 };
                 if let Some(command) = command {

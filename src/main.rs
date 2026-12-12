@@ -210,6 +210,7 @@ fn main() {
         eprintln!("Could not start: {e}");
         std::process::exit(1)
     });
+    update::Updater::cleanup_temp(&setup.state_dir);
     let shared = Arc::new(shared::Shared::new(setup.token.clone(), setup.wifi.clone()));
     shared.set_size(
         cfg.size
@@ -242,9 +243,6 @@ fn main() {
             "       without internet (the browser will warn about the certificate):\n       {}",
             link.url(&setup.token)
         );
-    }
-    if cfg.update_check {
-        update::UpdateCheck::spawn(shared.clone());
     }
     if let Some(rtc) = setup.rtc.map(Arc::new) {
         let watch = (shared.clone(), rtc.clone());
@@ -288,6 +286,13 @@ fn main() {
 
     if cfg.window {
         let event_loop = window::event_loop();
+        if cfg.update_check {
+            let update_proxy = event_loop.create_proxy();
+            let update_notify: update::Notify = Arc::new(move || {
+                let _ = update_proxy.send_event(window::UserEvent::Refresh);
+            });
+            update::UpdateCheck::spawn(shared.clone(), Some(update_notify));
+        }
         let proxy = event_loop.create_proxy();
         let notify: output::Notify = Box::new(move || {
             let _ = proxy.send_event(window::UserEvent::Refresh);
@@ -303,9 +308,16 @@ fn main() {
         window::run(event_loop, shared.clone());
         fast::shutdown(&shared);
     } else {
-        output::run_headless(shared, cfg.device);
+        if cfg.update_check {
+            update::UpdateCheck::spawn(shared.clone(), None);
+        }
+        output::run_headless(shared.clone(), cfg.device);
     }
     audio::cleanup();
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if let Some(exe) = shared.take_relaunch() {
+        update::Updater::exec_relaunch(&exe);
+    }
 }
 
 #[cfg(test)]
