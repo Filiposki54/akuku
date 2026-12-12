@@ -40,6 +40,13 @@ Developed and tested with Chrome on Android. Other phones and browsers may work 
 Which video apps see the Akuku camera, and what to do when one does not:
 [camera compatibility](docs/camera-compatibility.md). Release notes: [CHANGELOG.md](CHANGELOG.md).
 
+## Desktop preview
+
+While streaming, press **D** to hide or show details, **F** or **F11** for full screen,
+and **M** outside full screen to toggle a small, pinned preview. Some window managers,
+especially tiling Wayland compositors, choose their own size and stacking order.
+Move the pointer to bring the frame rate back.
+
 ## Private by design
 
 - The phone page is a static page on GitHub Pages. It holds no video and no server code.

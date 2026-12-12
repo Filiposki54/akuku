@@ -11,7 +11,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 #[cfg(target_os = "linux")]
 use winit::platform::wayland::WindowAttributesExtWayland;
-use winit::window::{Fullscreen, Icon, Window, WindowId};
+use winit::window::{Fullscreen, Icon, Theme, Window, WindowId, WindowLevel};
 
 use crate::draw::{self, Canvas, Paint};
 use crate::setup::PairingCode;
@@ -24,7 +24,7 @@ const INK: u32 = 0x11_11_11;
 const WHITE: u32 = 0xff_ff_ff;
 const CONCRETE: u32 = 0xed_ed_eb;
 const GRAPHITE: u32 = 0x5c_5c_5c;
-const YELLOW: u32 = 0xff_c9_00;
+const YELLOW: u32 = 0xff_da_35;
 const TILE_DOT: u32 = 0xe0_af_00;
 /// The brand red, and only where the station says something is live or something is broken: the
 /// LIVE pill and the marker beside a failure.
@@ -110,6 +110,8 @@ struct App {
     window: Option<(Rc<Window>, Surface)>,
     visible: bool,
     placement: Placement,
+    normal_size: Option<PhysicalSize<u32>>,
+    clean: bool,
     qr: Option<(String, Qr)>,
     iphone: Option<(String, Qr)>,
     title: String,
@@ -256,7 +258,7 @@ struct Shell {
 
 impl Shell {
     const HEADER: f32 = 52.0;
-    const STRIP: f32 = 8.0;
+    const STRIP: f32 = 5.0;
     const SIDEBAR: f32 = 340.0;
     /// Narrower than this and the sidebar has no room, so its content moves under the code.
     const WIDE_ENOUGH: f32 = 720.0;
@@ -301,7 +303,7 @@ impl Shell {
         )
     }
 
-    fn draw(&self, c: &mut Canvas) {
+    fn draw(&self, c: &mut Canvas, dark: bool) {
         let s = self.scale;
         let header = Self::HEADER * s;
         c.round_rect(0.0, 0.0, self.width, header, 0.0, (INK, 1.0));
@@ -350,7 +352,7 @@ impl Shell {
                 self.sidebar,
                 self.height - self.top,
                 0.0,
-                (WHITE, 1.0),
+                (if dark { 0x20_21_21 } else { 0xf6_f5_ee }, 1.0),
             );
         }
     }
@@ -839,7 +841,7 @@ impl Panel {
     fn new(idle: &Idle, scale: f32, dark: bool, width: f32, detail: Detail) -> Panel {
         let mut top = Board::new(scale, width, dark);
         if idle.steps {
-            top.label("NEXT STOP");
+            top.label("GET CONNECTED");
             top.gap(10.0 * scale);
             for (i, (title, note)) in Idle::STEPS.iter().enumerate() {
                 if i > 0 {
@@ -1034,7 +1036,8 @@ impl Fault {
     const OTHER_PLATFORM: &'static str = "別のホーム";
     const USB_HEADLINE: &'static str = "The USB camera didn't start.";
     const NO_CAMERA: &'static str = "No system camera yet.";
-    const NO_CAMERA_DETAIL: &'static str = "The picture is only in this window for now.";
+    const NO_CAMERA_DETAIL: &'static str =
+        "Preview only. Run the installer again to restore the camera on Windows or Linux.";
     const PAD: f32 = 20.0;
     const MAX_WIDTH: f32 = 440.0;
     const MARGIN: f32 = 20.0;
@@ -1172,6 +1175,7 @@ impl Alert {
 
 /// What the window shows while there is no picture yet.
 struct Idle {
+    dark: bool,
     title: String,
     note: Option<String>,
     warn: bool,
@@ -1191,9 +1195,9 @@ struct Idle {
 
 impl Idle {
     const STEPS: [(&'static str, &'static str); 3] = [
-        ("Open the camera on your phone", "and aim it at the code."),
-        ("Allow camera access", "The browser asks only once."),
-        ("Pick “Akuku” in Meet", "or any other video app."),
+        ("Scan with your phone", "Use the camera on the same Wi-Fi."),
+        ("Check the computer", "Trust it and allow camera access."),
+        ("Choose “Akuku”", "Select it as the camera in your call."),
     ];
     const OTHER: [(&'static str, &'static str); 2] = [
         (
@@ -1203,11 +1207,11 @@ impl Idle {
         ("iPhone", "turn on Personal Hotspot, then plug in a cable"),
     ];
     const WIFI: (&'static str, &'static str) = (
-        "Scan the code with your phone.",
+        "Scan with your phone.",
         "Same Wi-Fi network · encrypted connection",
     );
     const WIFI_INSTEAD: (&'static str, &'static str) = (
-        "Scan the code with your phone.",
+        "Scan with your phone.",
         "Wi-Fi instead of the USB camera · encrypted connection",
     );
     const HOTSPOT: (&'static str, &'static str) = (
@@ -1220,6 +1224,7 @@ impl Idle {
 
     fn new() -> Idle {
         Idle {
+            dark: false,
             title: String::new(),
             note: None,
             warn: false,
@@ -1370,13 +1375,14 @@ impl Technical {
 
 /// What the sidebar says while the picture is coming through.
 struct Live {
+    dark: bool,
+    headline: &'static str,
     rows: Vec<(&'static str, String)>,
 }
 
 impl Live {
     const BAA: &'static str = "ばあ!";
-    const HEADLINE: &'static str = "Akuku! We can see you.";
-    const HINT: &'static str = "F full screen · the tray icon hides this window";
+    const HINT: &'static str = "M mini · D details · F full screen";
 
     /// The window with the picture in it: the cached chrome, the picture fitted into the preview
     /// area, then the two pills. The chrome is kept between frames, because rasterising the
@@ -1417,7 +1423,7 @@ impl Live {
 
     /// Everything the sidebar shows, so the cache can tell when it went stale.
     fn key(&self) -> String {
-        let mut key = String::from(Live::BAA);
+        let mut key = format!("{} {}", self.dark, self.headline);
         for (label, value) in &self.rows {
             key.push('\u{1}');
             key.push_str(label);
@@ -1430,11 +1436,11 @@ impl Live {
     /// ばあ!, the headline, a row per fact, and the keyboard hint at the foot. A window too short
     /// for all of it first drops the hint, then shrinks what is left.
     fn sidebar(&self, c: &mut Canvas, panel: &Rect, scale: f32) {
-        let mut hint = Board::new(scale, panel.w, false);
+        let mut hint = Board::new(scale, panel.w, self.dark);
         hint.text(
             Font::Regular,
             11.5 * scale,
-            (GRAPHITE, 1.0),
+            hint.muted(),
             Align::Left,
             0.0,
             Live::HINT,
@@ -1461,26 +1467,26 @@ impl Live {
 
     /// ばあ! over the headline and the rows, laid out top down at `scale`.
     fn board(&self, scale: f32, width: f32) -> Board {
-        let mut board = Board::new(scale, width, false);
-        let size = 44.0 * scale;
+        let mut board = Board::new(scale, width, self.dark);
+        let size = 30.0 * scale;
         board.ops.push(Op::Text {
             font: Font::Japanese,
             size,
             x: 0.0,
             y: board.y + size,
             tracking: 0.0,
-            color: (INK, 1.0),
+            color: board.title(),
             text: Live::BAA.to_string(),
         });
         board.y += (size * 1.12).round();
         board.gap(10.0 * scale);
         board.text(
             Font::Bold,
-            19.0 * scale,
-            (INK, 1.0),
+            23.0 * scale,
+            board.title(),
             Align::Left,
             0.0,
-            Live::HEADLINE,
+            self.headline,
         );
         board.gap(30.0 * scale);
         for (i, (label, value)) in self.rows.iter().enumerate() {
@@ -1514,7 +1520,7 @@ impl Chrome {
             w,
             h,
         };
-        shell.draw(&mut canvas);
+        shell.draw(&mut canvas, live.dark);
         live.sidebar(&mut canvas, &shell.panel(), scale);
         Chrome {
             key: key.to_string(),
@@ -1585,6 +1591,28 @@ impl Pills {
 }
 
 impl App {
+    fn preview_key(key: &Key) -> Option<char> {
+        match key {
+            Key::Character(c) if c.eq_ignore_ascii_case("m") => Some('m'),
+            Key::Character(c) if c.eq_ignore_ascii_case("d") => Some('d'),
+            _ => None,
+        }
+    }
+
+    fn mini(&mut self) {
+        let Some((window, _)) = &self.window else {
+            return;
+        };
+        if let Some(size) = self.normal_size.take() {
+            window.set_window_level(WindowLevel::Normal);
+            let _ = window.request_inner_size(size);
+        } else if window.fullscreen().is_none() && self.shared.frame().is_some() {
+            self.normal_size = Some(window.inner_size());
+            window.set_window_level(WindowLevel::AlwaysOnTop);
+            let _ = window.request_inner_size(LogicalSize::new(384, 216));
+        }
+    }
+
     /// F and F11 toggle full screen.
     fn toggles_full_screen(key: &Key) -> bool {
         match key {
@@ -1603,6 +1631,8 @@ impl App {
             window: None,
             visible: true,
             placement: Placement::default(),
+            normal_size: None,
+            clean: false,
             qr,
             iphone: None,
             title: String::new(),
@@ -1666,7 +1696,10 @@ impl App {
 
     fn close(&mut self) {
         if let Some((window, _)) = self.window.take() {
-            let size = window.inner_size();
+            let size = self
+                .normal_size
+                .take()
+                .unwrap_or_else(|| window.inner_size());
             if !window.is_minimized().unwrap_or(false) && size.width > 0 && size.height > 0 {
                 self.placement = Placement {
                     size: Some(size),
@@ -1753,10 +1786,17 @@ impl App {
         title
     }
 
+    fn dark(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|(w, _)| w.theme() == Some(Theme::Dark))
+    }
+
     fn idle(&self) -> Idle {
         let s = &self.shared;
         let fast = s.fast();
         let mut idle = Idle::new();
+        idle.dark = self.dark();
         match (&fast, s.link(), s.usb()) {
             (Fast::Starting | Fast::On, _, _) => idle.title = "Starting the USB camera…".into(),
             (Fast::Failed(e), Link::Usb | Link::Wifi | Link::Cable, _) => {
@@ -1872,7 +1912,18 @@ impl App {
         }
         rows.push(("Connection", self.connection_line()));
         rows.push(("System camera", self.camera_row()));
-        Live { rows }
+        let headline = if self.camera_title().is_none() {
+            "Preview only"
+        } else if s.paused() {
+            "Picture paused"
+        } else {
+            "Choose Akuku in your call."
+        };
+        Live {
+            rows,
+            dark: self.dark(),
+            headline,
+        }
     }
 
     /// How the picture gets here. Only the two paths that run the phone page over WebRTC over TLS
@@ -1897,7 +1948,7 @@ impl App {
         if let Some(name) = self.camera_title() {
             return name;
         }
-        "none — picture only in this window".into()
+        "Unavailable · check camera installation".into()
     }
 
     /// The technical line over the picture. Only values the app knows: the resolution when the
@@ -1918,6 +1969,9 @@ impl App {
     fn draw(&mut self) {
         let frame = self.shared.frame();
         let paused = self.shared.paused();
+        if frame.is_none() && self.normal_size.is_some() {
+            self.mini();
+        }
         let idle = frame.is_none().then(|| self.idle());
         let banner = self.shared.update().map(|v| UpdateCheck::banner(&v));
         let live = frame.is_some().then(|| self.live());
@@ -1948,7 +2002,9 @@ impl App {
         match (&frame, &live, &technical) {
             // Full screen, or a window too narrow for a sidebar: the picture takes everything it
             // can and the pills fade away once the mouse and the keys rest.
-            (Some(f), _, Some(technical)) if fullscreen || !shell.wide() => {
+            (Some(f), _, Some(technical))
+                if fullscreen || self.clean || self.normal_size.is_some() || !shell.wide() =>
+            {
                 Blit::fill(
                     &f.pixels,
                     f.width as usize,
@@ -1957,7 +2013,7 @@ impl App {
                     dw,
                     dh,
                 );
-                if *technical != self.overlay_key {
+                if self.overlay_key.is_empty() {
                     self.overlay_key.clone_from(technical);
                     self.activity = Instant::now();
                 }
@@ -1970,7 +2026,7 @@ impl App {
                     scale,
                     technical,
                     paused,
-                    fade.clamp(0.0, 1.0),
+                    if paused { 1.0 } else { fade.clamp(0.0, 1.0) },
                 );
             }
             (Some(f), Some(live), Some(technical)) => {
@@ -2042,15 +2098,15 @@ fn draw_banner(c: &mut Canvas, area: &Rect, scale: f32, text: &str) -> f32 {
 
 fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: Option<&str>) {
     let shell = Shell::new(c.w as f32, c.h as f32, scale);
-    shell.draw(c);
+    shell.draw(c, idle.dark);
     let preview = shell.preview();
     let reserved = banner.map_or(0.0, |text| draw_banner(c, &preview, scale, text));
     let room = (preview.h - reserved).max(0.0);
 
     if shell.wide() {
         let panel = shell.panel();
-        let fitting = Panel::fitted(idle, scale, false, panel.w, panel.h, Detail::FULL);
-        Panel::new(idle, fitting, false, panel.w, Detail::FULL).draw_pinned(
+        let fitting = Panel::fitted(idle, scale, idle.dark, panel.w, panel.h, Detail::FULL);
+        Panel::new(idle, fitting, idle.dark, panel.w, Detail::FULL).draw_pinned(
             c,
             panel.x,
             panel.y,
@@ -2143,6 +2199,13 @@ impl ApplicationHandler<UserEvent> for App {
                     },
                 ..
             } => {
+                self.activity = Instant::now();
+                match Self::preview_key(&logical_key) {
+                    Some('m') => self.mini(),
+                    Some('d') if self.shared.frame().is_some() => self.clean = !self.clean,
+                    _ => {}
+                }
+                self.refresh();
                 if let (true, Some((window, _))) =
                     (App::toggles_full_screen(&logical_key), &self.window)
                 {
@@ -2173,6 +2236,20 @@ mod tests {
             device.trim_start_matches("/dev/")
         );
         std::path::Path::new(&sys).exists()
+    }
+
+    #[test]
+    fn preview_shortcuts_leave_other_keys_alone() {
+        for (key, action) in [
+            ("M", Some('m')),
+            ("m", Some('m')),
+            ("D", Some('d')),
+            ("d", Some('d')),
+            ("f", None),
+            ("minus", None),
+        ] {
+            assert_eq!(App::preview_key(&Key::Character(key.into())), action);
+        }
     }
 
     #[test]
