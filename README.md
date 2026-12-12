@@ -47,6 +47,11 @@ and **M** outside full screen to toggle a small, pinned preview. Some window man
 especially tiling Wayland compositors, choose their own size and stacking order.
 Move the pointer to bring the frame rate back.
 
+On Omarchy, the preview follows the desktop palette automatically, even during a call.
+Right-click the Akuku tray icon and open **Theme** to pick an installed palette just for
+Akuku, restore **Akuku** colors, or switch back to **Follow Omarchy**. The choice survives
+restarts. The QR code and video sent to other apps keep their original colors.
+
 ## Private by design
 
 - The phone page is a static page on GitHub Pages. It holds no video and no server code.

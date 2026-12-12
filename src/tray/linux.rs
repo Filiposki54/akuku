@@ -4,8 +4,10 @@
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use crate::setup;
+use crate::window::omarchy::Omarchy;
 use ksni::blocking::{Handle, TrayMethods};
-use ksni::menu::StandardItem;
+use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
 use super::{
@@ -22,6 +24,40 @@ struct Item {
     live: bool,
     update_label: String,
     update_enabled: bool,
+}
+
+impl Item {
+    fn theme_menu(&self) -> Option<MenuItem<Self>> {
+        let themes = Omarchy::detect()?;
+        let choices = themes.choices();
+        let saved = setup::saved_theme();
+        let selected = choices.iter().position(|(id, _)| id == &saved).unwrap_or(0);
+        let group = RadioGroup {
+            selected,
+            options: choices
+                .iter()
+                .map(|(_, label)| RadioItem {
+                    label: label.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+            select: Box::new(move |_: &mut Self, index| {
+                if let Some((id, _)) = choices.get(index)
+                    && let Err(error) = setup::save_theme(id)
+                {
+                    eprintln!("Could not save theme: {error}");
+                }
+            }),
+        };
+        Some(
+            SubMenu {
+                label: "Theme".into(),
+                submenu: vec![group.into()],
+                ..Default::default()
+            }
+            .into(),
+        )
+    }
 }
 
 impl ksni::Tray for Item {
@@ -61,7 +97,7 @@ impl ksni::Tray for Item {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        vec![
+        let mut menu = vec![
             StandardItem {
                 label: TOGGLE_LABEL.into(),
                 activate: Box::new(|item: &mut Self| item.sender.send(Command::Toggle)),
@@ -90,7 +126,11 @@ impl ksni::Tray for Item {
                 ..Default::default()
             }
             .into(),
-        ]
+        ];
+        if let Some(themes) = self.theme_menu() {
+            menu.insert(1, themes);
+        }
+        menu
     }
 
     fn watcher_offline(&self, _: OfflineReason) -> bool {
