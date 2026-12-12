@@ -264,6 +264,7 @@ impl Shell {
     const SIDEBAR: f32 = 340.0;
     /// Narrower than this and the sidebar has no room, so its content moves under the code.
     const WIDE_ENOUGH: f32 = 720.0;
+    const MIN_LIVE_HEIGHT: f32 = 210.0;
 
     fn new(width: f32, height: f32, scale: f32) -> Shell {
         let sidebar = if width >= Self::WIDE_ENOUGH * scale {
@@ -346,8 +347,8 @@ impl Shell {
         }
     }
 
-    fn draw(&self, c: &mut Canvas, dark: bool) {
-        self.header(c, "Akuku camera");
+    fn draw(&self, c: &mut Canvas, dark: bool, status: &str) {
+        self.header(c, status);
         if self.wide() {
             c.round_rect(
                 self.width - self.sidebar,
@@ -360,21 +361,19 @@ impl Shell {
         }
     }
 
-    /// The same lens, glint and recording light as the phone wordmark.
+    /// Small brand mark from assets/brand/icon-32.svg.
     fn icon(c: &mut Canvas, x: f32, y: f32, size: f32) {
+        const GOLD: u32 = 0xff_c9_00;
         let u = size / 1024.0;
-        c.round_rect(x, y, size, size, 232.0 * u, (YELLOW, 1.0));
+        c.round_rect(x, y, size, size, 232.0 * u, (GOLD, 1.0));
         c.circle(x + 512.0 * u, y + 590.0 * u, 340.0 * u, (INK, 1.0));
         c.ellipse(
             x + 512.0 * u,
             y + 300.0 * u,
             480.0 * u,
             150.0 * u,
-            (YELLOW, 1.0),
+            (GOLD, 1.0),
         );
-        c.circle(x + 512.0 * u, y + 640.0 * u, 129.0 * u, (YELLOW, 1.0));
-        c.circle(x + 605.0 * u, y + 571.0 * u, 48.0 * u, (WHITE, 1.0));
-        c.circle(x + 825.0 * u, y + 177.0 * u, 56.0 * u, (RED, 1.0));
     }
 
     /// The normal scan screen leaves the QR quiet zone intact. Smaller windows stack the
@@ -391,7 +390,9 @@ impl Shell {
         c.buf.fill(STAGE);
         self.header(
             c,
-            if hotspot {
+            if idle.fault.is_some() {
+                "Preview only"
+            } else if hotspot {
                 "Personal Hotspot"
             } else {
                 "Waiting for phone"
@@ -404,7 +405,7 @@ impl Shell {
         }
         let unit = unit.min(area.h / if stacked { 495.0 } else { 262.0 });
         let max_side = if stacked {
-            (area.h * 0.52).min(w - 52.0 * unit)
+            (area.h * 0.47).min(w - 52.0 * unit)
         } else {
             (w * 0.42).min(area.h - 56.0 * unit)
         };
@@ -485,7 +486,7 @@ impl Shell {
             c.text(&f.regular, body, x, y, (SOFT, 1.0), line);
         }
         let next = if idle.fault.is_some() {
-            "Preview only · No system camera"
+            "No system camera installed."
         } else {
             "Next, allow camera access on your phone."
         };
@@ -494,7 +495,7 @@ impl Shell {
         c.round_rect(0.0, base, w, 1.0, 0.0, (WHITE, 0.13));
         let x = 25.0 * unit;
         let note = if idle.fault.is_some() {
-            "No system camera · Check the camera installation."
+            "Reinstall Akuku to restore the camera."
         } else if hotspot {
             "Keep the iPhone connected by cable."
         } else if stacked {
@@ -1707,7 +1708,7 @@ impl Chrome {
             h,
         };
         if live.details {
-            shell.draw(&mut canvas, live.dark);
+            shell.draw(&mut canvas, live.dark, &live.connection);
             live.sidebar(&mut canvas, &shell.panel(), scale);
         } else {
             shell.header(&mut canvas, &live.connection);
@@ -2217,7 +2218,7 @@ impl App {
                 if fullscreen
                     || self.normal_size.is_some()
                     || !shell.wide()
-                    || shell.height < 210.0 * scale =>
+                    || shell.height < Shell::MIN_LIVE_HEIGHT * scale =>
             {
                 Blit::fill(
                     &f.pixels,
@@ -2320,7 +2321,15 @@ fn draw_idle(c: &mut Canvas, scale: f32, qr: Option<&Qr>, idle: &Idle, banner: O
         shell.scan(c, qr, idle, banner);
         return;
     }
-    shell.draw(c, idle.dark);
+    shell.draw(
+        c,
+        idle.dark,
+        if idle.fault.is_some() {
+            "Check setup"
+        } else {
+            "Connecting"
+        },
+    );
     let preview = shell.preview();
     let reserved = banner.map_or(0.0, |text| draw_banner(c, &preview, scale, text));
     let room = (preview.h - reserved).max(0.0);
@@ -2430,9 +2439,10 @@ impl ApplicationHandler<UserEvent> for App {
                         if self.normal_size.is_none()
                             && self.shared.frame().is_some()
                             && self.window.as_ref().is_some_and(|(w, _)| {
+                                let size = w.inner_size().to_logical::<f32>(w.scale_factor());
                                 w.fullscreen().is_none()
-                                    && w.inner_size().to_logical::<f32>(w.scale_factor()).width
-                                        >= Shell::WIDE_ENOUGH
+                                    && size.width >= Shell::WIDE_ENOUGH
+                                    && size.height >= Shell::MIN_LIVE_HEIGHT
                             }) =>
                     {
                         self.details = !self.details
@@ -2562,6 +2572,7 @@ mod tests {
         for (name, usb, w, h) in [
             ("idle-wide", UsbState::Absent, 960, 540),
             ("idle-tall", UsbState::Absent, 917, 1032),
+            ("idle-portrait", UsbState::Absent, 360, 600),
             ("idle-small", UsbState::Absent, 480, 360),
             ("idle-half", UsbState::Absent, 700, 620),
             ("usb-ready", UsbState::Ready, 960, 540),
@@ -2597,6 +2608,7 @@ mod tests {
             for (name, w, h) in [
                 ("error-no-camera", 960, 540),
                 ("error-no-camera-small", 480, 360),
+                ("error-no-camera-portrait", 360, 600),
             ] {
                 save(name, &shot(&app, None, w, h), w, h);
             }
