@@ -35,17 +35,14 @@ a fix-only release bumps PATCH.
 - Added the Akuku brand icon assets: hand-written SVG masters (app icon variants, inverted
   icon, tray glyphs) plus generated PNGs and a multi-size `akuku.ico`, with
   `scripts/brand-icons.sh` to regenerate them reproducibly.
-- Install site (`site/index.html`) restyled to the Akuku brand: white page, ink text, yellow accents, station-sign header and strips, self-hosted Dela Gothic One subset for the アクク mark, and PNG favicons. No third-party requests.
-- Phone page: the pre-camera screens (connecting, camera off, take-over, trust) are restyled in the
-  Akuku brand — white background, "AK / 01" station badge, アクク AKUKU wordmark, big icon, black
-  "Turn camera on" button with a yellow dot and the yellow platform-tile strip at the bottom.
-  No WebRTC, pairing or camera-control logic changed.
-- Phone page: the live screen (camera on) is restyled in the Akuku brand — full-screen camera with a
-  black アクク pill and a red "LIVE" pill over the picture top-left and the stats in a black monospace
-  pill, and a white control panel below the picture with the yellow platform-tile strip on its top
-  edge, the "Akuku! We can see you." headline, the "Live on your computer" status and quality line,
-  and concrete round control buttons with ink icons. The settings sheet is white/ink/yellow with the
-  tile strip on top. No WebRTC, pairing or camera-control logic changed.
+- Pause and resume video from the phone without breaking the connection. Microphone controls
+  remain separate.
+- Windows 11 offers 60 fps camera formats and bundles adb and scrcpy for Android USB.
+- iPhone users can connect over a cable with Personal Hotspot enabled.
+- Hide or reopen the preview from the system tray. Akuku checks for updates at startup
+  and shows an idle-window notice. Use `--no-update-check` to opt out.
+- The phone shows the connection status and quality below the picture. The install site
+  serves its own fonts and icons.
 - The tray icon shows the Akuku mark: light on dark panels, and on Windows drawn dark when the taskbar
   uses the light theme. While the camera streams it gains the red live dot and the tooltip reads
   "Akuku · live".
@@ -55,29 +52,8 @@ a fix-only release bumps PATCH.
 - The brand icon now shows as the Akuku logo everywhere the operating system asks for one: the
   preview window on Linux and Windows, the Linux app menu entry (`install.sh` now installs the
   hicolor theme icons), and the Windows installer, shortcuts and uninstall entry.
-- The window wears the new brand: a black header with the Akuku mark, a yellow platform-tile
-  strip, and a dark preview area next to a white sidebar. The waiting screen shows the code card
-  with "Scan the code with your phone.", three numbered steps under "Next stop", the USB and
-  iPhone alternatives, and a status chip above the camera line. Windows too narrow for a sidebar
-  stack the steps under the code. Messages such as "Phone plugged in" keep
-  their place at the top of the sidebar, and warnings are ink on a pale yellow chip. Inter
-  ExtraBold and Dela Gothic One are built into the program.
-- The window's connected state wears the brand too: the picture is letterboxed into the preview
-  area next to the white sidebar, which says ばあ!, "Akuku! We can see you.", the phone's camera,
-  how it is connected (Wi-Fi and the iPhone cable add "encrypted"), the virtual camera and the
-  keyboard hint at the foot. A red LIVE pill and a DM Mono line with the real picture size and
-  frame rate sit over the picture. Full screen, or a window too narrow for the sidebar, still
-  fills the window with the picture and fades those pills away after a few seconds of quiet.
-- The window's failures wear the brand, and only the ones the app can really see. A USB camera
-  that did not start draws a yellow board that also says 別のホーム and keeps the code, so the phone
-  can send over Wi-Fi instead. No virtual camera draws the same board, because the picture then
-  only lives in this window. The board has an ink "!" in a white disc, a headline in the brand
-  voice ("The USB camera didn't start.", "No system camera yet.") and the real error text under it.
-  The sidebar lists what still works with a tick and what broke with the one red mark, and the
-  state sits on a pale red chip. A phone that only needs something done on it, such as USB
-  debugging, keeps its pale yellow notice.
-- `site/window.png` is the branded waiting screen again, rendered from the window's own screenshot
-  test so it cannot drift.
+- The desktop shows setup instructions beside the QR code. If the USB camera fails,
+  the Wi-Fi code stays available. A missing virtual camera is reported separately.
 
 ## v0.5.1 (2026-12-02)
 
