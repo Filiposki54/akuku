@@ -168,6 +168,7 @@ cleanup() {
 # so a red check is the mutation's doing. A mutation that leaves its checks green means a test that
 # cannot fail: fix it or delete it.
 MUTATIONS=$(cat <<'LIST'
+dead-demo ;; install-demo ;; image.hidden = !image.hidden; ==> image.hidden = false;
 trust-skipped ;; trust-screen ;; return !DirectSocket.isTrusted(print); ==> return false;
 no-frames ;; live ;; inflight >= 4) return; ==> inflight >= 0) return;
 translated-page ;; notranslate ;; @a26945d
@@ -178,9 +179,11 @@ no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 150
 no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
 broken-link-silent ;; broken-link ;; status('This link is broken. Scan the QR code on your computer again.', 'warn'); ==> status('Connecting…');
 no-token-silent ;; no-token ;; if (!token) { ==> if (false) {
-dead-1080p ;; quality ;; $('#r1080').onclick = () => sendText('res:1920x1080'); ==> $('#r1080').onclick = () => {};
+dead-1080p ;; quality ;; $('#r1080').onclick = () => profile(false, true); ==> $('#r1080').onclick = () => {};
 dead-lens ;; lens-switch ;; if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id); ==> ;
 dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
+no-grid ;; framing ;; grid.hidden = !$('#thirds').checked ==> grid.hidden = true
+dead-auto ;; profiles ;; $('#auto').onclick = () => profile(true, true); ==> $('#auto').onclick = () => {};
 dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};
 dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==> $('#o90').onclick = () => {};
 before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7
@@ -191,6 +194,7 @@ forget-keeps-code ;; forget ;; Forget.clearAddress(); ==> ;
 cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
 silent-4k-in-60 ;; contract/4k-in-60fps-says-30fps ;; @0cb76e8
 qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {
+mini-ignored ;; cargo:preview_shortcuts_leave_other_keys_alone ;; src/window.rs: c.eq_ignore_ascii_case("m") ==> c.eq_ignore_ascii_case("x")
 f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => true, ==> Key::Named(NamedKey::F11) => false,
 no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
 usb-60fps-flag ;; cargo:direct_updates_native_60fps ;; src/server.rs: (d.high_speed || d.fps >= 60) as u8 ==> d.high_speed as u8
@@ -258,7 +262,7 @@ rust_mutant() {
 
 mutate() {
   [[ -x $BIN ]] || cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
-  local out line id expect src page only c notrust survived=0 red green setup errored
+  local out line id expect src page site only c notrust survived=0 red green setup errored
   out=$RUNS/mutate-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
   rm -f "${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}/baseline-ok"
   while IFS= read -r line; do
@@ -276,7 +280,15 @@ mutate() {
       survived=1; continue 2
     done
     page=$out/$id.html
-    if [[ $src == @* ]]; then
+    site=$ROOT/site/index.html
+    if [[ $id == dead-demo ]]; then
+      site=$out/site/index.html
+      if ! cp -r "$ROOT/site" "$out/site" || ! replace_once "$site" "${src%% ==> *}" "${src#* ==> }"; then
+        echo "FAIL: [mutant/$id] missing install demo action" | tee -a "$out/result.txt"
+        survived=1; continue
+      fi
+      page=$PAGE
+    elif [[ $src == @* ]]; then
       git -C "$ROOT" show "${src#@}:src/phone.html" > "$page" || fail "no page at ${src#@}"
     else
       cp "$PAGE" "$page"
@@ -289,7 +301,7 @@ mutate() {
     only=$(tr ' ' '\n' <<<"$expect" | sed 's/^+//' | paste -sd'|')
     # Pages from before the trust screen (#27) go straight to live.
     notrust=; grep -q requiresConfirmation "$page" || notrust=1
-    AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
+    AKUKU_VERIFY_SITE=$site AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
       "$HERE/ci.sh" "$BIN" "$out/$id" > "$out/$id.log" 2>&1
     red=(); green=(); setup=(); errored=()
     for c in $expect; do

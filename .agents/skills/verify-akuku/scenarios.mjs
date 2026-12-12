@@ -1,6 +1,7 @@
 // The phone page scenarios. They run after `verify.sh phone`, on a live pairing, and drive the page the
 // way a user and the computer do. Each check writes one "PASS: [id] …" or "FAIL: [id] …" line to
 // result.txt; features.json maps every user-visible feature to these ids.
+import { pathToFileURL } from 'node:url';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { openTab, phoneTab } from './cdp.mjs';
@@ -69,6 +70,29 @@ const check = async (id, fn) => {
 const main = new Page(await phoneTab(port));
 await main.redact();
 
+await check('install-demo', async () => {
+  const site = await openTab(port, pathToFileURL(process.env.AKUKU_VERIFY_SITE || root + '/site/index.html').href);
+  try {
+    await site.viewport(360, 780);
+    const problem = await site.eval(`(() => {
+      const shown = selector => !!document.querySelector(selector)?.getClientRects().length;
+      const fits = () => innerWidth === 360 && document.body.scrollWidth <= innerWidth;
+      const [win, linux] = document.querySelectorAll('nav button');
+      win.click();
+      if (!shown('.download') || shown('#cmd') || !fits()) return 'Windows';
+      linux.click();
+      if (!shown('#cmd') || shown('.download') || !fits()) return 'Linux';
+      const demo = document.querySelector('figure button');
+      demo.click();
+      if (shown('figure img') || !shown('figure svg') || !fits()) return 'preview';
+      demo.click();
+      return shown('figure img') && !shown('figure svg') && fits() ? '' : 'setup';
+    })()`);
+    await site.shot(run + '/shots/install.png');
+    return [!problem, problem || 'switch installers and return from preview to setup'];
+  } finally { await site.close(); }
+});
+
 // --- translation: a Polish phone must not rewrite the page (the brand turned into "Koko", the lens into "Strona główna")
 await check('notranslate', async () => {
   const t = await main.translatable();
@@ -84,6 +108,32 @@ await main.click('#done');
 await main.click('#lensBtn');
 await snap(main, 'lens');
 await main.click('#done');
+await check('framing', async () => {
+  await main.click('#settingsBtn');
+  await main.click('#thirds');
+  await main.click('#done');
+  const fit = await main.tab.eval(`(() => {
+    const grid = document.querySelector('#grid'), v = document.querySelector('video');
+    const scale = Math.min(v.clientWidth / v.videoWidth, v.clientHeight / v.videoHeight);
+    return grid.clientWidth > 0 && Math.abs(grid.clientWidth - scale * v.videoWidth) < 1
+      && Math.abs(grid.clientHeight - scale * v.videoHeight) < 1;
+  })()`);
+  await main.click('#settingsBtn');
+  await main.click('#thirds');
+  await main.click('#done');
+  return [fit && !(await main.shown('#grid')), 'grid fits the video and can be removed'];
+});
+await check('profiles', async () => {
+  await main.click('#settingsBtn');
+  const visible = await main.tab.eval(`document.querySelector('#auto').getClientRects().length > 0`);
+  await main.click('#auto');
+  const high = await main.until(x => x.live && /1080p/.test(x.sub), 10000);
+  await main.click('#r720');
+  const low = await main.until(x => x.live && /720p/.test(x.sub), 10000);
+  await main.click('#done');
+  return [visible && high.live && /1080p/.test(high.sub) && low.live && /720p/.test(low.sub), 'Auto starts at 1080p, Smooth returns to 720p'];
+});
+
 await check('dim', async () => {
   await main.click('#dimBtn');
   await snap(main, 'dim');
