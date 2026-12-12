@@ -440,6 +440,7 @@ pub struct Session {
     fast: Option<String>,
     usb: Option<bool>,
     fps: Option<u32>,
+    paused: Option<bool>,
     size: Option<(u32, u32)>,
     lenses: Option<String>,
     direct: Option<String>,
@@ -463,6 +464,7 @@ impl Session {
             fast: None,
             usb: None,
             fps: None,
+            paused: None,
             size: None,
             lenses: None,
             direct: None,
@@ -515,6 +517,8 @@ impl Session {
             shared.set_screen_angle(angle % 360 / 90 * 90);
         } else if let Some(on) = text.strip_prefix("mic:") {
             shared.set_mic(on == "1");
+        } else if let Some(on) = text.strip_prefix("pause:") {
+            shared.set_paused(on == "1");
         } else if let Some(size) = text.strip_prefix("res:").and_then(parse_size) {
             choose_size(shared, size, self.link);
         } else if let Some(orient) = text.strip_prefix("orient:").and_then(Orientation::parse) {
@@ -556,6 +560,11 @@ impl Session {
         if self.fps != Some(fps) {
             out.push(format!("fps:{fps}"));
             self.fps = Some(fps);
+        }
+        let paused = shared.paused();
+        if self.paused != Some(paused) {
+            out.push(format!("paused:{}", paused as u8));
+            self.paused = Some(paused);
         }
         let lenses = if cable {
             "lenses:".into()
@@ -866,6 +875,18 @@ mod tests {
         let s2 = Session::new(shared, Link::Wifi);
         assert!(!s1.active());
         assert!(s2.active());
+    }
+
+    #[test]
+    fn pause_text_reaches_the_computer_and_is_echoed() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let mut sess = Session::new(shared.clone(), Link::Wifi);
+        sess.text("pause:1");
+        assert!(shared.paused());
+        assert!(sess.updates().contains(&"paused:1".to_string()));
+        sess.text("pause:0");
+        assert!(!shared.paused());
+        assert!(sess.updates().contains(&"paused:0".to_string()));
     }
 
     async fn raw_request(addr: SocketAddr, req: &str) -> String {
