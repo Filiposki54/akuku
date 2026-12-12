@@ -116,7 +116,7 @@ struct App {
     iphone: Option<(String, Qr)>,
     title: String,
     activity: Instant,
-    overlay_key: String,
+    overlay_active: bool,
     /// Whether the tray icon shows the live dot, so it is redrawn only when that changes.
     live: bool,
     /// The still parts of the live window, kept between frames.
@@ -1603,10 +1603,13 @@ impl App {
         let Some((window, _)) = &self.window else {
             return;
         };
+        if window.fullscreen().is_some() {
+            return;
+        }
         if let Some(size) = self.normal_size.take() {
             window.set_window_level(WindowLevel::Normal);
             let _ = window.request_inner_size(size);
-        } else if window.fullscreen().is_none() && self.shared.frame().is_some() {
+        } else if self.shared.frame().is_some() {
             self.normal_size = Some(window.inner_size());
             window.set_window_level(WindowLevel::AlwaysOnTop);
             let _ = window.request_inner_size(LogicalSize::new(384, 216));
@@ -1637,7 +1640,7 @@ impl App {
             iphone: None,
             title: String::new(),
             activity: Instant::now(),
-            overlay_key: String::new(),
+            overlay_active: false,
             live: false,
             chrome: None,
         }
@@ -1911,14 +1914,20 @@ impl App {
             rows.push(("Phone", info));
         }
         rows.push(("Connection", self.connection_line()));
-        rows.push(("System camera", self.camera_row()));
-        let headline = if self.camera_title().is_none() {
+        let camera = self.camera_row();
+        let headline = if camera.is_none() {
             "Preview only"
         } else if s.paused() {
             "Picture paused"
         } else {
             "Choose Akuku in your call."
         };
+        let missing = if cfg!(target_os = "macos") {
+            "Preview only on macOS"
+        } else {
+            "Unavailable · check camera installation"
+        };
+        rows.push(("System camera", camera.unwrap_or_else(|| missing.into())));
         Live {
             rows,
             dark: self.dark(),
@@ -1939,16 +1948,13 @@ impl App {
     }
 
     /// The virtual camera the picture also goes to, for the live sidebar.
-    fn camera_row(&self) -> String {
+    fn camera_row(&self) -> Option<String> {
+        let name = self.camera_title()?;
         #[cfg(target_os = "linux")]
-        if let (Some(dev), Some(name)) = (self.shared.camera_device(), self.camera_title()) {
-            return format!("{name}: {dev}");
+        if let Some(dev) = self.shared.camera_device() {
+            return Some(format!("{name}: {dev}"));
         }
-        #[cfg(windows)]
-        if let Some(name) = self.camera_title() {
-            return name;
-        }
-        "Unavailable · check camera installation".into()
+        Some(name)
     }
 
     /// The technical line over the picture. Only values the app knows: the resolution when the
@@ -1969,8 +1975,11 @@ impl App {
     fn draw(&mut self) {
         let frame = self.shared.frame();
         let paused = self.shared.paused();
-        if frame.is_none() && self.normal_size.is_some() {
-            self.mini();
+        if frame.is_none() {
+            self.clean = false;
+            if self.normal_size.is_some() {
+                self.mini();
+            }
         }
         let idle = frame.is_none().then(|| self.idle());
         let banner = self.shared.update().map(|v| UpdateCheck::banner(&v));
@@ -2013,8 +2022,8 @@ impl App {
                     dw,
                     dh,
                 );
-                if self.overlay_key.is_empty() {
-                    self.overlay_key.clone_from(technical);
+                if !self.overlay_active {
+                    self.overlay_active = true;
                     self.activity = Instant::now();
                 }
                 let fade = 1.0
@@ -2030,7 +2039,7 @@ impl App {
                 );
             }
             (Some(f), Some(live), Some(technical)) => {
-                self.overlay_key.clear();
+                self.overlay_active = false;
                 live.draw(
                     &mut canvas,
                     scale,
@@ -2042,7 +2051,7 @@ impl App {
                 );
             }
             _ => {
-                self.overlay_key.clear();
+                self.overlay_active = false;
                 canvas.buf.fill(INK);
                 let qr = self.iphone.as_ref().or(self.qr.as_ref()).map(|(_, qr)| qr);
                 if let Some(idle) = &idle {
@@ -2182,7 +2191,9 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.draw(),
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.refresh(),
+            WindowEvent::Resized(_)
+            | WindowEvent::ThemeChanged(_)
+            | WindowEvent::ScaleFactorChanged { .. } => self.refresh(),
             WindowEvent::CursorMoved { .. } => {
                 if self.activity.elapsed() > Duration::from_millis(250) {
                     self.activity = Instant::now();
@@ -2202,13 +2213,25 @@ impl ApplicationHandler<UserEvent> for App {
                 self.activity = Instant::now();
                 match Self::preview_key(&logical_key) {
                     Some('m') => self.mini(),
-                    Some('d') if self.shared.frame().is_some() => self.clean = !self.clean,
+                    Some('d')
+                        if self.normal_size.is_none()
+                            && self.shared.frame().is_some()
+                            && self.window.as_ref().is_some_and(|(w, _)| {
+                                w.fullscreen().is_none()
+                                    && w.inner_size().to_logical::<f32>(w.scale_factor()).width
+                                        >= Shell::WIDE_ENOUGH
+                            }) =>
+                    {
+                        self.clean = !self.clean
+                    }
                     _ => {}
                 }
+                let fullscreen = App::toggles_full_screen(&logical_key);
+                if fullscreen && self.normal_size.is_some() {
+                    self.mini();
+                }
                 self.refresh();
-                if let (true, Some((window, _))) =
-                    (App::toggles_full_screen(&logical_key), &self.window)
-                {
+                if let (true, Some((window, _))) = (fullscreen, &self.window) {
                     let next = if window.fullscreen().is_some() {
                         None
                     } else {
