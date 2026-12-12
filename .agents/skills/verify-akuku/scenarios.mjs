@@ -1,6 +1,7 @@
 // The phone page scenarios. They run after `verify.sh phone`, on a live pairing, and drive the page the
 // way a user and the computer do. Each check writes one "PASS: [id] …" or "FAIL: [id] …" line to
 // result.txt; features.json maps every user-visible feature to these ids.
+import { pathToFileURL } from 'node:url';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { openTab, phoneTab } from './cdp.mjs';
@@ -68,6 +69,29 @@ const check = async (id, fn) => {
 
 const main = new Page(await phoneTab(port));
 await main.redact();
+
+await check('install-demo', async () => {
+  const site = await openTab(port, pathToFileURL(process.env.AKUKU_VERIFY_SITE || root + '/site/index.html').href);
+  try {
+    await site.viewport(360, 780);
+    const problem = await site.eval(`(() => {
+      const shown = selector => !!document.querySelector(selector)?.getClientRects().length;
+      const fits = () => innerWidth === 360 && document.body.scrollWidth <= innerWidth;
+      const [win, linux] = document.querySelectorAll('nav button');
+      win.click();
+      if (!shown('.download') || shown('#cmd') || !fits()) return 'Windows';
+      linux.click();
+      if (!shown('#cmd') || shown('.download') || !fits()) return 'Linux';
+      const demo = document.querySelector('figure button');
+      demo.click();
+      if (shown('figure img') || !shown('figure svg') || !fits()) return 'preview';
+      demo.click();
+      return shown('figure img') && !shown('figure svg') && fits() ? '' : 'setup';
+    })()`);
+    await site.shot(run + '/shots/install.png');
+    return [!problem, problem || 'switch installers and return from preview to setup'];
+  } finally { await site.close(); }
+});
 
 // --- translation: a Polish phone must not rewrite the page (the brand turned into "Koko", the lens into "Strona główna")
 await check('notranslate', async () => {
