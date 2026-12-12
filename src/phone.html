@@ -6,10 +6,12 @@
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#151616">
 <title>Akuku</title>
+<link rel="icon" type="image/png" sizes="32x32" href="../icon-32.png">
+<link rel="apple-touch-icon" sizes="256x256" href="../icon-256.png">
 <style>
 @font-face{font-family:'Akuku Mark';src:url(data:font/woff2;base64,d09GMgABAAAAAARgABAAAAAACVAAAAQKAAEBRwAAAAAAAAAAAAAAAAAAAAAAAAAAGhYbgRQcMAZgAFwRCAqDHIJgATYCJAMaCxAABCAFiAoHIBckGBAb7wdInoWxY21ZDLEiURteNK7i4WuM9f7uYqKRbJqJhKKlMmSYDtPxEInkOy/N7I/3rJekCzgrOu2BRVrH3T1AKObuCxRR7fbmhQNtMggsjSKOKagB/sOfHxwz3hp0WLcQG+jASigqANfWSTSxUQZ1gU+nE3h/oHd862RmakU0zsynb957nBl6oUA9IAlJEQK1ZuXB1muaCPBegzk9eG+pQIE3EfwcUUckR4E9N0GRiEmt0fvUKwitECEJ5f8NST8RxiVBZf6/ARCSrAyoQ9KmWKzzUlChuFAt1O45X0FmsSFdpJ4A9tqGcQgZSQKgQoJQ+L1YmY0tUAYfOzHm/yRQzgMHEJD6UQswDENCRjtMoJ3INtCoWlJpWLlG4rEmbef//0D6RO90h9o5+c0egEinD/H/P0dQBRpRhTPgGYACIPEatsbWyzvEy8Ftz4Ez4ahz0SgtEomJcGu2TYDjW2T0gRNq7eGiMJvF3U6oyeQ45U0PzAkddW12mvp2LTJUbDIRlpZdpqJrJcBSYbYmbv3iXtZ9MtP1hfzSaZNcjAX/yW9R/z1rpfOxQau1cWVcmLg0fcZvPzMTYKYSotWxar+yiN6VByGjE/odAj/rp93pzZvx//gZfXB/M1VVkFst3fG0Rgzd/8cMZM7LyZdvth9A5l39GJ90oSa1VdKa9joVcp6F35fEjNwjaWppXVJTTOzefrCUdfZpjWdyWVjQ/h2JEDtWYT2zRl2dewWWzqmuO2WzN5ydWLLlSeZc1/iRJP/xY69+NWk3R3j/t8leTOvbWh0SS2d3dvS2mzAQDwCBiNrdx8I+DnAr+mrvhL0AfJroRgDwOW5c4d+b/x7YOYpGAKiSQFDO/z0ALVeB/3sh/QxHq8wvoM8lkO9AvhRXi8Tkz9X/fylQ5acg/dkNz1YEGtzARHEAbkEPYdAOSBq9QrbsPhSLCYQKvamDSrORQbXmTGOugTrTWQb19nMOGiICdZ+v0VJlQCUaYzCOhoqaAJchDXYcISJIxiokPen8tWgCNQ05XBsOTYskJ8CVMypeT+PwcHHUBAIGr0CqVCoaAjUjmRRyNINUvMGkdIyGIFFSXVP36uKjMLaikDqcKkbVt3PSpUiTJluhcoRGLQqtRQZlkksufuXwMlCCxOFp0Ci4APlyFYAokNIhKKegmxibgMSl1f4dzkqilfMXokZJTdbViaYMxHd3I+FUSv0Q325GPJICzoiiQOLghPVxdarXxA7BlFLmpU0miKSMLPkQrWNmb0mgWaS6SGnoScnokXCGSrVCkJ3l2vvaggI4u58JnhxHgyHgpeBp6KWgcVRStarRNGjEVJ7/98sQHM2AfPnnjL3Y3vn36V+4aBYQUv3IL+CiGFhiicVQMA==) format('woff2');font-weight:400;font-style:normal;font-display:swap}
 :root{color-scheme:dark;--yellow:#ffda35;--ink:#151616;--text:#f7f7f1;--muted:#b9bdbb;--line:#383a39;
-  --surface:#202221;--button:#303332;--dim:#b9bdbb;--accent:var(--yellow);--on-accent:#151616;
+  --surface:#202221;--button:#303332;--dim:#b9bdbb;
   --mono:ui-monospace,"DM Mono",monospace;font:15px/1.45 Inter,system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--ink);color:var(--text);-webkit-tap-highlight-color:transparent}
@@ -23,8 +25,6 @@ small{font-size:12px;color:var(--muted)}
 .lockup{display:flex;align-items:center;gap:10px;padding:8px 22px 18px;font-size:23px;font-weight:800;letter-spacing:-.05em}
 .jp{font:15px 'Akuku Mark',sans-serif;color:var(--muted);letter-spacing:.03em}
 .brandmark{width:30px;height:30px;stroke:none}
-.brandmark .bg{fill:var(--yellow)}.brandmark .ink{fill:#151616}.brandmark .pupil{fill:var(--yellow)}
-.brandmark .glint{fill:white}.brandmark .rec{fill:#e43a31}
 .lockup::after{content:"";margin-left:auto;width:8px;height:8px;background:var(--yellow);border-radius:50%}
 .statusRow{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:16px 22px}
 #status{font-size:16px;font-weight:650}
@@ -48,7 +48,9 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .primary{margin-top:8px;background:var(--yellow);color:#151616;min-height:56px;padding:13px;border-radius:14px;font-size:17px;font-weight:750}
 #notice::before{content:"02    /    CAMERA";font:13px var(--mono);letter-spacing:.1em;color:var(--yellow)}
 #notice:has(#trust:not([hidden]))::before{content:"02    /    NEW COMPUTER"}
-#notice:has(#trust:not([hidden])) #intro{display:none}
+#notice:has(#takeover:not([hidden]))::before{content:"02    /    SWITCH PHONE"}
+#notice:has(#trust:not([hidden]),#takeover:not([hidden])) #intro,
+#notice:has(#takeover:not([hidden])) #trustTitle + p{display:none}
 #trustTitle{display:none}
 #notice:has(#trust:not([hidden])) #trustTitle{display:block}
 body:not([data-state=ok]):has(#notice button:not([hidden])) #bar{display:none}
@@ -74,7 +76,7 @@ body[data-state=ok] #pills,body[data-state=ok] .chip{display:flex;position:absol
   font:12px/1.25 var(--mono);max-width:calc(100% - 24px);z-index:1}
 #pills{top:max(15px,env(safe-area-inset-top));left:14px;right:14px;justify-content:space-between}
 .pill,.chip{display:flex;align-items:center;gap:7px;background:#111313df;color:white;padding:8px 11px;border-radius:9px}
-#brandPill svg{width:18px;height:18px;stroke:none;fill:var(--yellow)}
+#brandPill svg{width:18px;height:18px;stroke:none}
 #brandPill .jp{color:white;font-size:14px}
 #livePill{font-weight:bold;letter-spacing:.08em}
 .livedot{background:#ff584d;width:8px;height:8px;border-radius:50%}
@@ -85,9 +87,9 @@ body[data-state=ok] #stats:empty{display:none}
 #lensChip{top:calc(max(15px,env(safe-area-inset-top)) + 42px);left:14px}
 #fastInfo{padding:22px}
 #tile:has(#fastInfo:not([hidden])) #lensChip{display:none}
-body[data-state=ok] #fastInfo{inset:56px 0 52px}
+body[data-state=ok] #fastInfo{inset:calc(max(15px,env(safe-area-inset-top)) + 42px) 0 52px}
 body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
-#slow{color:var(--yellow);display:block;text-decoration:underline;padding:12px 0 0;margin:auto}
+#slow{color:var(--yellow);display:block;text-decoration:underline;padding:12px 0;min-height:44px;margin:auto}
 @media (orientation:landscape){
  body[data-state=ok] #app{grid-template:"tile bar" minmax(0,1fr) "top bar" auto/minmax(0,1fr) 82px}
  body[data-state=ok] #bar{flex-direction:column;overflow:auto;padding:8px 0;gap:2px}
@@ -103,9 +105,10 @@ body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
 }
 #sheet{position:fixed;inset:0;z-index:5;display:flex;align-items:end;justify-content:center;background:#0009}
 #panel{width:100%;max-width:520px;max-height:96%;overflow:auto;scroll-padding:76px 0;display:flex;flex-direction:column;gap:18px;
-  padding:0 20px max(22px,env(safe-area-inset-bottom));border-radius:26px 26px 0 0;background:var(--surface);color:var(--text)}
+  padding:0 20px;border-radius:26px 26px 0 0;background:var(--surface);color:var(--text)}
 #panel h2{margin:0;font-size:25px;letter-spacing:-.04em;padding:19px 0 12px;position:sticky;top:0;background:var(--surface);z-index:1}
-#done{position:sticky;bottom:0;min-height:48px;flex:none;background:var(--yellow);color:#151616;border-radius:14px;font-weight:700}
+#panel footer{position:sticky;bottom:0;background:var(--surface);padding:10px 0 max(16px,env(safe-area-inset-bottom))}
+#done{width:100%;min-height:48px;background:var(--yellow);color:#151616;border-radius:14px;font-weight:700}
 .group{display:flex;flex-direction:column;gap:8px}
 .group > span{font-size:13px;font-weight:600;color:var(--muted)}
 .seg{display:flex;gap:4px;padding:4px;border-radius:14px;background:var(--button)}
@@ -132,12 +135,9 @@ button:disabled{opacity:.5;cursor:default}
 #tools input[type=checkbox]{width:22px;height:22px}
 #feedback:empty,#adjust:empty{display:none}
 .seg:has(#auto:not([hidden])) button{font-size:13px;gap:2px;min-height:44px}
-.seg:has(#auto:not([hidden])) [aria-pressed=true]::before{content:none}
 #dim span{animation:hideHint 3s forwards}
 @keyframes hideHint{0%,70%{opacity:1}100%{opacity:0}}
 @media(prefers-reduced-motion:no-preference){
- .brandmark .pupil,.brandmark .glint{animation:look 3s ease-in-out 2}
- @keyframes look{30%{transform:translateX(-55px)}60%{transform:translateX(55px)}}
  #panel{animation:slide .18s ease-out}
  @keyframes slide{from{transform:translateY(12px);opacity:0}}
 }
@@ -145,7 +145,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="app">
   <header id="top">
     <div class="lockup">
-      <svg class="brandmark" viewBox="0 0 1024 1024" role="img" aria-label="Akuku"><rect class="bg" width="1024" height="1024" rx="232"/><circle class="ink" cx="512" cy="604" r="304"/><circle class="pupil" cx="512" cy="640" r="116"/><circle class="glint" cx="598" cy="586" r="40"/><rect class="bg" x="150" y="150" width="724" height="200"/><ellipse class="bg" cx="512" cy="330" rx="440" ry="140"/><circle class="rec" cx="836" cy="188" r="44"/></svg>
+      <svg class="brandmark" viewBox="0 0 1024 1024" role="img" aria-label="Akuku"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="604" r="304" fill="#111111"/><circle cx="512" cy="640" r="116" fill="#2B2B2B"/><circle cx="598" cy="586" r="40" fill="#FFFFFF"/><rect x="150" y="150" width="724" height="200" fill="#FFC900"/><ellipse cx="512" cy="330" rx="440" ry="140" fill="#FFC900"/><circle cx="836" cy="188" r="44" fill="#E8322B"/></svg>
       Akuku <span class="jp">アクク</span>
     </div>
     <button id="slow" hidden>Low frame rate · Switch to 720p</button>
@@ -155,7 +155,7 @@ button:disabled{opacity:.5;cursor:default}
   </header>
   <main id="tile">
     <video autoplay muted playsinline></video><div id="grid" hidden></div>
-    <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 7.5A9 9 0 1 0 19.1 7.5Q12 11 4.9 7.5Z"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span><span id="livePillText">LIVE</span></span></div>
+    <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="590" r="340" fill="#111111"/><ellipse cx="512" cy="300" rx="480" ry="150" fill="#FFC900"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span><span id="livePillText">LIVE</span></span></div>
     <span id="stats" class="chip"></span>
     <span id="lensChip" class="chip"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg><span id="lensName">Main</span></span>
     <div id="fastInfo" class="card" hidden>
@@ -170,7 +170,7 @@ button:disabled{opacity:.5;cursor:default}
       <p>Your browser will ask for camera access. Video goes directly to your computer.</p>
       <p id="startText">The camera is off.</p>
       <button id="start" class="primary" hidden>Turn camera on</button>
-      <p id="takeoverText">This phone is not live. You can take over:</p>
+      <strong id="takeoverText">Use this phone instead?</strong>
       <button id="takeover" class="primary" hidden>Use this phone</button>
       <p id="trustText"></p>
       <button id="trust" class="primary" hidden>Trust and connect</button>
@@ -230,7 +230,7 @@ button:disabled{opacity:.5;cursor:default}
     <div class="group"><span>Lens</span><div id="lens" role="radiogroup" aria-label="Lens"></div></div>
     <p class="note">Options marked USB need a cable and USB debugging.</p>
     <button id="forget" class="settings" hidden>Forget this computer</button>
-    <button id="done">Done</button>
+    <footer><button id="done">Done</button></footer>
   </section>
 </div>
 <div id="dim" hidden><span>Tap to show the preview</span></div>
