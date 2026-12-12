@@ -19,7 +19,7 @@ button{color:inherit;font:inherit;background:none;border:0;padding:0;cursor:poin
 button:focus-visible,input:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
 svg{display:block;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 small{font-size:12px;color:var(--muted)}
-#app{height:100%;display:grid;grid-template:"top" auto "tile" minmax(0,1fr) "bar" auto/minmax(0,1fr);
+#app{height:100%;display:grid;grid-template:"top" auto "tile" minmax(0,1fr) "sheet" auto "bar" auto/minmax(0,1fr);
   padding:max(12px,env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #top{grid-area:top;min-width:0}
 .lockup{display:flex;align-items:center;gap:10px;padding:8px 22px 18px;font-size:23px;font-weight:800;letter-spacing:-.05em}
@@ -61,12 +61,13 @@ body:has(#trust:not([hidden])) .statusRow{position:absolute;width:1px;height:1px
 .ctl:active .ico{background:#393b3b}
 #mic .off,#mic[aria-pressed=false] .on,#pause .off,#pause[aria-pressed=false] .on{display:none}
 #mic[aria-pressed=false] .off,#pause[aria-pressed=false] .off{display:block}
-#mic[aria-pressed=true]{color:var(--yellow)}
+#mic[aria-pressed=true],#settingsBtn[aria-pressed=true],#lensBtn[aria-pressed=true]{color:var(--yellow)}
+#settingsBtn[aria-pressed=true] .ico,#lensBtn[aria-pressed=true] .ico{background:#ffda3522}
 #pause .ico{background:var(--yellow);color:#151616;width:54px;height:54px;box-shadow:0 0 0 3px #151616,0 0 0 4px #ffda3577}
 #pause[aria-pressed=true] .ico{background:#f6f5ee}
 #pause svg{stroke-width:3}
 #pills,.chip{display:none}
-body[data-state=ok] #app{grid-template:"tile" minmax(0,1fr) "top" auto "bar" auto/minmax(0,1fr);padding-top:0}
+body[data-state=ok] #app{grid-template:"tile" minmax(0,1fr) "sheet" auto "top" auto "bar" auto/minmax(0,1fr);padding-top:0}
 body[data-state=ok] .lockup{display:none}
 body[data-state=ok] #tile{background:#090a0a}
 body[data-state=ok] .statusRow{padding:14px 18px 0;justify-content:center}
@@ -91,7 +92,9 @@ body[data-state=ok] #fastInfo{inset:calc(max(15px,env(safe-area-inset-top)) + 42
 body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
 #slow{color:var(--yellow);display:block;text-decoration:underline;padding:12px 0;min-height:44px;margin:auto}
 @media (orientation:landscape){
- body[data-state=ok] #app{grid-template:"tile bar" minmax(0,1fr) "top bar" auto/minmax(0,1fr) 82px}
+ body[data-state=ok] #app{grid-template:"tile sheet bar" minmax(0,1fr) "top sheet bar" auto/minmax(0,1fr) auto 82px}
+ body[data-state=ok] #sheet{max-height:none;height:100%;border-top:0;border-left:1px solid #ffffff1a}
+ body[data-state=ok] #panel{width:min(320px,44vw);max-width:none;height:100%}
  body[data-state=ok] #bar{flex-direction:column;overflow:auto;padding:8px 0;gap:2px}
  body[data-state=ok] .ctl{min-height:54px;gap:1px}
  body[data-state=ok] .ico{width:38px;height:38px}
@@ -103,44 +106,62 @@ body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
  .card strong{font-size:30px;max-width:none}
  .card p{font-size:14px}
 }
-#sheet{position:fixed;inset:0;z-index:5;display:flex;align-items:end;justify-content:center;background:#0009}
-#panel{width:100%;max-width:520px;max-height:96%;overflow:auto;scroll-padding:76px 0;display:flex;flex-direction:column;gap:18px;
-  padding:0 20px;border-radius:26px 26px 0 0;background:var(--surface);color:var(--text)}
-#panel h2{margin:0;font-size:25px;letter-spacing:-.04em;padding:19px 0 12px;position:sticky;top:0;background:var(--surface);z-index:1}
-#panel footer{position:sticky;bottom:0;background:var(--surface);padding:10px 0 max(16px,env(safe-area-inset-bottom))}
-#done{width:100%;min-height:48px;background:var(--yellow);color:#151616;border-radius:14px;font-weight:700}
-.group{display:flex;flex-direction:column;gap:8px}
-.group > span{font-size:13px;font-weight:600;color:var(--muted)}
-.seg{display:flex;gap:4px;padding:4px;border-radius:14px;background:var(--button)}
-.seg button{flex:1;display:flex;justify-content:center;align-items:center;gap:4px;min-height:44px;border-radius:10px;font-weight:600;font-size:14px}
+#hudReadout{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3;pointer-events:none;background:#111313d8;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid #ffda3555;color:var(--yellow);padding:8px 14px;border-radius:12px;font:700 18px/1 var(--mono);opacity:0;transition:opacity .12s}
+#hudReadout.show{opacity:1}
+#sheet{grid-area:sheet;min-width:0;max-height:min(44vh,340px);display:flex;justify-content:center;background:linear-gradient(180deg,#293132e6,#181a1bed);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-top:1px solid #ffffff1a;overflow:hidden;z-index:3}
+#panel{width:100%;max-width:520px;display:flex;flex-direction:column;min-height:0;color:var(--text)}
+#sheetTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+.tabs{display:flex;flex:none;height:46px;border-bottom:1px solid #ffffff18;padding:0 6px}
+.tab{flex:1;min-width:0;min-height:44px;color:var(--muted);font:650 13px/1 inherit;position:relative;display:grid;place-items:center}
+.tab[aria-selected=true]{color:var(--text)}
+.tab[aria-selected=true]::after{content:"";position:absolute;left:12px;right:12px;bottom:0;height:2.5px;border-radius:2px;background:var(--yellow)}
+#done{flex:none;width:44px;min-height:44px;display:grid;place-items:center;color:var(--muted);font-size:17px;border-radius:10px}
+#done:active{background:#ffffff14;color:var(--text)}
+.pane{flex:1;min-height:0;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:12px}
+#panel.scrubbing .dimOnScrub{opacity:.28;transition:opacity .12s}
+.group{display:flex;flex-direction:column;gap:6px}
+.group > span{font-size:12px;font-weight:600;color:var(--muted)}
+.seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:#ffffff10;border:1px solid #ffffff12}
+.seg button{flex:1;display:flex;justify-content:center;align-items:center;gap:4px;min-height:44px;border-radius:9px;font-weight:600;font-size:13.5px}
 .seg [aria-pressed=true]{background:var(--yellow);color:#151616}
 .seg [aria-pressed=true] small{color:#151616}
-button:disabled{opacity:.5;cursor:default}
-#lens{display:flex;flex-direction:column}
-#lens button{display:flex;align-items:center;gap:14px;padding:13px 0;font-size:16px;text-align:left;border-bottom:1px solid var(--line)}
-#lens button::before{content:"";width:16px;height:16px;flex:none;border-radius:50%;border:2px solid var(--muted)}
-#lens [aria-checked=true]::before{border-color:var(--text);background:radial-gradient(var(--yellow) 45%,transparent 50%)}
-.note{margin:0;color:var(--dim);font-size:13px}
-#forget{align-self:center;padding:12px;color:var(--muted)}
-#sheet[data-only=lens] .settings{display:none}
-@media(prefers-color-scheme:light){
- #panel{color-scheme:light;--surface:#f6f5ee;--text:#151616;--button:#e5e6df;--line:#c8c9c4;--muted:#535653;--dim:#535653}
-}
+button:disabled{opacity:.45;cursor:default}
+#lens{display:flex;flex-direction:column;gap:6px}
+#lens button{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;font:600 14px/1 inherit;text-align:left;border-radius:11px;border:1px solid #ffffff14;background:#ffffff0a}
+#lens button::before{content:"";width:15px;height:15px;flex:none;border-radius:50%;border:2px solid var(--muted)}
+#lens [aria-checked=true]{border-color:var(--yellow);background:#ffda351c;color:var(--yellow)}
+#lens [aria-checked=true]::before{border-color:var(--yellow);background:radial-gradient(var(--yellow) 45%,transparent 50%)}
+#lens button small{margin-left:auto;padding:2px 6px;border-radius:5px;background:#ffffff14;font:600 11px/1.2 var(--mono)}
+.note{margin:0;color:var(--dim);font-size:12px}
+#forget{align-self:center;min-height:44px;padding:8px 14px;color:#ff8f87;font:600 13px/1 inherit}
 #dim{position:fixed;inset:0;z-index:6;background:#000;display:grid;place-items:center;color:#3c4043;font-size:13px}
-#grid{position:absolute;inset:0;margin:auto;pointer-events:none;
-  background:linear-gradient(90deg,transparent calc(100% - 1px),#fff9 0) 0 0/33.333% 100%,
-  linear-gradient(transparent calc(100% - 1px),#fff9 0) 0 0/100% 33.333%}
-#tools label{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}
-#tools input{max-width:48%;accent-color:#ad8500}
-#tools input[type=checkbox]{width:22px;height:22px}
-#feedback:empty,#adjust:empty{display:none}
+#grid{position:absolute;inset:0;margin:auto;pointer-events:none;background:linear-gradient(90deg,transparent calc(100% - 1px),#fff9 0) 0 0/33.333% 100%,linear-gradient(transparent calc(100% - 1px),#fff9 0) 0 0/100% 33.333%}
+#tools{gap:10px}
+#paramRow,.toggleRow{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+#paramRow:empty{display:none}
+.paramBtn{min-height:48px;border-radius:11px;border:1px solid #ffffff14;background:#ffffff0d;color:var(--text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 6px}
+.paramBtn .lbl{font-size:10.5px;color:var(--muted);font-weight:650;text-transform:uppercase;letter-spacing:.04em}
+.paramBtn .val{font:700 13px/1 var(--mono)}
+.paramBtn[aria-pressed=true]{background:var(--yellow);color:#151616;border-color:var(--yellow)}
+.paramBtn[aria-pressed=true] .lbl{color:#151616aa}
+#rulerBox{position:relative;height:48px;border-radius:12px;background:#0d0f0fb0;border:1px solid #ffffff14;overflow:hidden;touch-action:none}
+#rulerTicks{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:space-between;padding:0 12px 7px;pointer-events:none}
+#rulerTicks i{width:1.5px;height:10px;background:#ffffff42;border-radius:1px}
+#rulerTicks i.m{height:21px;background:#ffffff88}
+#rulerNeedle{position:absolute;top:5px;bottom:5px;width:3px;border-radius:2px;background:var(--yellow);box-shadow:0 0 10px #ffda3588;transform:translateX(-50%);pointer-events:none}
+#ruler{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize}
+.chipToggle{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 8px;border-radius:11px;border:1px solid #ffffff14;background:#ffffff0d;font:600 12.5px/1 inherit;cursor:pointer}
+.chipToggle input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.chipToggle::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:currentColor;opacity:.38}
+.chipToggle:has(input:checked){background:#ffda3522;border-color:var(--yellow);color:var(--yellow)}
+.chipToggle:has(input:checked)::before{opacity:1}
+.chipToggle:has(input:focus-visible){outline:2px solid var(--text);outline-offset:-3px}
+#adjust{display:contents}
+#feedback:empty{display:none}
 .seg:has(#auto:not([hidden])) button{font-size:13px;gap:2px;min-height:44px}
 #dim span{animation:hideHint 3s forwards}
 @keyframes hideHint{0%,70%{opacity:1}100%{opacity:0}}
-@media(prefers-reduced-motion:no-preference){
- #panel{animation:slide .18s ease-out}
- @keyframes slide{from{transform:translateY(12px);opacity:0}}
-}
+@media(prefers-reduced-motion:no-preference){#sheet{animation:slide .16s ease-out}@keyframes slide{from{transform:translateY(10px);opacity:0}}}
 </style>
 <div id="app">
   <header id="top">
@@ -154,7 +175,7 @@ button:disabled{opacity:.5;cursor:default}
     </div>
   </header>
   <main id="tile">
-    <video autoplay muted playsinline></video><div id="grid" hidden></div>
+    <video autoplay muted playsinline></video><div id="grid" hidden></div><div id="hudReadout" aria-hidden="true"></div>
     <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="590" r="340" fill="#111111"/><ellipse cx="512" cy="300" rx="480" ry="150" fill="#FFC900"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span><span id="livePillText">LIVE</span></span></div>
     <span id="stats" class="chip"></span>
     <span id="lensChip" class="chip"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg><span id="lensName">Main</span></span>
@@ -176,62 +197,85 @@ button:disabled{opacity:.5;cursor:default}
       <button id="trust" class="primary" hidden>Trust and connect</button>
     </div>
   </main>
+  <div id="sheet" hidden>
+    <section id="panel" role="dialog" aria-labelledby="sheetTitle">
+      <h2 id="sheetTitle">Settings</h2>
+      <div class="tabs" role="tablist">
+        <button class="tab" id="tabCamera" role="tab" data-tab="camera" aria-selected="false" hidden>Camera</button>
+        <button class="tab" id="tabFrame" role="tab" data-tab="frame" aria-selected="false" hidden>Frame</button>
+        <button class="tab" id="tabStream" role="tab" data-tab="stream" aria-selected="true">Stream</button>
+        <button class="tab" id="tabLens" role="tab" data-tab="lens" aria-selected="false">Lens</button>
+        <button id="done" aria-label="Done">✕</button>
+      </div>
+      <div class="pane" id="paneCamera" hidden>
+        <div class="group settings" id="tools" hidden>
+          <div id="paramRow" class="dimOnScrub"></div>
+          <div id="rulerBox" hidden>
+            <div id="rulerTicks"></div>
+            <div id="rulerNeedle"></div>
+            <input id="ruler" type="range" aria-label="Adjust camera setting">
+          </div>
+          <div class="toggleRow dimOnScrub">
+            <label class="chipToggle"><input id="thirds" type="checkbox"><span>Grid</span></label>
+            <div id="adjust"></div>
+          </div>
+          <small id="feedback" role="status"></small>
+        </div>
+      </div>
+      <div class="pane" id="paneFrame" hidden>
+        <div class="group settings orient" hidden><span>Rotation</span>
+          <div class="seg" role="group" aria-label="Rotation">
+            <button id="o0" aria-pressed="true">0°</button>
+            <button id="o90" aria-pressed="false">90°</button>
+            <button id="o180" aria-pressed="false">180°</button>
+            <button id="o270" aria-pressed="false">270°</button>
+          </div>
+        </div>
+        <div class="group settings orient" hidden><span>Mirror / flip</span>
+          <div class="seg" role="group" aria-label="Mirror / flip">
+            <button id="fn" aria-pressed="true">Off</button>
+            <button id="fm" aria-pressed="false">Mirror</button>
+            <button id="fv" aria-pressed="false">Flip</button>
+          </div>
+        </div>
+      </div>
+      <div class="pane" id="paneStream">
+        <div class="group settings"><span>Quality</span>
+          <div class="seg" role="group" aria-label="Quality">
+            <button id="r720" aria-pressed="true">720p</button>
+            <button id="auto" hidden>Auto</button>
+            <button id="r1080" aria-pressed="false">1080p</button>
+            <button id="r2160" aria-pressed="false" disabled>4K <small>USB</small></button>
+          </div>
+          <small id="profiles" hidden>Smooth · 720p &nbsp; / &nbsp; Detail · 1080p<br>Auto starts at 1080p and drops to 720p if frames slow down.</small>
+        </div>
+        <div class="group settings"><span>Frame rate</span>
+          <div class="seg" role="group" aria-label="Frame rate">
+            <button id="m30" aria-pressed="true">30 fps</button>
+            <button id="m60" aria-pressed="false" disabled>60 fps <small>USB</small></button>
+          </div>
+        </div>
+        <p class="note">Options marked USB need a cable and USB debugging.</p>
+        <button id="forget" class="settings" hidden>Forget this computer</button>
+      </div>
+      <div class="pane" id="paneLens" hidden>
+        <div class="group"><div id="lens" role="radiogroup" aria-label="Lens"></div></div>
+      </div>
+    </section>
+  </div>
   <nav id="bar">
     <button id="mic" class="ctl" aria-pressed="false"><span class="ico">
       <svg class="on" width="24" height="24" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
       <svg class="off" width="24" height="24" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/></svg>
     </span><span id="micLabel">Mic</span></button>
-    <button id="lensBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg></span>Lens</button>
+    <button id="lensBtn" class="ctl" aria-pressed="false"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg></span>Lens</button>
     <button id="pause" class="ctl" aria-pressed="false"><span class="ico">
       <svg class="on" width="24" height="24" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>
       <svg class="off" width="24" height="24" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>
     </span><span id="pauseLabel">Pause</span></button>
     <button id="dimBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg></span>Dim</button>
-    <button id="settingsBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>Settings</button>
+    <button id="settingsBtn" class="ctl" aria-pressed="false"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>Settings</button>
   </nav>
-</div>
-<div id="sheet" hidden>
-  <section id="panel" role="dialog" aria-labelledby="sheetTitle">
-    <h2 id="sheetTitle">Settings</h2>
-    <div class="group settings" id="tools" hidden>
-      <label>Framing grid<input id="thirds" type="checkbox"></label>
-      <div id="adjust"></div><small id="feedback" role="status"></small>
-    </div>
-    <div class="group settings"><span>Quality</span>
-      <div class="seg" role="group" aria-label="Quality">
-        <button id="r720" aria-pressed="true">720p</button>
-        <button id="auto" hidden>Auto</button>
-        <button id="r1080" aria-pressed="false">1080p</button>
-        <button id="r2160" aria-pressed="false" disabled>4K <small>USB</small></button>
-      </div>
-      <small id="profiles" hidden>Smooth · 720p &nbsp; / &nbsp; Detail · 1080p<br>Auto starts at 1080p and drops to 720p if frames slow down.</small>
-    </div>
-    <div class="group settings"><span>Frame rate</span>
-      <div class="seg" role="group" aria-label="Frame rate">
-        <button id="m30" aria-pressed="true">30 fps</button>
-        <button id="m60" aria-pressed="false" disabled>60 fps <small>USB</small></button>
-      </div>
-    </div>
-    <div class="group settings orient" hidden><span>Rotation</span>
-      <div class="seg" role="group" aria-label="Rotation">
-        <button id="o0" aria-pressed="true">0°</button>
-        <button id="o90" aria-pressed="false">90°</button>
-        <button id="o180" aria-pressed="false">180°</button>
-        <button id="o270" aria-pressed="false">270°</button>
-      </div>
-    </div>
-    <div class="group settings orient" hidden><span>Mirror / flip</span>
-      <div class="seg" role="group" aria-label="Mirror / flip">
-        <button id="fn" aria-pressed="true">Off</button>
-        <button id="fm" aria-pressed="false">Mirror</button>
-        <button id="fv" aria-pressed="false">Flip</button>
-      </div>
-    </div>
-    <div class="group"><span>Lens</span><div id="lens" role="radiogroup" aria-label="Lens"></div></div>
-    <p class="note">Options marked USB need a cable and USB debugging.</p>
-    <button id="forget" class="settings" hidden>Forget this computer</button>
-    <footer><button id="done">Done</button></footer>
-  </section>
 </div>
 <div id="dim" hidden><span>Tap to show the preview</span></div>
 <script>
@@ -383,47 +427,96 @@ if (window.ResizeObserver) new ResizeObserver(frameGrid).observe(video);
 else window.addEventListener('resize', frameGrid);
 $('#thirds').onchange = frameGrid;
 
+for (let i = 0; i <= 32; i++) {
+  const tick = document.createElement('i');
+  if (i % 4 === 0) tick.className = 'm';
+  $('#rulerTicks').append(tick);
+}
+
+let activeTab = 'stream', scrubHide = null;
+function formatParam(key, v) {
+  if (!Number.isFinite(v)) return '—';
+  if (key === 'zoom') return v.toFixed(1) + '×';
+  if (key === 'exposureCompensation') return (v > 0 ? '+' : '') + v.toFixed(1);
+  return (v > 0 ? '+' : '') + Math.round(v);
+}
+
 function cameraTools(track) {
   showProfile();
   $('#tools').hidden = !track;
+  $('#tabCamera').hidden = !track;
+  $('#paramRow').replaceChildren();
+  $('#rulerBox').hidden = true;
+  $('#ruler').oninput = null;
   $('#adjust').replaceChildren();
   $('#adjust').inert = false;
   $('#feedback').textContent = '';
   frameGrid();
+  if (!track && activeTab === 'camera' && !$('#sheet').hidden) selectTab('stream');
   if (!track?.getCapabilities) return;
   const caps = track.getCapabilities(), initial = track.getSettings(), values = {};
-  for (const [key, title] of Object.entries({zoom:'Zoom', brightness:'Brightness',
-    exposureCompensation:'Exposure ±', focusMode:'Lock focus', exposureMode:'Lock exposure'})) {
-    const cap = caps[key], mode = key.endsWith('Mode');
-    if (initial[key] == null || !cap) continue;
-    if (mode ? !cap.includes('manual') || !cap.includes('continuous') : !(cap.max > cap.min)) continue;
-    const label = document.createElement('label'), input = document.createElement('input');
-    if (mode) input.type = 'checkbox';
-    else Object.assign(input, {type:'range', min:cap.min, max:cap.max, step:cap.step || 'any'});
-    const sync = () => {
-      const current = track.getSettings()[key];
-      if (mode) input.checked = current === 'manual';
-      else input.value = current;
-    };
-    sync();
-    label.append(title, input);
-    $('#adjust').append(label);
-    input.onchange = async () => {
-      const next = mode ? (input.checked ? 'manual' : 'continuous') : input.valueAsNumber;
-      const group = $('#adjust');
-      group.inert = true;
+  const ranges = [];
+  let applying = false, queued = null;
+  const flush = async () => {
+    if (applying || !queued) return;
+    applying = true;
+    while (queued) {
+      const {key, next, mode, cap, onDone} = queued;
+      queued = null;
       try {
         await track.applyConstraints({advanced:[{...values, [key]:next}]});
         const actual = track.getSettings()[key];
-        if (mode ? actual !== next : !Number.isFinite(actual) || Math.abs(actual - next) > Math.max(1e-5, (cap.step || 0.02) / 2))
-          throw Error();
+        if (mode ? actual !== next : !Number.isFinite(actual) || Math.abs(actual - next) > Math.max(1e-5, (cap.step || 0.02) / 2)) throw Error();
         values[key] = actual;
-        if (input.isConnected) $('#feedback').textContent = '';
-      } catch {
-        if (input.isConnected) $('#feedback').textContent = 'Camera could not apply this setting.';
-      } finally {
-        if (input.isConnected) { sync(); group.inert = false; }
-      }
+        if (track.readyState === 'live') $('#feedback').textContent = '';
+      } catch { if (track.readyState === 'live') $('#feedback').textContent = 'Camera could not apply this setting.'; }
+      finally { onDone?.(); }
+    }
+    applying = false;
+  };
+  const setNeedle = (cap, v) => {
+    const p = Math.max(0, Math.min(1, (v - cap.min) / (cap.max - cap.min)));
+    $('#rulerNeedle').style.left = `calc(12px + ${p * 100}% * 0.93)`;
+  };
+  for (const [key, title] of Object.entries({zoom:'Zoom', exposureCompensation:'Exp ±', brightness:'Bright', focusMode:'Lock AF', exposureMode:'Lock AE'})) {
+    const cap = caps[key], mode = key.endsWith('Mode');
+    if (initial[key] == null || !cap || (mode ? !cap.includes('manual') || !cap.includes('continuous') : !(cap.max > cap.min))) continue;
+    if (mode) {
+      const label = document.createElement('label'), input = document.createElement('input'), text = document.createElement('span');
+      label.className = 'chipToggle'; input.type = 'checkbox'; text.textContent = title;
+      const sync = () => { input.checked = track.getSettings()[key] === 'manual'; };
+      sync(); label.append(input, text); $('#adjust').append(label);
+      input.onchange = () => { queued = {key, next: input.checked ? 'manual' : 'continuous', mode: true, cap, onDone: () => input.isConnected && sync()}; flush(); };
+    } else {
+      const btn = document.createElement('button'), lbl = document.createElement('span'), val = document.createElement('span');
+      btn.className = 'paramBtn'; lbl.className = 'lbl'; lbl.textContent = title; val.className = 'val';
+      btn.append(lbl, val); $('#paramRow').append(btn);
+      const item = {key, cap, btn, val}; ranges.push(item); btn.onclick = () => selectRange(item);
+    }
+  }
+  let selected = ranges[0] || null;
+  const syncRange = item => {
+    const cur = track.getSettings()[item.key];
+    item.val.textContent = formatParam(item.key, cur);
+    if (selected === item) {
+      Object.assign($('#ruler'), {min: item.cap.min, max: item.cap.max, step: item.cap.step || 'any', value: cur});
+      setNeedle(item.cap, cur);
+    }
+  };
+  const selectRange = item => { selected = item; for (const r of ranges) r.btn.setAttribute('aria-pressed', r === item); syncRange(item); };
+  if (ranges.length) {
+    $('#rulerBox').hidden = false;
+    for (const r of ranges) syncRange(r);
+    selectRange(ranges[0]);
+    $('#ruler').oninput = () => {
+      if (!selected) return;
+      const item = selected, next = $('#ruler').valueAsNumber, txt = formatParam(item.key, next);
+      setNeedle(item.cap, next); item.val.textContent = $('#hudReadout').textContent = txt;
+      $('#hudReadout').classList.add('show'); $('#panel').classList.add('scrubbing');
+      clearTimeout(scrubHide);
+      scrubHide = setTimeout(() => { $('#hudReadout').classList.remove('show'); $('#panel').classList.remove('scrubbing'); }, 450);
+      queued = {key: item.key, next, mode: false, cap: item.cap, onDone: () => item.btn.isConnected && syncRange(item)};
+      flush();
     };
   }
 }
@@ -762,6 +855,7 @@ function onOrient(text) {
   const m = /^(\d{1,3})([mv]?)$/.exec(text);
   if (!m || ![0, 90, 180, 270].includes(+m[1])) return;
   for (const g of document.querySelectorAll('.group.orient')) g.hidden = false;
+  $('#tabFrame').hidden = false;
   setOrient(+m[1], m[2] || 'n', false);
 }
 
@@ -972,6 +1066,7 @@ function connect() {
       fast = 'unknown';
       direct = null;
       for (const id of ['#takeover', '#dim', '#sheet']) $(id).hidden = true;
+      syncBarButtons();
       updateControls();
       status('Pairing was reset on the computer. Scan the new QR code there.', 'warn');
       return;
@@ -1106,20 +1201,40 @@ $('#m30').onclick = () => {
   leavingFast = true;
   sendText('mode:30');
 };
+function syncBarButtons() {
+  const open = !$('#sheet').hidden;
+  $('#lensBtn').setAttribute('aria-pressed', open && activeTab === 'lens');
+  $('#settingsBtn').setAttribute('aria-pressed', open && activeTab !== 'lens');
+}
+function selectTab(name) {
+  const map = {camera: ['#tabCamera', '#paneCamera'], frame: ['#tabFrame', '#paneFrame'],
+    stream: ['#tabStream', '#paneStream'], lens: ['#tabLens', '#paneLens']};
+  if (!map[name] || $(map[name][0]).hidden) name = 'stream';
+  activeTab = name;
+  $('#sheetTitle').textContent = name === 'lens' ? 'Lens' : 'Settings';
+  for (const [k, [tab, pane]] of Object.entries(map)) {
+    $(tab).setAttribute('aria-selected', k === name);
+    $(pane).hidden = k !== name;
+  }
+  syncBarButtons();
+}
 function openSheet(only = '') {
   showProfile();
-  $('#sheet').dataset.only = only;
-  $('#sheetTitle').textContent = only ? 'Lens' : 'Settings';
+  const target = only === 'lens' ? 'lens' : !$('#tabCamera').hidden ? 'camera' : 'stream';
+  if (!$('#sheet').hidden && ((only === 'lens') === (activeTab === 'lens'))) return closeSheet();
+  selectTab(target);
   if ($('#sheet').hidden && !history.state?.sheet) history.pushState({sheet: true}, '');
   $('#sheet').hidden = false;
-  $('#panel').scrollTop = 0;
+  syncBarButtons();
 }
 function closeSheet() {
   if ($('#sheet').hidden) return;
   $('#sheet').hidden = true;
+  syncBarButtons();
   if (history.state?.sheet) history.back();
 }
-addEventListener('popstate', () => { $('#sheet').hidden = true; });
+addEventListener('popstate', () => { $('#sheet').hidden = true; syncBarButtons(); });
+for (const tab of document.querySelectorAll('.tab')) tab.onclick = () => selectTab(tab.dataset.tab);
 class Forget {
   static computer() {
     const print = DirectSocket.fingerprint(new URLSearchParams(location.hash.slice(1)).get('f') || '');
@@ -1149,6 +1264,7 @@ class Forget {
     const scrub = () => { try { history.replaceState(null, '', location.pathname + location.search); } catch {} };
     const sheet = history.state?.sheet;
     $('#sheet').hidden = true;
+    syncBarButtons();
     scrub();
     addEventListener('popstate', scrub);
     if (sheet) history.back();
@@ -1161,7 +1277,7 @@ $('#forget').onclick = () => {
 $('#done').onclick = closeSheet;
 $('#lensBtn').onclick = () => openSheet('lens');
 $('#settingsBtn').onclick = () => openSheet();
-$('#sheet').onclick = e => { if (e.target === e.currentTarget) closeSheet(); };
+$('#tile').onclick = e => { if (!$('#sheet').hidden && !e.target.closest('button')) closeSheet(); };
 $('#lens').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;

@@ -125,6 +125,7 @@ await check('framing', async () => {
 });
 await check('profiles', async () => {
   await main.click('#settingsBtn');
+  await main.click('#tabStream');
   const visible = await main.tab.eval(`document.querySelector('#auto').getClientRects().length > 0`);
   await main.click('#auto');
   const high = await main.until(x => x.live && /1080p/.test(x.sub), 10000);
