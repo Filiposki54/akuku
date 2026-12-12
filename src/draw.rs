@@ -113,6 +113,37 @@ impl Canvas<'_> {
         }
     }
 
+    /// Vector render of `assets/brand/icon.svg` at any size, used by both the window header and
+    /// the paused stream cover so every surface shares one crisp master mark.
+    pub fn brand_icon(&mut self, x: f32, y: f32, size: f32) {
+        const GOLD: u32 = 0xff_c9_00;
+        const INK: u32 = 0x11_11_11;
+        const PUPIL: u32 = 0x2b_2b_2b;
+        const WHITE: u32 = 0xff_ff_ff;
+        const RED: u32 = 0xe8_32_2b;
+        let u = size / 1024.0;
+        self.round_rect(x, y, size, size, 232.0 * u, (GOLD, 1.0));
+        self.circle(x + 512.0 * u, y + 604.0 * u, 304.0 * u, (INK, 1.0));
+        self.circle(x + 512.0 * u, y + 640.0 * u, 116.0 * u, (PUPIL, 1.0));
+        self.circle(x + 598.0 * u, y + 586.0 * u, 40.0 * u, (WHITE, 1.0));
+        self.round_rect(
+            x + 150.0 * u,
+            y + 150.0 * u,
+            724.0 * u,
+            200.0 * u,
+            0.0,
+            (GOLD, 1.0),
+        );
+        self.ellipse(
+            x + 512.0 * u,
+            y + 330.0 * u,
+            440.0 * u,
+            140.0 * u,
+            (GOLD, 1.0),
+        );
+        self.circle(x + 836.0 * u, y + 188.0 * u, 44.0 * u, (RED, 1.0));
+    }
+
     pub fn text(
         &mut self,
         font: &FontRef<'static>,

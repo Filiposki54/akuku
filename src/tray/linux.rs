@@ -9,7 +9,8 @@ use ksni::menu::StandardItem;
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
 use super::{
-    Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE, TOGGLE_LABEL, Tone,
+    CHECK_UPDATE_LABEL, Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE,
+    TOGGLE_LABEL, Tone,
 };
 
 const ICON_SIZES: [u32; 4] = [22, 32, 48, 64];
@@ -19,6 +20,8 @@ const TONE: Tone = Tone::Light;
 struct Item {
     sender: Sender,
     live: bool,
+    update_label: String,
+    update_enabled: bool,
 }
 
 impl ksni::Tray for Item {
@@ -72,6 +75,13 @@ impl ksni::Tray for Item {
                 ..Default::default()
             }
             .into(),
+            StandardItem {
+                label: self.update_label.clone(),
+                enabled: self.update_enabled,
+                activate: Box::new(|item: &mut Self| item.sender.send(Command::Update)),
+                ..Default::default()
+            }
+            .into(),
             MenuItem::Separator,
             StandardItem {
                 label: QUIT_LABEL.into(),
@@ -90,43 +100,92 @@ impl ksni::Tray for Item {
     }
 }
 
+struct Inner {
+    handle: Option<Handle<Item>>,
+    live: bool,
+    update_label: String,
+    update_enabled: bool,
+}
+
 pub struct Tray {
-    handle: Arc<Mutex<Option<Handle<Item>>>>,
+    inner: Arc<Mutex<Inner>>,
 }
 
 impl Tray {
     /// Registers the icon on a background thread, so a slow or missing D-Bus never delays the
     /// window. Without a session bus or a StatusNotifierWatcher it does nothing.
     pub fn start(sender: Sender) -> Self {
-        let handle = Arc::new(Mutex::new(None));
-        let slot = handle.clone();
+        let inner = Arc::new(Mutex::new(Inner {
+            handle: None,
+            live: false,
+            update_label: CHECK_UPDATE_LABEL.into(),
+            update_enabled: true,
+        }));
+        let slot = inner.clone();
         let register = move || {
+            let (live, update_label, update_enabled) = {
+                let s = slot.lock().unwrap_or_else(|e| e.into_inner());
+                (s.live, s.update_label.clone(), s.update_enabled)
+            };
             if let Ok(h) = (Item {
                 sender,
-                live: false,
+                live,
+                update_label: update_label.clone(),
+                update_enabled,
             })
             .spawn()
             {
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+                let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+                if s.live != live
+                    || s.update_label != update_label
+                    || s.update_enabled != update_enabled
+                {
+                    let (live, label, enabled) = (s.live, s.update_label.clone(), s.update_enabled);
+                    let _ = h.update(|item: &mut Item| {
+                        item.live = live;
+                        item.update_label = label;
+                        item.update_enabled = enabled;
+                    });
+                }
+                s.handle = Some(h);
             }
         };
         let _ = thread::Builder::new().name("tray".into()).spawn(register);
-        Tray { handle }
+        Tray { inner }
     }
 
     /// Redraws the icon with or without the live dot. The panel is sent the new pixmap.
     pub fn set_live(&self, live: bool) {
-        let handle = self.handle.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(h) = handle.as_ref() {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.live = live;
+        if let Some(h) = s.handle.as_ref() {
             // Waits for the tray service to take the change, so two calls cannot cross over.
             let _ = h.update(|item: &mut Item| item.live = live);
+        }
+    }
+
+    pub fn set_update(&self, label: String, enabled: bool) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.update_label = label.clone();
+        s.update_enabled = enabled;
+        if let Some(h) = s.handle.as_ref() {
+            let _ = h.update(|item: &mut Item| {
+                item.update_label = label;
+                item.update_enabled = enabled;
+            });
         }
     }
 }
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        if let Some(h) = self.handle.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(h) = self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .handle
+            .take()
+        {
             // Do not wait: the process is about to exit and closing the bus removes the icon anyway.
             drop(h.shutdown());
         }

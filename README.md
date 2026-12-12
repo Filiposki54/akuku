@@ -77,8 +77,11 @@ akuku [--size 1920x1080] [--no-window] [--no-usb] [--no-update-check] [--ip ADDR
 `--no-usb` and `--no-update-check`. `-h`/`--help` and `-V`/`--version` work on every platform.
 
 On startup Akuku checks for a newer release with one request to github.com (no account and no data
-about the computer) and says so when there is one. `--no-update-check`, or `AKUKU_NO_UPDATE_CHECK=1`,
-turns the check off.
+about the computer) and shows an **Update** button in the window and in the tray menu (*Check for
+Updates* / *Update to vX.Y.Z*). Clicking it downloads the release over HTTPS, verifies its SHA-256
+checksum, and runs the installer on Windows or updates `~/.local/share/akuku` and restarts in place
+on Linux (other installs open the GitHub release page). `--no-update-check`, or
+`AKUKU_NO_UPDATE_CHECK=1`, turns the startup check off.
 
 `F` or `F11` toggles full screen. On Linux and Windows Akuku also adds a tray icon: click it, or
 choose *Show / Hide Window*, to hide the preview during a call while the camera keeps running, and

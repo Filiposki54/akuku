@@ -20,21 +20,10 @@ done
 
 mkdir -p "$png_dir"
 
-# Pick the source SVG that reads best at each raster size.
-source_for() {
-    case "$1" in
-        16)        echo "icon-16.svg" ;;
-        24|32)     echo "icon-32.svg" ;;
-        48|64)     echo "icon-64.svg" ;;
-        *)         echo "icon.svg" ;;
-    esac
-}
-
-# Render one PNG, stripping date chunks so the output is byte-reproducible.
+# Render one PNG from the single master icon.svg, stripping date chunks so output is reproducible.
 render_png() {
     local size="$1"
-    local src
-    src="$brand_dir/$(source_for "$size")"
+    local src="$brand_dir/icon.svg"
     local out="$png_dir/icon-$size.png"
     rsvg-convert --width "$size" --height "$size" "$src" \
         | magick png:- -define png:exclude-chunks=date,time +set date:create +set date:modify "png:$out"
@@ -73,3 +62,8 @@ magick \
     -define png:exclude-chunks=date,time +set date:create +set date:modify \
     "$brand_dir/akuku.ico"
 echo "rendered $brand_dir/akuku.ico (16, 24, 32, 48, 64, 256)"
+
+# Keep the web favicons in sync with the same master icon.
+cp "$png_dir/icon-32.png" "$repo_root/site/icon-32.png"
+cp "$png_dir/icon-256.png" "$repo_root/site/icon-256.png"
+echo "updated site/icon-32.png and site/icon-256.png"

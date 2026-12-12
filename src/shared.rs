@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::cameras::{Direct, Lens};
+use crate::update::{UpdateState, Version};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Link {
@@ -208,11 +209,18 @@ impl ActiveLink {
         id != 0 && self.id == id
     }
 
-    fn disconnect(&mut self, id: u64) {
+    fn disconnect(&mut self, id: u64) -> bool {
         if id != 0 && self.id == id {
-            self.id = 0;
-            self.link = Link::None;
+            self.clear();
+            true
+        } else {
+            false
         }
+    }
+
+    fn clear(&mut self) {
+        self.id = 0;
+        self.link = Link::None;
     }
 }
 
@@ -237,7 +245,10 @@ struct State {
     generation: u64,
     screen_angle: u32,
     orient: Orientation,
-    update: Option<String>,
+    update: UpdateState,
+    shutting_down: bool,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    relaunch: Option<PathBuf>,
 }
 
 impl Default for State {
@@ -263,7 +274,10 @@ impl Default for State {
             generation: 0,
             screen_angle: 0,
             orient: Orientation::default(),
-            update: None,
+            update: UpdateState::Idle,
+            shutting_down: false,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            relaunch: None,
         }
     }
 }
@@ -311,6 +325,14 @@ impl Shared {
             pairing.generation += 1;
         }
         self.want_fast(false);
+        let was_paused = {
+            let mut s = self.state.lock().unwrap();
+            s.active.clear();
+            std::mem::replace(&mut s.paused, false)
+        };
+        if was_paused {
+            self.push(Packet::Reset);
+        }
     }
 
     pub fn wifi_url(&self) -> Option<String> {
@@ -324,6 +346,14 @@ impl Shared {
         let _ = self.state_dir.set(dir);
     }
 
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    pub fn state_dir(&self) -> Option<&PathBuf> {
+        self.state_dir.get()
+    }
+
     pub fn connect(&self, link: Link) -> u64 {
         self.state.lock().unwrap().active.connect(link)
     }
@@ -333,7 +363,22 @@ impl Shared {
     }
 
     pub fn disconnect(&self, id: u64) {
-        self.state.lock().unwrap().active.disconnect(id);
+        let was_paused = {
+            let mut s = self.state.lock().unwrap();
+            if s.active.disconnect(id) {
+                let was = s.paused;
+                if was {
+                    s.fast_wanted = false;
+                }
+                s.paused = false;
+                was
+            } else {
+                false
+            }
+        };
+        if was_paused {
+            self.push(Packet::Reset);
+        }
     }
 
     pub fn link(&self) -> Link {
@@ -450,13 +495,79 @@ impl Shared {
         self.frame.lock().unwrap().clone()
     }
 
-    /// Records the newer release version found by the update check.
-    pub fn set_update(&self, version: Option<String>) {
-        self.state.lock().unwrap().update = version;
+    /// Records the current update check / install state.
+    pub fn set_update_state(&self, update: UpdateState) {
+        self.state.lock().unwrap().update = update;
     }
 
-    pub fn update(&self) -> Option<String> {
+    /// Sets `Available(version)` only when no manual check or install is already active.
+    pub fn set_update_available(&self, version: Version) {
+        let mut s = self.state.lock().unwrap();
+        if matches!(s.update, UpdateState::Idle | UpdateState::UpToDate) {
+            s.update = UpdateState::Available(version);
+        }
+    }
+
+    /// Transitions to `Checking` unless an update check or install is already running.
+    pub fn begin_update_check(&self) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.update.is_busy() {
+            return false;
+        }
+        s.update = UpdateState::Checking;
+        true
+    }
+
+    /// Transitions to `Downloading` unless an update check, install or shutdown is active.
+    pub fn begin_update_install(&self, version: Version) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.update.is_busy() || s.shutting_down {
+            return false;
+        }
+        s.update = UpdateState::Downloading {
+            version,
+            done: 0,
+            total: None,
+        };
+        true
+    }
+
+    /// Transitions from `Downloading` to `Installing` unless shutdown already started.
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    pub fn begin_update_commit(&self, version: Version) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.shutting_down {
+            return false;
+        }
+        s.update = UpdateState::Installing(version);
+        true
+    }
+
+    /// Marks the app as shutting down unless an update commit (`Installing`) is in progress.
+    pub fn request_shutdown(&self) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if matches!(s.update, UpdateState::Installing(_)) {
+            return false;
+        }
+        s.shutting_down = true;
+        true
+    }
+
+    pub fn update_state(&self) -> UpdateState {
         self.state.lock().unwrap().update.clone()
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn set_relaunch(&self, exe: PathBuf) {
+        self.state.lock().unwrap().relaunch = Some(exe);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn take_relaunch(&self) -> Option<PathBuf> {
+        self.state.lock().unwrap().relaunch.take()
     }
 
     pub fn set_camera(&self, info: Option<String>) {
@@ -638,6 +749,37 @@ mod tests {
         shared.disconnect(second);
         assert!(!shared.is_active(second));
         assert_eq!(shared.link(), Link::None);
+    }
+
+    #[test]
+    fn disconnect_and_reset_clear_pause() {
+        let shared = Shared::new("tok".into(), None);
+        let first = shared.connect(Link::Wifi);
+        shared.set_paused(true);
+        let second = shared.connect(Link::Wifi);
+
+        // Dropping a replaced session must not unpause the active one.
+        shared.disconnect(first);
+        assert!(shared.paused());
+
+        // Dropping the active session clears pause, stops USB fast mode and flushes queued frames
+        // so paused video cannot leak after disconnect.
+        shared.want_fast(true);
+        shared.push(Packet::Jpeg(vec![1, 2, 3]));
+        shared.disconnect(second);
+        assert!(!shared.paused());
+        assert!(!shared.fast_wanted());
+        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
+        assert!(shared.take(Duration::ZERO).is_none());
+
+        let _third = shared.connect(Link::Wifi);
+        shared.set_paused(true);
+        shared.push(Packet::Jpeg(vec![4, 5, 6]));
+        shared.replace_token("new".into());
+        assert!(!shared.paused());
+        assert_eq!(shared.link(), Link::None);
+        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
+        assert!(shared.take(Duration::ZERO).is_none());
     }
 
     #[test]

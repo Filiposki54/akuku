@@ -7,7 +7,7 @@ use ffmpeg::frame::Video;
 use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
 
-use crate::shared::{Flip, Frame, Orientation, Packet, Shared};
+use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
 use crate::sink::Sink;
 
 pub type Notify = Box<dyn Fn() + Send>;
@@ -392,7 +392,6 @@ struct Cover {
     at: (u32, u32),
     bgrz: Vec<u32>,
     yuyv: Vec<u8>,
-    scale_bgrz: Scaler,
     scale_yuyv: Scaler,
 }
 
@@ -404,7 +403,6 @@ impl Cover {
             at: (0, 0),
             bgrz: vec![IDLE_COLOR; (width as usize) * (height as usize)],
             yuyv: vec![0; (width as usize) * (height as usize) * 2],
-            scale_bgrz: Scaler::default(),
             scale_yuyv: Scaler::default(),
         };
         crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV);
@@ -425,33 +423,30 @@ impl Cover {
         }
     }
 
-    /// The app icon over the idle colour as straight RGBA, so its rounded corners keep the slate
-    /// behind them and the tile sits on the same background as the idle picture.
-    fn tile() -> Video {
-        let side = crate::window::AppIcon::SIDE;
-        let (r, g, b) = (
-            (IDLE_COLOR >> 16) as u8,
-            (IDLE_COLOR >> 8) as u8,
-            IDLE_COLOR as u8,
-        );
-        let mut tile = Video::new(Pixel::RGBA, side, side);
-        let stride = tile.stride(0);
-        let data = tile.data_mut(0);
-        for y in 0..side as usize {
-            for x in 0..side as usize {
-                let o = (y * side as usize + x) * 4;
-                let alpha = u32::from(crate::window::AppIcon::RGBA[o + 3]);
-                let over = |c: u8, bg: u8| {
-                    ((u32::from(c) * alpha + u32::from(bg) * (255 - alpha) + 127) / 255) as u8
-                };
-                let px = &mut data[y * stride + x * 4..][..4];
-                px[0] = over(crate::window::AppIcon::RGBA[o], r);
-                px[1] = over(crate::window::AppIcon::RGBA[o + 1], g);
-                px[2] = over(crate::window::AppIcon::RGBA[o + 2], b);
+    /// Renders the vector brand mark directly at `side x side` over the idle slate, so the cover
+    /// stays crisp at 720p, 1080p and 4K instead of upscaling a 64x64 bitmap.
+    fn tile(side: usize) -> (Vec<u32>, Video) {
+        let mut pixels = vec![IDLE_COLOR; side * side];
+        let mut canvas = crate::draw::Canvas {
+            buf: &mut pixels,
+            w: side,
+            h: side,
+        };
+        canvas.brand_icon(0.0, 0.0, side as f32);
+        let mut rgba = Video::new(Pixel::RGBA, side as u32, side as u32);
+        let stride = rgba.stride(0);
+        let data = rgba.data_mut(0);
+        for y in 0..side {
+            let row = &pixels[y * side..][..side];
+            let dst = &mut data[y * stride..][..side * 4];
+            for (&rgb, px) in row.iter().zip(dst.as_chunks_mut::<4>().0) {
+                px[0] = (rgb >> 16) as u8;
+                px[1] = (rgb >> 8) as u8;
+                px[2] = rgb as u8;
                 px[3] = 255;
             }
         }
-        tile
+        (pixels, rgba)
     }
 
     /// Stamps the tile centred over the idle slate. Any ffmpeg error leaves the plain idle fill in
@@ -463,22 +458,13 @@ impl Cover {
             return Ok(());
         }
         let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1);
-        let tile = Self::tile();
-        let (scaled, _) = self
-            .scale_bgrz
-            .run(&tile, Pixel::BGRZ, side as u32, side as u32)?;
-        let stride = scaled.stride(0);
-        let data = scaled.data(0);
-        for y in 0..side {
-            let src = &data[y * stride..][..side * 4];
-            let row = &mut self.bgrz[(oy + y) * w + ox..][..side];
-            for (p, px) in row.iter_mut().zip(src.as_chunks::<4>().0) {
-                *p = u32::from_le_bytes(*px) & 0x00ff_ffff;
-            }
-        }
+        let (pixels, tile) = Self::tile(side);
         let (scaled, _) = self
             .scale_yuyv
             .run(&tile, Pixel::YUYV422, side as u32, side as u32)?;
+        for y in 0..side {
+            self.bgrz[(oy + y) * w + ox..][..side].copy_from_slice(&pixels[y * side..][..side]);
+        }
         let stride = scaled.stride(0);
         let data = scaled.data(0);
         for y in 0..side {
@@ -672,6 +658,52 @@ impl VideoOut {
         }
     }
 
+    /// Blanks both outputs back to the idle slate so the window leaves the live view.
+    fn clear_idle(&mut self, shared: &Shared) {
+        if let Some(frame) = &mut self.frame {
+            frame.pixels.fill(IDLE_COLOR);
+            shared.set_frame(None);
+        }
+        self.sink.fill_idle();
+        self.renderer = Renderer::default();
+    }
+
+    /// Whether a video source is currently active (a connected phone or an unpaused USB camera).
+    fn accepts_frame(shared: &Shared) -> bool {
+        shared.link() != Link::None || shared.fast_wanted()
+    }
+
+    /// Applies the phone's pause flag: draws the cover while paused on an active session, and
+    /// clears back to idle when unpaused after the stream stopped or the phone disconnected.
+    fn sync_pause(
+        &mut self,
+        shared: &Shared,
+        last_frame: &mut Option<Instant>,
+        notify: &dyn Fn(),
+    ) -> bool {
+        let paused = shared.paused() && shared.link() != Link::None;
+        if paused && (paused != self.paused || self.cover_at.elapsed() >= IDLE_TICK) {
+            self.paused = true;
+            self.cover_at = Instant::now();
+            self.show_cover(shared);
+            notify();
+            return true;
+        }
+        if !paused && self.paused {
+            self.paused = false;
+            if last_frame.is_none() || !Self::accepts_frame(shared) {
+                *last_frame = None;
+                self.clear_idle(shared);
+                shared.set_camera(None);
+                notify();
+            } else {
+                // A picture resized while it was hidden must not blend into the one from before.
+                self.renderer = Renderer::default();
+            }
+        }
+        false
+    }
+
     fn sync_size(&mut self, shared: &Shared) {
         let want = shared.size();
         if want != (self.width, self.height) {
@@ -728,31 +760,21 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sync_size(&shared);
 
         // The phone only asks: the brake is here, and the cover goes out instead of the picture.
-        let paused = shared.paused();
-        let mut covered = false;
-        if paused && (paused != out.paused || out.cover_at.elapsed() >= IDLE_TICK) {
-            out.paused = true;
-            out.cover_at = Instant::now();
-            out.show_cover(&shared);
-            notify_ref();
-            covered = true;
-        }
-        if !paused && out.paused {
-            // A picture resized while it was hidden must not blend into the one from before.
-            out.paused = false;
-            out.renderer = Renderer::default();
-        }
+        let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
 
         let changed = match slot.take(IDLE_TICK) {
             Some(Decoded {
                 frame: decoded,
                 blend,
             }) => {
-                if paused {
+                if out.paused {
                     // The phone is still sending, so the stream is not stale and the frame rate the
                     // page shows stays true even though nothing of the picture is shown.
                     last_frame = Some(Instant::now());
                     fps_count += 1;
+                    false
+                } else if !VideoOut::accepts_frame(&shared) {
+                    // Drop any frame left in the decoder or a shutting-down USB stream after disconnect.
                     false
                 } else {
                     let yuyv = out.sink.yuyv_mut().map(|buf| YuyvOut {
@@ -778,12 +800,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                     // While paused the cover owns both outputs, so a phone that stops sending
                     // must not blank it between two cover refreshes.
                     if !out.paused {
-                        if let Some(frame) = &mut out.frame {
-                            frame.pixels.fill(IDLE_COLOR);
-                            shared.set_frame(None);
-                        }
-                        out.sink.fill_idle();
-                        out.renderer = Renderer::default();
+                        out.clear_idle(&shared);
                     }
                     shared.set_camera(None);
                     notify_ref();
@@ -1196,5 +1213,40 @@ mod tests {
             decoder.decode(&jpeg(4200, 4200)).is_err(),
             "frame over MAX_FRAME_DIM squared refused before allocation"
         );
+    }
+
+    #[test]
+    fn unpausing_after_disconnect_clears_cover() {
+        let shared = Shared::new("tok".into(), None);
+        let mut out = VideoOut::new(&shared, None, true);
+        let mut last_frame = None;
+
+        // Without a connected phone, pause must never show the cover.
+        shared.set_paused(true);
+        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_none());
+
+        // Connected and paused shows the cover; after frames go stale and the phone disconnects,
+        // the cover clears back to idle so the window returns to the pairing screen.
+        let id = shared.connect(Link::Wifi);
+        assert!(out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_some());
+        shared.disconnect(id);
+        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_none());
+
+        // Disconnecting while paused with a still-fresh last_frame also clears immediately and
+        // refuses any queued decoded frame left in the pipeline.
+        let id = shared.connect(Link::Wifi);
+        shared.set_paused(true);
+        last_frame = Some(Instant::now());
+        assert!(VideoOut::accepts_frame(&shared));
+        assert!(out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_some());
+        shared.disconnect(id);
+        assert!(!VideoOut::accepts_frame(&shared));
+        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
+        assert!(shared.frame().is_none());
+        assert!(last_frame.is_none());
     }
 }

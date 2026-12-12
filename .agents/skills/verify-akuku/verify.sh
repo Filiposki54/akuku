@@ -224,6 +224,14 @@ pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/serv
 cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if cover.stamp().is_err() { ==> if true {
 cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: bgrz: vec![IDLE_COLOR; (width as usize) * (height as usize)], ==> bgrz: vec![0; (width as usize) * (height as usize)],
 cover-odd-origin ;; cargo:cover_fits_every_size_without_panicking ;; src/output.rs: let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1); ==> let (ox, oy) = ((w - side) / 2, (h - side) / 2);
+pause-sticks-on-disconnect ;; cargo:disconnect_and_reset_clear_pause ;; src/shared.rs: s.paused = false; ==> let _ = &s;
+cover-sticks-after-disconnect ;; cargo:unpausing_after_disconnect_clears_cover ;; src/output.rs: if last_frame.is_none() || !Self::accepts_frame(shared) { ==> if false {
+camera-stays-on-disconnect ;; stale-live ;; stopCamera(); stopMic(); setPaused(false); ==> stopMic(); setPaused(false);
+update-any-redirect-host ;; cargo:rejects_untrusted_redirect_hosts_and_http_downgrade ;; src/update.rs: if !Self::is_allowed_host(host) { ==> if false && !Self::is_allowed_host(host) {
+update-wrong-checksum-file ;; cargo:verifies_sha256_and_rejects_mismatch_or_wrong_file ;; src/update.rs: Some(name) => name.strip_prefix('*').unwrap_or(name) == expected_file, ==> Some(_) => true,
+update-checksum-mismatch ;; cargo:verifies_sha256_and_rejects_mismatch_or_wrong_file ;; src/update.rs: if actual != expected { ==> if false && actual != expected {
+update-chunked-no-cap ;; cargo:decodes_chunked_and_enforces_length_and_size_cap ;; src/update.rs: if done.saturating_add(size) > max_bytes { ==> if false && done.saturating_add(size) > max_bytes {
+banner-button-unclickable ;; cargo:update_banner_button_hit_tests_and_triggers_action ;; src/window.rs: primary = Some((rect, action.clone())); ==> let _ = (&rect, action);
 LIST
 )
 
