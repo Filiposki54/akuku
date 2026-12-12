@@ -303,7 +303,8 @@ await check('stale-live', async () => {
   const s = await main.until((x) => x.status && x.status !== 'Live on your computer' && !/computer:/.test(x.stats), 10_000, 100);
   const ms = Date.now() - t0;
   await snap(main, 'lost');
-  return [ms <= 4_500 && s.status !== 'Live on your computer', `left the live state after ${ms} ms (limit 4500): "${s.status}" ${s.stats}`];
+  return [ms <= 4_500 && s.status !== 'Live on your computer' && !s.track,
+    `left the live state after ${ms} ms (limit 4500): "${s.status}" ${s.stats}, camera off: ${!s.track}`];
 });
 await check('reconnect', async () => {
   akuku('start');
@@ -325,7 +326,8 @@ await check('recover', async () => {
   akuku('start');
   const s = await p.until((x) => x.live, 30_000);
   last = p;
-  return [/reach the computer/.test(down.status) && s.live, `while down: "${down.status}", after start: ${s.live ? 'live' : s.status}`];
+  return [/reach the computer/.test(down.status) && !down.track && s.live,
+    `while down: "${down.status}", camera off: ${!down.track}, after start: ${s.live ? 'live' : s.status}`];
 });
 
 // --- the page's answers to what the computer says, through its real message handler

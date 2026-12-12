@@ -532,7 +532,7 @@ function stopCamera() {
 }
 
 async function startCamera() {
-  if (!token || awaitingTrust || DirectSocket.broken) return;
+  if (!token || awaitingTrust || DirectSocket.broken || ws?.readyState !== 1) return;
   $('#start').hidden = true;
   if (!navigator.mediaDevices?.getUserMedia) {
     status('This page needs a secure address. Open the full link from the QR code.', 'warn');
@@ -782,15 +782,17 @@ function updateMic() {
 
 async function syncMic() {
   updateMic();
-  if (!token || awaitingTrust || DirectSocket.broken) return stopMic();
+  if (!token || awaitingTrust || DirectSocket.broken || ws?.readyState !== 1) return stopMic();
   sendText('mic:' + (micWanted ? 1 : 0));
   const browserMic = micWanted && fast !== 'on' && fast !== 'starting';
   if (!browserMic) return stopMic();
   if (micStream) { micCtx?.resume().catch(() => {}); return; }
+  const sock = ws;
+  let s = null;
   try {
-    const s = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, sampleRate: 48000,
+    s = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, sampleRate: 48000,
       echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
-    if (!token || !micWanted || micStream || awaitingTrust || DirectSocket.broken || fast === 'on' || fast === 'starting') { s.getTracks().forEach(t => t.stop()); return; }
+    if (ws !== sock || ws?.readyState !== 1 || !token || !micWanted || micStream || awaitingTrust || DirectSocket.broken || fast === 'on' || fast === 'starting') { s.getTracks().forEach(t => t.stop()); return; }
     micStream = s;
     micCtx = new AudioContext({sampleRate: 48000});
     const workletUrl = URL.createObjectURL(new Blob([CAPTURE], {type: 'text/javascript'}));
@@ -800,6 +802,7 @@ async function syncMic() {
       URL.revokeObjectURL(workletUrl);
     }
     if (micStream !== s) return;
+    if (ws !== sock || ws?.readyState !== 1) { stopMic(); return; }
     micNode = new AudioWorkletNode(micCtx, 'capture');
     micNode.port.onmessage = ({data}) => {
       if (ws?.readyState !== 1 || ws.bufferedAmount > 65536) return;
@@ -809,8 +812,14 @@ async function syncMic() {
     };
     micCtx.createMediaStreamSource(s).connect(micNode);
     await micCtx.resume().catch(() => {});
+    if (micStream !== s) return;
+    if (ws !== sock || ws?.readyState !== 1) { stopMic(); return; }
     if (micCtx.state !== 'running') Status.aside('Tap “Mic on” to enable sound.');
   } catch (e) {
+    if (ws !== sock || ws?.readyState !== 1 || (s && micStream && micStream !== s)) {
+      s?.getTracks().forEach(t => t.stop());
+      return;
+    }
     stopMic();
     micWanted = false; updateMic(); sendText('mic:0');
     try { localStorage.setItem('mic', '0'); } catch {}
@@ -840,10 +849,7 @@ function onSize(text) {
   if (changed && stream && !already && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
 }
 
-// The computer turns the picture before the virtual camera sees it, so it also stores the
-// choice: rot is the clockwise degrees, flip is 'n'one, 'm'irror or 'v'ertical flip. The
-// controls stay hidden until the computer echoes the choice: an older Akuku never answers,
-// so its users would get buttons that do nothing.
+// Orientation (rot degrees, flip n/m/v) stays hidden until echoed by the computer.
 function setOrient(r, f, send) {
   rot = r; flip = f;
   for (const b of [$('#o0'), $('#o90'), $('#o180'), $('#o270')])
@@ -878,14 +884,11 @@ function onFast(state, error) {
 }
 
 const MAX_PART = 200000;
-// The computer acknowledges every frame as it arrives. Frames waiting this long for an answer, while
-// nothing more leaves the phone, mean it is gone; the WebRTC connection itself can take 5-10 s more to
-// notice, and the page would still say it is live.
+// Drop faster than WebRTC if acks stall with frames in flight.
 const SILENT_COMPUTER_MS = 2500;
 
 class Watchdog {
-  // Called every second. A shrinking send buffer counts as progress, so a big frame crawling over weak
-  // Wi-Fi does not look like a dead computer.
+  // A shrinking send buffer counts as progress over slow Wi-Fi.
   static check(sock) {
     if (sock?.readyState !== 1) return;
     const buffered = sock.bufferedAmount;
@@ -893,7 +896,6 @@ class Watchdog {
     sock.buffered = buffered;
     if (inflight < 4 || performance.now() - sock.heard <= SILENT_COMPUTER_MS) return;
     sock.close();
-    // A WebSocket reports the close only after the closing handshake, which a hung computer never sends.
     if (ws === sock) sock.onclose?.({code: 1006});
   }
 }
@@ -1051,6 +1053,12 @@ function connect() {
     sendText('mic:' + (micWanted ? 1 : 0));
     sendAngle();
     if (leavingFast) sendText('mode:30');
+    setTimeout(() => {
+      if (ws === sock && !DirectSocket.broken && !awaitingTrust && fast === 'unknown') {
+        if (!stream) startCamera();
+        syncMic();
+      }
+    }, 2500);
   };
   sock.onmessage = ({data}) => {
     if (ws !== sock) return;
@@ -1120,18 +1128,18 @@ function connect() {
   sock.onclose = e => {
     if (ws !== sock) return;
     ws = null;
-    showProfile();
+    stopCamera(); stopMic(); setPaused(false);
+    fast = 'unknown';
+    direct = null;
+    updateControls();
     computerFps = 0;
     if (e.code === 4000) {
-      stopCamera();
-      stopMic();
       status('Another connection took over.', 'warn');
       $('#takeover').hidden = false;
       return;
     }
     status(opened ? 'Connection lost, reconnecting…'
                   : 'Can\u2019t reach the computer. Check the same Wi-Fi or try USB. Retrying…', 'warn');
-    if (!stream && !awaitingTrust && !DirectSocket.broken && fast !== 'on' && fast !== 'starting') startCamera();
     retry = setTimeout(connect, 1500);
   };
 }
@@ -1176,7 +1184,7 @@ setInterval(() => {
 }, 1000);
 
 $('#start').onclick = startCamera;
-$('#takeover').onclick = () => { connect(); if (!awaitingTrust && !DirectSocket.broken && fast !== 'on' && fast !== 'starting') startCamera(); syncMic(); };
+$('#takeover').onclick = () => { status('Connecting to the computer…'); connect(); };
 $('#trust').onclick = () => {
   if (pendingTrust) DirectSocket.trust(pendingTrust);
   pendingTrust = null;
@@ -1184,8 +1192,6 @@ $('#trust').onclick = () => {
   $('#trust').hidden = true;
   status('Connecting to the computer…');
   connect();
-  syncMic();
-  setTimeout(() => { if (token && !DirectSocket.broken && !awaitingTrust && fast === 'unknown' && !stream) startCamera(); }, 2500);
 };
 $('#m60').onclick = () => {
   if ($('#m60').getAttribute('aria-pressed') === 'true') return;
@@ -1315,12 +1321,14 @@ $('#dimBtn').onclick = () => { $('#dim').hidden = false; };
 $('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1'));
 $('#dim').onclick = () => { $('#dim').hidden = true; };
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && token) keepAwake();
+  if (document.visibilityState === 'visible' && token) {
+    keepAwake();
+    if (!ws && !awaitingTrust && !DirectSocket.broken && $('#takeover').hidden) connect();
+  }
 });
 
 updateControls();
 updateMic();
-setTimeout(() => { if (token && !DirectSocket.broken && !awaitingTrust && fast === 'unknown' && !stream) startCamera(); }, 2500);
 connect();
 </script>
 </html>
