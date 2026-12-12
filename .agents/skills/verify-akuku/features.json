@@ -48,6 +48,7 @@
      "checks": ["cargo/src/window.rs::letterboxes_the_picture_into_the_preview", "cargo/src/window.rs::reads_the_resolution_from_the_camera_text", "cargo/src/output.rs::fit_rect_handles_exact_letterbox_pillarbox_and_extreme_aspect"]},
     {"id": "window.failures", "what": "The window shows only the failures it can see (USB camera, no virtual camera)",
      "checks": ["cargo/src/window.rs::shows_only_the_failures_it_can_see"]},
+    {"id": "window.preview", "what": "M toggles mini preview and D toggles details", "checks": ["cargo/src/window.rs::preview_shortcuts_leave_other_keys_alone"]},
     {"id": "window.fullscreen", "what": "F or F11 toggles full screen",
      "checks": ["cargo/src/window.rs::f_and_f11_toggle_full_screen"]},
     {"id": "window.update-banner", "what": "A newer release shows a banner in the idle window; the check never blocks startup", "bugs": ["#38"],

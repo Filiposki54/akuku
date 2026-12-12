@@ -19,13 +19,13 @@
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--white);color:var(--ink);font:17px/1.55 Inter,system-ui,sans-serif}
-main{max-width:1100px;margin:0 auto;padding:0 20px 40px}
+main{max-width:1180px;margin:0 auto;padding:0 20px 40px}
 header{display:flex;align-items:center;gap:14px;padding:28px 0 22px}
-header svg{flex:none;width:44px;height:44px}
-.jp{font-family:'Dela Gothic One',Inter,system-ui,sans-serif;font-size:26px;letter-spacing:.04em;line-height:1}
-.en{font-weight:800;font-size:15px;letter-spacing:.25em;transform:translateY(1px)}
-.tilestrip{height:12px;background-color:var(--yellow);background-image:radial-gradient(circle,var(--tile-dot) 3px,transparent 3.5px);background-size:16px 12px}
-h1{font-size:clamp(34px,7vw,60px);line-height:1.08;letter-spacing:-.05em;font-weight:800;margin:0 0 14px;text-wrap:balance}
+header svg{flex:none;width:36px;height:36px}
+.jp{font-family:'Dela Gothic One',Inter,system-ui,sans-serif;font-size:16px;letter-spacing:.04em;color:var(--graphite);line-height:1}
+.en{font-weight:800;font-size:27px;letter-spacing:-.05em}
+.tilestrip{height:5px;background-color:var(--yellow);background-image:radial-gradient(circle,var(--tile-dot) 1px,transparent 1.5px);background-size:8px 5px}
+h1{font-size:clamp(36px,5.6vw,66px);line-height:1.08;letter-spacing:-.05em;font-weight:800;margin:0 0 14px;text-wrap:balance}
 .lead{font-size:20px;color:var(--graphite);max-width:34em;margin:0 0 28px}
 .download{display:inline-flex;align-items:center;gap:10px;padding:14px 28px;font-weight:600;text-decoration:none}
 .download i{width:10px;height:10px;border-radius:50%;background:#111}
@@ -51,7 +51,7 @@ footer{margin-top:48px}
 .hint{color:var(--graphite);font-size:14px;margin:12px 0 0}
 [hidden]{display:none}
 header a{margin-left:auto;font-size:14px}
-.hero{display:grid;grid-template-columns:1fr 1.15fr;align-items:center;gap:40px;margin:48px 0}
+.hero{display:grid;grid-template-columns:1fr 1.32fr;align-items:center;gap:40px;margin:48px 0}
 .hero>*{min-width:0}
 button{color:inherit;font:inherit;cursor:pointer}
 nav{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
@@ -61,7 +61,7 @@ nav [aria-pressed=true]{background:var(--concrete)}
 .stage{position:relative;background:#151616;border-radius:18px;overflow:hidden}
 .stage svg:not([hidden]){display:block;width:100%;height:auto}
 figcaption{display:flex;align-items:center;justify-content:space-between;margin-top:8px;gap:10px}
-figure button{border:1px solid currentColor;flex:none}
+figure button{border:1px solid var(--graphite);flex:none}
 @media(prefers-reduced-motion:no-preference){
  .stage svg{animation:appear .24s ease-out}
  @keyframes appear{from{opacity:0;transform:translateY(8px)}}
@@ -72,21 +72,22 @@ figure button{border:1px solid currentColor;flex:none}
 @media(max-width:820px){
  .hero{grid-template-columns:1fr;margin:32px 0;gap:28px}
  header svg{width:36px;height:36px}
- .jp{font-size:20px}
+ .jp{font-size:14px}
+ header{gap:9px}
 }
 </style>
 <main>
   <header>
-    <svg viewBox="0 0 1024 1024" role="img" aria-label="Akuku icon"><rect width="1024" height="1024" rx="232" fill="#ffda35"/><circle cx="512" cy="604" r="304" fill="#111111"/><circle cx="512" cy="640" r="116" fill="#2B2B2B"/><circle cx="598" cy="586" r="40" fill="#FFFFFF"/><rect x="150" y="150" width="724" height="200" fill="#ffda35"/><ellipse cx="512" cy="330" rx="440" ry="140" fill="#ffda35"/><circle cx="836" cy="188" r="44" fill="#E8322B"/></svg>
+    <svg viewBox="0 0 1024 1024" role="img" aria-label="Akuku icon"><rect width="1024" height="1024" rx="232" fill="#FFC900"/><circle cx="512" cy="604" r="304" fill="#111111"/><circle cx="512" cy="640" r="116" fill="#2B2B2B"/><circle cx="598" cy="586" r="40" fill="#FFFFFF"/><rect x="150" y="150" width="724" height="200" fill="#FFC900"/><ellipse cx="512" cy="330" rx="440" ry="140" fill="#FFC900"/><circle cx="836" cy="188" r="44" fill="#E8322B"/></svg>
+    <span class="en">Akuku</span>
     <span class="jp">アクク</span>
-    <span class="en">AKUKU</span>
     <a href="https://github.com/Filiposki54/akuku">Source code</a>
   </header>
   <div class="tilestrip" aria-hidden="true"></div>
   <section class="hero">
   <div>
   <h1>Your phone is your webcam.</h1>
-  <p class="lead">Install Akuku on your computer. Scan the code with your phone. No phone app, no account.</p>
+  <p class="lead">Scan a code. Pick Akuku in your call. No phone app or account needed.</p>
   <nav aria-label="Computer system" hidden>
     <button aria-controls="windows">Windows 11</button>
     <button aria-controls="linux">Linux</button>
@@ -106,25 +107,39 @@ figure button{border:1px solid currentColor;flex:none}
   </div>
   <figure>
     <div class="stage">
-      <img src="window.png" width="960" height="540" alt="Example pairing screen">
-      <svg hidden viewBox="0 0 480 270" role="img" aria-label="The same video appears on the phone and computer">
+      <img src="window.png" width="960" height="540" alt="Akuku setup example. Scan the code in the desktop app.">
+      <svg hidden viewBox="0 0 480 270" role="img" aria-label="Demo of Akuku streaming a camera feed">
         <defs>
-          <g id="scene">
-            <rect width="260" height="160" fill="#acc6c3"/>
-            <circle cx="200" cy="50" r="32" fill="#ffda35"/>
-            <path d="M0 130L90 36 210 160H0" fill="#587c7a"/>
-            <path d="M0 160L160 80 260 155V160" fill="#244945"/>
-          </g>
-          <clipPath id="screen"><rect width="100" height="160" rx="12"/></clipPath>
+          <clipPath id="feed"><rect x="0" y="0" width="480" height="270"/></clipPath>
         </defs>
-        <rect x="36" y="46" width="284" height="184" rx="16" fill="#393939"/>
-        <use href="#scene" x="48" y="58"/>
-        <path stroke="#eee" stroke-width="6" stroke-linecap="round" d="M32 236H324"/>
-        <g transform="translate(347 58)">
-          <rect x="-7" y="-7" width="114" height="174" rx="17" fill="#eee"/>
-          <g clip-path="url(#screen)"><use href="#scene" x="-60"/></g>
+        <g clip-path="url(#feed)">
+          <g transform="translate(48 -7) scale(1.2)">
+          <rect width="320" height="280" fill="#a5bcbc"/>
+          <path fill="#f3e7cc" d="M0 0H107V280H0z"/>
+          <path fill="#dfb478" d="M0 103L107 18V58L0 145Z"/>
+          <path stroke="#fff9e6" stroke-width="8" d="M47 0V280M0 90H107"/>
+          <path fill="#648680" d="M250 280Q200 125 234 155Q270 180 266 234Q270 92 299 110Q317 129 275 230Q325 153 320 198L295 280"/>
+          <path fill="#202327" d="M97 177Q62 39 150 40Q235 20 230 166L224 221H87Z"/>
+          <path fill="#ffcf32" d="M39 280Q41 213 135 205H184Q270 202 281 280"/>
+          <path fill="#b76041" d="M131 160V211Q152 246 189 209L179 151Z"/>
+          <path fill="#e79a6f" d="M108 119Q108 63 159 64Q215 63 209 131Q208 189 162 195Q115 190 108 119"/>
+          <path fill="#202327" d="M98 116Q141 105 153 74Q171 108 218 112L207 66L153 51L106 73Z"/>
+          <g fill="none" stroke="#282424" stroke-width="3">
+          <circle cx="135" cy="133" r="18"/>
+          <circle cx="184" cy="133" r="18"/>
+          <path d="M153 132Q161 128 166 132M147 164Q160 178 175 163"/>
+          </g>
+          <circle cx="137" cy="132" r="3"/>
+          <circle cx="182" cy="132" r="3"/>
+          </g>
+          <path fill="#f3e7cc" d="M0 0H49V270H0Z"/>
+          <path fill="#a5bcbc" d="M431 0H480V270H431Z"/>
         </g>
-        <text x="50" y="32" fill="#fff" font-family="monospace" font-size="14">● LIVE  /  AKUKU</text>
+        <g transform="translate(16 16)">
+          <rect fill="#151616" width="184" height="26" rx="6"/>
+          <circle cx="13" cy="13" r="4" fill="#ff584d"/>
+          <text x="24" y="17" fill="#fff" font-family="monospace" font-size="12">LIVE · 720p · 30 fps</text>
+        </g>
       </svg>
     </div>
     <figcaption><span aria-live="polite">Demo · Scan the code on your own computer.</span>
