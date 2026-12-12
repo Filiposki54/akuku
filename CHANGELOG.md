@@ -5,6 +5,9 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- Tray: "Reset Pairing (New QR Code)" makes a new pairing code and shows the new QR code. Phones paired
+  with the old code are disconnected at once and cannot connect again, also after a restart. The phone
+  page tells them to scan the new code.
 - Phone page: Settings gains Rotation (0/90/180/270°) and Mirror/flip. The computer turns the
   picture after decoding, so the preview window and the virtual camera both get the turned
   picture, and it keeps the choice across restarts.

@@ -10,8 +10,8 @@ use str0m::ice::{IceCreds, StunMessage, TransId};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 
-use crate::server::{Session, Token};
-use crate::shared::{Link, Shared};
+use crate::server::{End, Session, Token};
+use crate::shared::{Link, PageLink, Shared};
 
 const MAX_MESSAGE: u32 = 256 * 1024;
 const MAX_FRAME: usize = 16 << 20;
@@ -35,7 +35,34 @@ pub struct Cert {
 pub struct Server {
     cert: Cert,
     ip: Ipv4Addr,
-    token: String,
+    fingerprint: Vec<u8>,
+}
+
+struct Creds {
+    generation: u64,
+    ice: IceCreds,
+}
+
+impl Creds {
+    fn new(fingerprint: &[u8], shared: &Shared) -> Self {
+        let pairing = shared.pairing();
+        Creds {
+            generation: pairing.generation,
+            ice: IceCreds {
+                ufrag: hex(&fingerprint[..4]),
+                pass: hex(pairing.token.as_bytes()),
+            },
+        }
+    }
+
+    fn current(&mut self, shared: &Shared) -> &IceCreds {
+        if shared.pairing_generation() != self.generation {
+            let pairing = shared.pairing();
+            self.generation = pairing.generation;
+            self.ice.pass = hex(pairing.token.as_bytes());
+        }
+        &self.ice
+    }
 }
 
 struct RateLimiter {
@@ -143,35 +170,21 @@ fn base64url(bytes: &[u8]) -> String {
 }
 
 impl Server {
-    pub fn new(cert: Cert, ip: Ipv4Addr, token: String) -> Self {
-        Server { cert, ip, token }
+    pub fn new(cert: Cert, ip: Ipv4Addr) -> Self {
+        let mut rtc = config(&cert, IceCreds::new()).build(Instant::now());
+        let fingerprint = rtc.direct_api().local_dtls_fingerprint().bytes.clone();
+        Server {
+            cert,
+            ip,
+            fingerprint,
+        }
     }
 
-    fn fingerprint(&self) -> Vec<u8> {
-        let creds = IceCreds {
-            ufrag: "x".into(),
-            pass: self.token.clone(),
-        };
-        let mut rtc = config(&self.cert, creds).build(Instant::now());
-        rtc.direct_api().local_dtls_fingerprint().bytes.clone()
-    }
-
-    fn fragment(&self, ip: Ipv4Addr, port: u16) -> String {
-        format!(
-            "t={}&d={ip}:{port}&f={}",
-            self.token,
-            base64url(&self.fingerprint())
-        )
-    }
-
-    pub fn page_url(&self, ip: Ipv4Addr) -> String {
-        format!("{}#{}", crate::PAGE, self.fragment(ip, crate::WIFI_PORT))
-    }
-
-    fn creds(&self) -> IceCreds {
-        IceCreds {
-            ufrag: hex(&self.fingerprint()[..4]),
-            pass: hex(self.token.as_bytes()),
+    pub fn link(&self, ip: Ipv4Addr) -> PageLink {
+        PageLink::Direct {
+            ip,
+            port: crate::WIFI_PORT,
+            fingerprint: base64url(&self.fingerprint),
         }
     }
 
@@ -267,7 +280,7 @@ impl Server {
     pub fn run(&self, shared: Arc<Shared>, port: u16) -> io::Result<()> {
         let socket = UdpSocket::bind(("0.0.0.0", port))?;
         let local = SocketAddr::from((self.ip, port));
-        let creds = self.creds();
+        let mut creds = Creds::new(&self.fingerprint, &shared);
         let mut clients: Vec<Client> = Vec::new();
         let mut rate_limiter = RateLimiter::new();
         let mut replay = ReplayGuard::new();
@@ -276,7 +289,7 @@ impl Server {
             clients.retain(|c| c.alive());
             let mut wake = Instant::now() + CHECK;
             for c in &mut clients {
-                wake = wake.min(c.drive(&socket, &shared, &self.token));
+                wake = wake.min(c.drive(&socket, &shared));
             }
             socket.set_read_timeout(Some(
                 wake.saturating_duration_since(Instant::now())
@@ -298,7 +311,8 @@ impl Server {
                         );
                         let known = clients.iter().position(|c| c.rtc.accepts(&input));
                         let index = known.or_else(|| {
-                            let (theirs, trans_id) = Self::verify_stun_request(&creds, data)?;
+                            let ice = creds.current(&shared);
+                            let (theirs, trans_id) = Self::verify_stun_request(ice, data)?;
                             if replay.reject(trans_id, now) {
                                 return None;
                             }
@@ -308,7 +322,7 @@ impl Server {
                             if !rate_limiter.allow(source.ip(), now) {
                                 return None;
                             }
-                            let rtc = self.accept(&creds, theirs, local)?;
+                            let rtc = self.accept(ice, theirs, local)?;
                             if !rtc.accepts(&input) {
                                 return None;
                             }
@@ -392,19 +406,20 @@ impl Client {
         }
     }
 
-    fn message(&mut self, binary: bool, data: &[u8], shared: &Arc<Shared>, token: &str) {
+    fn message(&mut self, binary: bool, data: &[u8], shared: &Arc<Shared>) {
         let Some(session) = &self.session else {
+            let pairing = shared.pairing();
             if !binary
                 && data
                     .strip_prefix(b"auth:")
-                    .is_some_and(|t| Token::verify(token.as_bytes(), t))
+                    .is_some_and(|t| Token::verify(pairing.token.as_bytes(), t))
             {
                 let link = if crate::iphone::Hotspot::is_hotspot(self.peer_ip) {
                     Link::Cable
                 } else {
                     Link::Wifi
                 };
-                self.session = Some(Session::new(shared.clone(), link));
+                self.session = Some(Session::new(shared.clone(), link, pairing.generation));
             } else {
                 self.rtc.disconnect();
             }
@@ -448,17 +463,20 @@ impl Client {
         }
     }
 
-    fn drive(&mut self, socket: &UdpSocket, shared: &Arc<Shared>, token: &str) -> Instant {
+    fn drive(&mut self, socket: &UdpSocket, shared: &Arc<Shared>) -> Instant {
         if self.checked.elapsed() >= CHECK {
             self.checked = Instant::now();
-            match self
-                .session
-                .as_mut()
-                .map(|s| if s.active() { Some(s.updates()) } else { None })
-            {
-                Some(Some(texts)) => texts.iter().for_each(|t| self.send(t)),
-                Some(None) if self.closing.is_none() => {
-                    self.send("replaced");
+            let state = self.session.as_mut().map(|s| match s.end() {
+                None => Ok(s.updates()),
+                Some(end) => Err(end),
+            });
+            match state {
+                Some(Ok(texts)) => texts.iter().for_each(|t| self.send(t)),
+                Some(Err(end)) if self.closing.is_none() => {
+                    if end == End::Unpaired {
+                        self.send(end.text());
+                    }
+                    self.send(End::Replaced.text());
                     self.closing = Some(Instant::now());
                 }
                 _ => {}
@@ -472,7 +490,7 @@ impl Client {
                 }
                 Ok(Output::Event(event)) => match event {
                     Event::ChannelOpen(id, _) => self.channel = Some(id),
-                    Event::ChannelData(d) => self.message(d.binary, &d.data, shared, token),
+                    Event::ChannelData(d) => self.message(d.binary, &d.data, shared),
                     Event::ChannelClose(_)
                     | Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                         self.rtc.disconnect();
@@ -495,6 +513,8 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
 
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
     struct TestEnv {
         server: Server,
         creds: IceCreds,
@@ -507,12 +527,8 @@ mod tests {
                 certificate: pair.cert.der().to_vec(),
                 private_key: pair.signing_key.serialize_der(),
             };
-            let server = Server::new(
-                cert,
-                Ipv4Addr::new(192, 0, 2, 10),
-                "0123456789abcdef0123456789abcdef".into(),
-            );
-            let creds = server.creds();
+            let server = Server::new(cert, Ipv4Addr::new(192, 0, 2, 10));
+            let creds = Creds::new(&server.fingerprint, &Shared::new(TOKEN.into(), None)).ice;
             Self { server, creds }
         }
 
@@ -628,6 +644,30 @@ mod tests {
     }
 
     #[test]
+    fn reset_pairing_refuses_old_stun_credentials() {
+        let env = TestEnv::new();
+        let shared = Shared::new(TOKEN.into(), None);
+        let mut creds = Creds::new(&env.server.fingerprint, &shared);
+        let username = format!("{}:remote1", creds.ice.ufrag);
+        let signed = |token: &str| {
+            env.build_stun(
+                &username,
+                Some(hex(token.as_bytes()).as_bytes()),
+                TransId::new(),
+            )
+        };
+        let verifies = |creds: &mut Creds, token: &str| {
+            Server::verify_stun_request(creds.current(&shared), &signed(token)).is_some()
+        };
+        assert!(verifies(&mut creds, TOKEN));
+
+        let new_token = "fedcba9876543210fedcba9876543210";
+        shared.replace_token(new_token.into());
+        assert!(!verifies(&mut creds, TOKEN));
+        assert!(verifies(&mut creds, new_token));
+    }
+
+    #[test]
     fn rate_limiter_per_ip() {
         let mut limiter = RateLimiter::new();
         let ip_a = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
@@ -724,7 +764,7 @@ mod tests {
         let shared = Arc::new(Shared::new("test-token-12345678".into(), None));
         let rtc = env.server.accept(&env.creds, "rem1", local).unwrap();
         let mut client = Client::new(rtc, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 20)));
-        client.message(false, b"auth:test-token-12345678", &shared, &shared.token);
+        client.message(false, b"auth:test-token-12345678", &shared);
         assert!(client.session.is_some());
 
         // Drain initial Reset pushed by Session::new.
@@ -733,19 +773,19 @@ mod tests {
             Some(crate::shared::Packet::Reset)
         ));
 
-        client.message(true, &[4, 99, 98, 97], &shared, &shared.token);
+        client.message(true, &[4, 99, 98, 97], &shared);
         assert_eq!(client.partial, vec![99, 98, 97]);
 
         // Unfragmented packet (type 0..=3) clears partial before handing to session.
-        client.message(true, &[0, 1, 2], &shared, &shared.token);
+        client.message(true, &[0, 1, 2], &shared);
         assert!(client.partial.is_empty());
         assert!(
             matches!(shared.take(Duration::ZERO), Some(crate::shared::Packet::Jpeg(d)) if d == vec![1, 2])
         );
 
         // Subsequent fragmented frame must not include stale bytes from before.
-        client.message(true, &[4, 0, 10], &shared, &shared.token);
-        client.message(true, &[5, 20, 30], &shared, &shared.token);
+        client.message(true, &[4, 0, 10], &shared);
+        client.message(true, &[5, 20, 30], &shared);
         assert!(client.partial.is_empty());
         assert!(
             matches!(shared.take(Duration::ZERO), Some(crate::shared::Packet::Jpeg(d)) if d == vec![10, 20, 30])
@@ -753,7 +793,7 @@ mod tests {
 
         // Overflow clears partial and disconnects the client.
         client.partial = vec![0u8; MAX_FRAME];
-        client.message(true, &[4, 1], &shared, &shared.token);
+        client.message(true, &[4, 1], &shared);
         assert!(client.partial.is_empty());
         assert!(!client.rtc.is_alive());
     }
@@ -791,7 +831,7 @@ mod tests {
                 env.server.accept(&env.creds, rem, local).unwrap(),
                 IpAddr::V4(Ipv4Addr::new(192, 0, 2, octet)),
             );
-            client.message(binary, payload, &shared, &shared.token);
+            client.message(binary, payload, &shared);
             assert_eq!(client.session.is_some(), want_ok, "{rem}");
             assert_eq!(client.rtc.is_alive(), want_ok, "{rem}");
         }
@@ -809,12 +849,18 @@ mod tests {
             certificate: pair.cert.der().to_vec(),
             private_key: pair.signing_key.serialize_der(),
         };
-        let server = Server::new(cert, ip, "0123456789abcdef0123456789abcdef".into());
+        let server = Server::new(cert, ip);
+        let shared = Arc::new(Shared::new(TOKEN.into(), None));
+        let link = PageLink::Direct {
+            ip,
+            port: 18443,
+            fingerprint: base64url(&server.fingerprint),
+        };
+        let fragment = link.url(TOKEN);
         println!(
             "ADDRESS http://localhost:18080/#{}",
-            server.fragment(ip, 18443)
+            fragment.split_once('#').unwrap().1
         );
-        let shared = Arc::new(Shared::new("test".into(), None));
         if std::env::var_os("AKUKU_1080").is_some() {
             shared.set_size((1920, 1080));
         }
