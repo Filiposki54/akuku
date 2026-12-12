@@ -29,6 +29,8 @@
      "checks": ["e2e/mic", "e2e/contract/mic-warning-keeps-live", "cargo/src/audio.rs::create_private_dir_uses_0700_and_unique_paths"]},
     {"id": "phone.dim", "what": "Dim blacks out the phone screen while the camera stays live",
      "checks": ["e2e/dim"]},
+    {"id": "phone.pause", "what": "Pause hides the picture behind the Akuku tile in the virtual camera and in the window, without dropping the phone, and one tap brings it back",
+     "checks": ["e2e/pause", "e2e/layout/paused-360", "e2e/layout/paused-412", "cargo/src/server.rs::pause_text_reaches_the_computer_and_is_echoed", "cargo/src/output.rs::cover_draws_the_tile_in_the_middle", "cargo/src/output.rs::cover_keeps_the_idle_slate_in_the_corners", "cargo/src/output.rs::cover_fits_every_size_without_panicking"]},
     {"id": "phone.h264", "what": "H.264 from the phone, back after a camera restart instead of staying on JPEG", "bugs": ["#4", "#9"],
      "checks": ["e2e/contract/h264-after-restart", "cargo/src/output.rs::jpeg_decoder_keeps_frames_within_max_frame_dim"]},
     {"id": "usb.60fps-4k-rules", "what": "60 fps and 4K buttons only when the USB phone or iPhone cable offers them; 60 fps mode locks the quality", "bugs": ["#2", "#7", "#34"],

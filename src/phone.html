@@ -76,10 +76,15 @@ body:not([data-state=ok]):has(#notice button:not([hidden])) #bar{padding:0;heigh
   background-color:var(--yellow);background-image:radial-gradient(circle,var(--tile-dot) 3px,transparent 3.5px);background-size:16px 12px}
 body:not([data-state=ok]):has(#notice button:not([hidden])) #bar .ctl{display:none}
 .ctl{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:76px;color:var(--muted);font-size:14px}
+/* Five controls no longer hold 76 px each on a 360 px phone, so in a portrait bar they share it. */
+@media (orientation:portrait){#bar .ctl{min-width:0;flex:1 1 0}}
 .ctl .ico{width:60px;height:60px;border-radius:50%;display:grid;place-items:center;background:var(--button);color:var(--text)}
 #mic .off,#mic[aria-pressed=false] .on{display:none}
 #mic[aria-pressed=false] .off{display:block}
 #mic[aria-pressed=false] .ico{background:var(--alert);color:var(--on-alert)}
+#pause .off,#pause[aria-pressed=false] .on{display:none}
+#pause[aria-pressed=false] .off{display:block}
+#pause[aria-pressed=true] .ico{background:var(--yellow);color:var(--ink)}
 
 @media (orientation:landscape){
   #app{grid-template:"tile bar" 1fr/1fr auto;padding:8px max(8px,env(safe-area-inset-right)) 8px max(8px,env(safe-area-inset-left))}
@@ -120,6 +125,8 @@ body[data-state=ok] #pills{display:flex}
 #brandPill .jp{font-family:var(--font-mark);font-size:15px;font-weight:400;letter-spacing:.04em}
 #livePill{background:var(--live);color:var(--white)}
 #livePill .livedot{width:8px;height:8px;border-radius:50%;background:var(--white)}
+body[data-paused=true] #livePill{background:var(--yellow);color:var(--ink)}
+body[data-paused=true] #livePill .livedot{background:var(--ink)}
 body[data-state=ok] .chip{background:var(--ink);color:var(--white)}
 /* Under the pills: they are 33 px tall, so 40 px leaves a gap. Grow both together. */
 body[data-state=ok] #stats{top:calc(max(12px,env(safe-area-inset-top)) + 40px);left:max(12px,env(safe-area-inset-left));right:auto;padding:8px 13px;font-family:ui-monospace,"DM Mono",monospace;font-size:12px;font-weight:400;letter-spacing:.02em}
@@ -179,7 +186,7 @@ button:disabled{opacity:.38;cursor:default}
   </header>
   <main id="tile">
     <video autoplay muted playsinline></video>
-    <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 7.5A9 9 0 1 0 19.1 7.5Q12 11 4.9 7.5Z"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span>LIVE</span></div>
+    <div id="pills"><span id="brandPill" class="pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 7.5A9 9 0 1 0 19.1 7.5Q12 11 4.9 7.5Z"/></svg><span class="jp">アクク</span></span><span id="livePill" class="pill"><span class="livedot"></span><span id="livePillText">LIVE</span></span></div>
     <span id="stats" class="chip"></span>
     <span id="lensChip" class="chip"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg><span id="lensName">Main</span></span>
     <div id="fastInfo" class="card" hidden>
@@ -208,6 +215,10 @@ button:disabled{opacity:.38;cursor:default}
     </span><span id="micLabel">Mic</span></button>
     <button id="lensBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg></span>Lens</button>
     <button id="dimBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg></span>Dim</button>
+    <button id="pause" class="ctl" aria-pressed="false"><span class="ico">
+      <svg class="on" width="24" height="24" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>
+      <svg class="off" width="24" height="24" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>
+    </span><span id="pauseLabel">Pause</span></button>
     <button id="settingsBtn" class="ctl"><span class="ico"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>Settings</button>
   </nav>
 </div>
@@ -258,6 +269,7 @@ let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generati
 let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
 let cable = false, cableSixty = false;
 let rot = 0, flip = 'n';
+let paused = false;
 let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0, encoderErrors = 0;
 let jpegOnly = !('VideoEncoder' in window) || !('VideoFrame' in window);
 const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: false, uhd: false, label: 'Main'},
@@ -621,6 +633,14 @@ function stopMic() {
   micStream = micCtx = micNode = null;
 }
 
+function setPaused(on) {
+  paused = on;
+  $('#pause').setAttribute('aria-pressed', String(on));
+  $('#pauseLabel').textContent = on ? 'Resume' : 'Pause';
+  $('#livePillText').textContent = on ? 'PAUSED' : 'LIVE';
+  document.body.dataset.paused = String(on);
+}
+
 function updateMic() {
   $('#mic').setAttribute('aria-pressed', micWanted);
   $('#micLabel').textContent = micWanted ? 'Mic on' : 'Mic off';
@@ -908,6 +928,7 @@ function connect() {
       sock.close();
       stopCamera();
       stopMic();
+      setPaused(false);
       DirectSocket.broken = true;
       fast = 'unknown';
       direct = null;
@@ -931,6 +952,7 @@ function connect() {
       return;
     }
     if (data.startsWith('fps:')) { computerFps = +data.slice(4); return; }
+    if (data.startsWith('paused:')) return setPaused(data === 'paused:1');
     if (data.startsWith('size:')) return onSize(data.slice(5));
     if (data.startsWith('orient:')) return onOrient(data.slice(7));
     if (data.startsWith('lenses:')) return onLenses(data.slice(7));
@@ -1029,6 +1051,7 @@ class Forget {
     sock?.close();
     stopCamera();
     stopMic();
+    setPaused(false);
     wakeLock?.release().catch(() => {});
     fast = 'unknown';
     direct = null;
@@ -1090,6 +1113,7 @@ $('#mic').onclick = () => {
   syncMic();
 };
 $('#dimBtn').onclick = () => { $('#dim').hidden = false; };
+$('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1'));
 $('#dim').onclick = () => { $('#dim').hidden = true; };
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && token) keepAwake();

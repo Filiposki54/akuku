@@ -74,11 +74,11 @@ impl Qr {
 
 /// The window icon: the brand icon as straight RGBA from `scripts/brand-icons.sh`, so the app
 /// carries no PNG decoder. Wayland ignores window icons and reads the `.desktop` file instead.
-struct AppIcon;
+pub(crate) struct AppIcon;
 
 impl AppIcon {
-    const SIDE: u32 = 64;
-    const RGBA: &'static [u8] = include_bytes!("../assets/brand/icon-64.rgba");
+    pub(crate) const SIDE: u32 = 64;
+    pub(crate) const RGBA: &'static [u8] = include_bytes!("../assets/brand/icon-64.rgba");
 
     fn window() -> Icon {
         Icon::from_rgba(Self::RGBA.to_vec(), Self::SIDE, Self::SIDE)
@@ -1381,6 +1381,10 @@ impl Live {
     /// The window with the picture in it: the cached chrome, the picture fitted into the preview
     /// area, then the two pills. The chrome is kept between frames, because rasterising the
     /// sidebar costs far more than copying it.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the chrome, the picture and the pills each come from a different place"
+    )]
     fn draw(
         &self,
         c: &mut Canvas,
@@ -1389,6 +1393,7 @@ impl Live {
         frame: &Frame,
         chrome: &mut Option<Chrome>,
         technical: &str,
+        paused: bool,
     ) {
         let key = Chrome::key(shell, scale, self);
         if chrome.as_ref().is_none_or(|cached| !cached.matches(&key)) {
@@ -1407,7 +1412,7 @@ impl Live {
             c.h,
             &preview,
         );
-        Pills::draw(c, &preview, scale, technical, 1.0);
+        Pills::draw(c, &preview, scale, technical, paused, 1.0);
     }
 
     /// Everything the sidebar shows, so the cache can tell when it went stale.
@@ -1526,7 +1531,7 @@ impl Chrome {
 struct Pills;
 
 impl Pills {
-    fn draw(c: &mut Canvas, area: &Rect, scale: f32, technical: &str, alpha: f32) {
+    fn draw(c: &mut Canvas, area: &Rect, scale: f32, technical: &str, paused: bool, alpha: f32) {
         if alpha <= 0.0 {
             return;
         }
@@ -1536,17 +1541,22 @@ impl Pills {
         let (x, y) = (area.x + edge, area.y + edge);
         let size = 12.0 * scale;
         let tracking = 0.16 * size;
-        let width = 2.0 * pad + 2.0 * dot + gap + Font::ExtraBold.measure(size, tracking, "LIVE");
+        let (label, fill, ink) = if paused {
+            ("PAUSED", YELLOW, INK)
+        } else {
+            ("LIVE", RED, WHITE)
+        };
+        let width = 2.0 * pad + 2.0 * dot + gap + Font::ExtraBold.measure(size, tracking, label);
         let mid = y + height / 2.0;
-        c.round_rect(x, y, width, height, height / 2.0, (RED, alpha));
-        c.circle(x + pad + dot, mid, dot, (WHITE, alpha));
+        c.round_rect(x, y, width, height, height / 2.0, (fill, alpha));
+        c.circle(x + pad + dot, mid, dot, (ink, alpha));
         c.text_spaced(
             &fonts.extra_bold,
             size,
             x + pad + 2.0 * dot + gap,
             mid + size * 0.36,
-            (WHITE, alpha),
-            "LIVE",
+            (ink, alpha),
+            label,
             tracking,
         );
 
@@ -1612,9 +1622,9 @@ impl App {
         Qr::sync(&mut self.iphone, iphone);
     }
 
-    /// Tells the tray when the camera starts or stops, so its icon gains or loses the live dot.
+    /// Tells the tray when the picture starts or stops going out, so its live dot follows.
     fn sync_tray(&mut self) {
-        let live = self.shared.frame().is_some();
+        let live = self.shared.frame().is_some() && !self.shared.paused();
         if live != self.live {
             self.live = live;
             if let Some(tray) = &self.tray {
@@ -1727,6 +1737,9 @@ impl App {
             },
         };
         if live {
+            if s.paused() {
+                title += " · paused";
+            }
             title += &format!(" · {} fps", s.fps());
             if let Some(info) = s.camera() {
                 title += &format!(" · {info}");
@@ -1904,6 +1917,7 @@ impl App {
 
     fn draw(&mut self) {
         let frame = self.shared.frame();
+        let paused = self.shared.paused();
         let idle = frame.is_none().then(|| self.idle());
         let banner = self.shared.update().map(|v| UpdateCheck::banner(&v));
         let live = frame.is_some().then(|| self.live());
@@ -1950,11 +1964,26 @@ impl App {
                 let fade = 1.0
                     - (self.activity.elapsed().as_secs_f32() - OVERLAY_TIME.as_secs_f32())
                         / OVERLAY_FADE;
-                Pills::draw(&mut canvas, &whole, scale, technical, fade.clamp(0.0, 1.0));
+                Pills::draw(
+                    &mut canvas,
+                    &whole,
+                    scale,
+                    technical,
+                    paused,
+                    fade.clamp(0.0, 1.0),
+                );
             }
             (Some(f), Some(live), Some(technical)) => {
                 self.overlay_key.clear();
-                live.draw(&mut canvas, scale, &shell, f, &mut self.chrome, technical);
+                live.draw(
+                    &mut canvas,
+                    scale,
+                    &shell,
+                    f,
+                    &mut self.chrome,
+                    technical,
+                    paused,
+                );
             }
             _ => {
                 self.overlay_key.clear();
@@ -2312,6 +2341,7 @@ mod tests {
                     &Rect::new(0.0, 0.0, w as f32, h as f32),
                     1.0,
                     &technical,
+                    false,
                     1.0,
                 );
             } else {
@@ -2327,6 +2357,7 @@ mod tests {
                     &frame,
                     &mut app.chrome,
                     &technical,
+                    false,
                 );
             }
             save(name, &buf, w, h);
