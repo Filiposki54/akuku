@@ -28,6 +28,8 @@
      "checks": ["e2e/orient", "cargo/src/output.rs::orientation_maps_every_pixel_of_planar_frames", "cargo/src/server.rs::orient_message_sets_and_echoes", "cargo/src/shared.rs::orientation_parses_and_encodes_the_wire_format", "cargo/src/setup.rs::orient_roundtrips_through_a_given_state_dir"]},
     {"id": "phone.mic", "what": "Mic on/off; a microphone note never hides that video is live", "bugs": ["#3", "#8"],
      "checks": ["e2e/mic", "e2e/contract/mic-warning-keeps-live", "cargo/src/audio.rs::create_private_dir_uses_0700_and_unique_paths"]},
+    {"id": "phone.framing", "what": "Grid over the camera preview and device-dependent camera controls", "checks": ["e2e/framing"]},
+    {"id": "phone.profiles", "what": "Wi-Fi quality profiles", "checks": ["e2e/profiles"]},
     {"id": "phone.dim", "what": "Dim blacks out the phone screen while the camera stays live",
      "checks": ["e2e/dim"]},
     {"id": "phone.pause", "what": "Pause hides the picture behind the Akuku tile in the virtual camera and in the window, without dropping the phone, and one tap brings it back",
