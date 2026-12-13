@@ -182,6 +182,8 @@ no-token-silent ;; no-token ;; if (!token) { ==> if (false) {
 dead-1080p ;; quality ;; $('#r1080').onclick = () => profile(false, true); ==> $('#r1080').onclick = () => {};
 dead-lens ;; lens-switch ;; if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id); ==> ;
 dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
+no-adjust ;; desktop-controls ;; return desktopControls(data); ==> return;
+no-controls ;; cargo:controls_follow_active_phone ;; src/server.rs: out.extend(shared.take_commands(self.id)); ==> let _ = shared.take_commands(self.id);
 no-grid ;; framing ;; grid.hidden = !$('#thirds').checked ==> grid.hidden = true
 dead-auto ;; profiles ;; $('#auto').onclick = () => profile(true, true); ==> $('#auto').onclick = () => {};
 dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};

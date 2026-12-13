@@ -230,6 +230,8 @@ struct State {
     usb: UsbState,
     usb_serial: Option<String>,
     camera: Option<String>,
+    controls: String,
+    commands: Vec<String>,
     #[cfg(any(target_os = "linux", windows))]
     device: Option<String>,
     fast_wanted: bool,
@@ -259,6 +261,8 @@ impl Default for State {
             usb: UsbState::Absent,
             usb_serial: None,
             camera: None,
+            controls: String::new(),
+            commands: Vec::new(),
             #[cfg(any(target_os = "linux", windows))]
             device: None,
             fast_wanted: false,
@@ -328,6 +332,8 @@ impl Shared {
         let was_paused = {
             let mut s = self.state.lock().unwrap();
             s.active.clear();
+            s.controls.clear();
+            s.commands.clear();
             std::mem::replace(&mut s.paused, false)
         };
         if was_paused {
@@ -355,7 +361,10 @@ impl Shared {
     }
 
     pub fn connect(&self, link: Link) -> u64 {
-        self.state.lock().unwrap().active.connect(link)
+        let mut s = self.state.lock().unwrap();
+        s.controls.clear();
+        s.commands.clear();
+        s.active.connect(link)
     }
 
     pub fn is_active(&self, id: u64) -> bool {
@@ -366,6 +375,8 @@ impl Shared {
         let was_paused = {
             let mut s = self.state.lock().unwrap();
             if s.active.disconnect(id) {
+                s.controls.clear();
+                s.commands.clear();
                 let was = s.paused;
                 if was {
                     s.fast_wanted = false;
@@ -568,6 +579,37 @@ impl Shared {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub fn take_relaunch(&self) -> Option<PathBuf> {
         self.state.lock().unwrap().relaunch.take()
+    }
+
+    pub fn set_controls(&self, id: u64, controls: &str) {
+        let mut s = self.state.lock().unwrap();
+        if s.active.is_active(id)
+            && controls.len() <= 512
+            && !controls.chars().any(char::is_control)
+        {
+            controls.clone_into(&mut s.controls);
+        }
+    }
+
+    pub fn controls(&self) -> (u64, String) {
+        let s = self.state.lock().unwrap();
+        (s.active.id, s.controls.clone())
+    }
+
+    pub fn adjust(&self, id: u64, command: String) {
+        let mut s = self.state.lock().unwrap();
+        if s.active.is_active(id) && !s.controls.is_empty() && s.commands.len() < 16 {
+            s.commands.push(command);
+        }
+    }
+
+    pub fn take_commands(&self, id: u64) -> Vec<String> {
+        let mut s = self.state.lock().unwrap();
+        if s.active.is_active(id) {
+            std::mem::take(&mut s.commands)
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn set_camera(&self, info: Option<String>) {

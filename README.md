@@ -42,7 +42,12 @@ Which video apps see the Akuku camera, and what to do when one does not:
 
 ## Desktop preview
 
-While streaming, press **D** to hide or show details, **F** or **F11** for full screen,
+While streaming in a wide window, click **Camera** or press **D**. **Stream** lets you
+switch lenses, change quality, pause the picture and mute the microphone. Turn the
+microphone on from the phone. **Image** has rotation, flip and the adjustments your
+phone supports, such as zoom and exposure. **Info** shows connection and camera details.
+
+Press **F** or **F11** for full screen,
 and **M** outside full screen to toggle a small, pinned preview. Some window managers,
 especially tiling Wayland compositors, choose their own size and stacking order.
 Move the pointer to bring the frame rate back.

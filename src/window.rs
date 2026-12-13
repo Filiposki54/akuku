@@ -260,7 +260,11 @@ struct App {
     visible: bool,
     placement: Placement,
     normal_size: Option<PhysicalSize<u32>>,
-    details: bool,
+    panel_open: bool,
+    tab: CameraTab,
+    camera_pressed: Option<CameraAction>,
+    camera_hover: Option<CameraAction>,
+    camera_visible: bool,
     qr: Option<(String, Qr)>,
     iphone: Option<(String, Qr)>,
     title: String,
@@ -1734,9 +1738,38 @@ impl Technical {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CameraTab {
+    Stream,
+    Image,
+    Info,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum CameraAction {
+    Toggle,
+    Tab(CameraTab),
+    Adjust(u64, String),
+}
+
+#[derive(Default)]
+struct Buttons(Vec<(Rect, CameraAction)>);
+
+impl Buttons {
+    fn hit(&self, x: f32, y: f32) -> Option<CameraAction> {
+        self.0
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, action)| action.clone())
+    }
+}
+
 /// What the sidebar says while the picture is coming through.
 struct Live {
-    details: bool,
+    panel_open: bool,
+    tab: CameraTab,
+    controls: (u64, String),
+    hover: Option<CameraAction>,
     ready: bool,
     connection: String,
     colors: Palette,
@@ -1747,7 +1780,7 @@ struct Live {
 impl Live {
     const FOOT: f32 = 54.0;
 
-    fn footer(&self, c: &mut Canvas, s: f32) {
+    fn footer(&self, c: &mut Canvas, s: f32, buttons: &mut Buttons) {
         let f = draw::fonts();
         let y = c.h as f32 - Self::FOOT * s;
         let color = if self.ready {
@@ -1766,19 +1799,303 @@ impl Live {
             (color, 1.0),
             self.headline,
         );
-        let size = 13.0 * s;
+        let right = c.w as f32 - x;
+        let hint = "M mini   F full screen";
+        let size = 12.0 * s;
         c.text(
             &f.mono,
             size,
-            c.w as f32 - x - draw::measure(&f.mono, size, Self::HINT),
-            y + 32.0 * s,
+            right - 158.0 * s - draw::measure(&f.mono, size, hint),
+            y + 31.0 * s,
             (self.colors.soft, 1.0),
-            Self::HINT,
+            hint,
+        );
+        self.button(
+            c,
+            buttons,
+            Rect::new(right - 138.0 * s, y + 9.0 * s, 138.0 * s, 36.0 * s),
+            "Camera",
+            CameraAction::Toggle,
+            true,
         );
     }
 
+    fn button(
+        &self,
+        c: &mut Canvas,
+        buttons: &mut Buttons,
+        r: Rect,
+        label: &str,
+        action: CameraAction,
+        selected: bool,
+    ) {
+        let ink = self.colors.panel_text.title;
+        let hover = self.hover.as_ref() == Some(&action);
+        let grouped = matches!(action, CameraAction::Tab(_) | CameraAction::Toggle)
+            || matches!(label, "<" | ">");
+        let (bg, fg) = if selected {
+            ((self.colors.accent, if hover { 0.87 } else { 1.0 }), INK)
+        } else {
+            (
+                (
+                    ink,
+                    if hover {
+                        0.14
+                    } else if grouped {
+                        0.0
+                    } else {
+                        0.07
+                    },
+                ),
+                ink,
+            )
+        };
+        c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.26, bg);
+        let font = &draw::fonts().bold;
+        let size = r.h
+            * if matches!(label, "<" | ">") {
+                0.62
+            } else {
+                0.4
+            };
+        let mut center = r.x + r.w / 2.0;
+        if action == CameraAction::Toggle {
+            let unit = r.h / 32.0;
+            let x = r.right() - 30.0 * unit;
+            c.round_rect(
+                x,
+                r.y + 5.0 * unit,
+                22.0 * unit,
+                22.0 * unit,
+                5.0 * unit,
+                (fg, 0.12),
+            );
+            c.text(
+                font,
+                12.0 * unit,
+                x + 6.5 * unit,
+                r.y + 20.0 * unit,
+                (fg, 1.0),
+                "D",
+            );
+            center -= 13.0 * unit;
+            if !self.panel_open {
+                Self::sliders(c, r.x + 12.0 * unit, r.y + 8.0 * unit, 0.72 * unit, fg);
+                center += 10.0 * unit;
+            }
+        }
+        c.text(
+            font,
+            size,
+            center - draw::measure(font, size, label) * 0.5,
+            r.y + r.h * 0.5 + size * 0.34,
+            (fg, 1.0),
+            label,
+        );
+        buttons.0.push((r, action));
+    }
+
+    fn sliders(c: &mut Canvas, x: f32, y: f32, s: f32, ink: u32) {
+        for (dx, dy) in [(7.0, 5.0), (15.0, 16.0)] {
+            c.round_rect(x + s, y + (dy - 1.0) * s, 20.0 * s, 2.0 * s, s, (ink, 1.0));
+            c.circle(x + dx * s, y + dy * s, 3.5 * s, (ink, 1.0));
+        }
+    }
+
+    fn controls(&self, c: &mut Canvas, panel: &Rect, scale: f32, buttons: &mut Buttons) {
+        let f = draw::fonts();
+        let ink = self.colors.panel_text.title;
+        let (x, y, w) = (panel.x, panel.y, panel.w);
+        let s = scale.min(panel.h / 350.0);
+        Self::sliders(c, x, y + 5.0 * s, s, ink);
+        c.text(
+            &f.extra_bold,
+            24.0 * s,
+            x + 34.0 * s,
+            y + 24.0 * s,
+            (ink, 1.0),
+            "Camera",
+        );
+        self.button(
+            c,
+            buttons,
+            Rect::new(x + w - 78.0 * s, y, 78.0 * s, 32.0 * s),
+            "Close",
+            CameraAction::Toggle,
+            false,
+        );
+        c.round_rect(x, y + 48.0 * s, w, 40.0 * s, 11.0 * s, (ink, 0.07));
+        for (i, (tab, label)) in [
+            (CameraTab::Stream, "Stream"),
+            (CameraTab::Image, "Image"),
+            (CameraTab::Info, "Info"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.button(
+                c,
+                buttons,
+                Rect::new(
+                    x + 3.0 * s + i as f32 * (w - 6.0 * s) / 3.0,
+                    y + 51.0 * s,
+                    (w - 6.0 * s) / 3.0,
+                    34.0 * s,
+                ),
+                label,
+                CameraAction::Tab(tab),
+                self.tab == tab,
+            );
+        }
+        let top = y + 100.0 * s;
+        if self.tab == CameraTab::Info {
+            self.sidebar(c, &Rect::new(x, top, w, panel.bottom() - top), scale);
+            return;
+        }
+        if self.controls.1.is_empty() {
+            c.text(
+                &f.bold,
+                14.0 * s,
+                x,
+                top + 22.0 * s,
+                (ink, 1.0),
+                "Reload the camera page on your phone.",
+            );
+            return;
+        }
+        let rows: &[(&str, &str)] = match self.tab {
+            CameraTab::Stream => &[
+                ("lens", "Lens"),
+                ("size", "Quality"),
+                ("rate", "Frame rate"),
+                ("pause", "Picture"),
+                ("mic", "Microphone"),
+            ],
+            _ => &[
+                ("rotate", "Rotation"),
+                ("flip", "Flip"),
+                ("zoom", "Zoom"),
+                ("exposureCompensation", "Exposure"),
+                ("brightness", "Brightness"),
+                ("focusMode", "Focus"),
+                ("exposureMode", "Metering"),
+            ],
+        };
+        let mut y = top;
+        let visible = rows
+            .iter()
+            .filter(|(key, _)| {
+                self.controls
+                    .1
+                    .split(';')
+                    .any(|entry| entry.starts_with(key))
+            })
+            .count()
+            .max(1);
+        let height = ((panel.bottom() - top) / visible as f32).min(60.0 * scale);
+        for &(key, label) in rows {
+            let Some(entry) = self
+                .controls
+                .1
+                .split(';')
+                .find_map(|part| part.strip_prefix(key).filter(|v| v.starts_with(['=', '~'])))
+            else {
+                continue;
+            };
+            let editable = entry.starts_with('=');
+            let value = &entry[1..];
+            let mid = y + height * 0.5;
+            let unit = (height * 0.8).min(35.0 * scale);
+            let size = (unit * 0.46).min(14.0 * scale);
+            if y > top {
+                c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
+            }
+            c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), label);
+            let right = x + w;
+            let single = matches!(key, "pause" | "mic");
+            if editable {
+                if single {
+                    if value != "Paused" {
+                        c.circle(
+                            right - 163.0 * scale,
+                            mid,
+                            size * 0.24,
+                            (self.colors.ready, 1.0),
+                        );
+                    }
+                    let action = if key == "mic" {
+                        "Mute"
+                    } else if value == "Live" {
+                        "Pause"
+                    } else {
+                        "Resume"
+                    };
+                    self.button(
+                        c,
+                        buttons,
+                        Rect::new(right - 90.0 * scale, mid - unit / 2.0, 90.0 * scale, unit),
+                        action,
+                        CameraAction::Adjust(self.controls.0, format!("adjust:{key}:+")),
+                        false,
+                    );
+                } else {
+                    c.round_rect(
+                        right - 174.0 * scale,
+                        mid - unit / 2.0,
+                        174.0 * scale,
+                        unit,
+                        unit * 0.28,
+                        (ink, 0.07),
+                    );
+                    for (left, dir, symbol) in
+                        [(right - 174.0 * scale, "-", "<"), (right - unit, "+", ">")]
+                    {
+                        self.button(
+                            c,
+                            buttons,
+                            Rect::new(left, mid - unit / 2.0, unit, unit),
+                            symbol,
+                            CameraAction::Adjust(self.controls.0, format!("adjust:{key}:{dir}")),
+                            false,
+                        );
+                    }
+                }
+            }
+            let center = if editable && single {
+                right - 135.0 * scale
+            } else {
+                right - 87.0 * scale
+            };
+            let text = if key == "mic" && !editable {
+                "Off · enable on phone"
+            } else {
+                value
+            };
+            let max = if !editable {
+                170.0
+            } else if single {
+                72.0
+            } else {
+                100.0
+            };
+            let text = draw::ellipsize(&f.bold, size, text, max * scale);
+            c.text(
+                &f.bold,
+                size,
+                center - draw::measure(&f.bold, size, &text) / 2.0,
+                mid + size * 0.34,
+                if editable {
+                    (ink, 1.0)
+                } else {
+                    self.colors.panel_text.muted
+                },
+                &text,
+            );
+            y += height;
+        }
+    }
+
     const BAA: &'static str = "ばあ!";
-    const HINT: &'static str = "M mini · D details · F full screen";
 
     /// The window with the picture in it: the cached chrome, the picture fitted into the preview
     /// area, then the two pills. The chrome is kept between frames, because rasterising the
@@ -1807,7 +2124,7 @@ impl Live {
         if let Some(cached) = chrome.as_ref() {
             c.buf.copy_from_slice(&cached.pixels);
         }
-        let preview = if self.details {
+        let preview = if self.panel_open {
             shell.preview()
         } else {
             Rect::new(
@@ -1831,7 +2148,10 @@ impl Live {
 
     /// Everything the sidebar shows, so the cache can tell when it went stale.
     fn key(&self) -> String {
-        let mut key = format!("{} {} {}", self.details, self.ready, self.headline);
+        let mut key = format!(
+            "{} {} {} {:?} {:?} {:?}",
+            self.panel_open, self.ready, self.headline, self.tab, self.controls, self.hover
+        );
         for (label, value) in &self.rows {
             key.push('\u{1}');
             key.push_str(label);
@@ -1841,23 +2161,9 @@ impl Live {
         key
     }
 
-    /// ばあ!, the headline, a row per fact, and the keyboard hint at the foot. A window too short
-    /// for all of it first drops the hint, then shrinks what is left.
     fn sidebar(&self, c: &mut Canvas, panel: &Rect, scale: f32) {
-        let mut hint = Board::new(scale, panel.w, self.colors.panel_text);
-        hint.text(
-            Font::Regular,
-            11.5 * scale,
-            hint.muted(),
-            Align::Left,
-            0.0,
-            Live::HINT,
-        );
         let top = self.board(scale, panel.w);
-        if top.height() + hint.height() <= panel.h {
-            top.draw(c, panel.x, panel.y);
-            hint.draw(c, panel.x, panel.bottom() - hint.height());
-        } else if top.height() <= panel.h {
+        if top.height() <= panel.h {
             top.draw(c, panel.x, panel.y);
         } else {
             // Rounding makes the height not quite proportional, so measure the fitted size too.
@@ -1911,6 +2217,7 @@ impl Live {
 /// sits on. It only changes with the window size or the sidebar text, so it is rasterised once
 /// and copied into every frame.
 struct Chrome {
+    buttons: Buttons,
     colors: Palette,
     key: String,
     pixels: Vec<u32>,
@@ -1929,14 +2236,16 @@ impl Chrome {
             w,
             h,
         };
-        if live.details {
+        let mut buttons = Buttons::default();
+        if live.panel_open {
             shell.draw(&mut canvas, live.colors, &live.connection);
-            live.sidebar(&mut canvas, &shell.panel(), scale);
+            live.controls(&mut canvas, &shell.panel(), scale, &mut buttons);
         } else {
             shell.header(&mut canvas, live.colors, &live.connection);
-            live.footer(&mut canvas, scale);
+            live.footer(&mut canvas, scale, &mut buttons);
         }
         Chrome {
+            buttons,
             colors: live.colors,
             key: key.to_string(),
             pixels,
@@ -2065,7 +2374,11 @@ impl App {
             visible: true,
             placement: Placement::default(),
             normal_size: None,
-            details: false,
+            panel_open: false,
+            tab: CameraTab::Stream,
+            camera_pressed: None,
+            camera_hover: None,
+            camera_visible: false,
             qr,
             iphone: None,
             title: String::new(),
@@ -2446,7 +2759,10 @@ impl App {
         };
         rows.push(("System camera", camera.unwrap_or_else(|| missing.into())));
         Live {
-            details: self.details,
+            panel_open: self.panel_open,
+            controls: s.controls(),
+            tab: self.tab,
+            hover: self.camera_hover.clone(),
             connection,
             ready,
             rows,
@@ -2496,7 +2812,7 @@ impl App {
         let frame = self.shared.frame();
         let paused = self.shared.paused();
         if frame.is_none() {
-            self.details = false;
+            self.panel_open = false;
             if self.normal_size.is_some() {
                 self.mini();
             }
@@ -2532,6 +2848,7 @@ impl App {
         };
         let shell = Shell::new(dw as f32, dh as f32, scale);
         let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
+        self.camera_visible = false;
         let next_banner = match (&frame, &live, &technical) {
             // Full screen, or a window too narrow for a sidebar: the picture takes everything it
             // can and the pills fade away once the mouse and the keys rest.
@@ -2568,6 +2885,7 @@ impl App {
             }
             (Some(f), Some(live), Some(technical)) => {
                 self.overlay_active = false;
+                self.camera_visible = true;
                 live.draw(
                     &mut canvas,
                     scale,
@@ -2594,12 +2912,22 @@ impl App {
         self.sync_banner_cursor();
     }
 
+    fn camera_hit(&self) -> Option<CameraAction> {
+        let (x, y) = self.cursor?;
+        if !self.camera_visible {
+            return None;
+        }
+        self.chrome.as_ref()?.buttons.hit(x, y)
+    }
+
     fn sync_banner_cursor(&mut self) {
+        let camera = self.camera_hit();
         let hit = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
-        if hit != self.banner_hover {
+        if hit != self.banner_hover || camera != self.camera_hover {
+            self.camera_hover = camera;
             self.banner_hover = hit;
             if let Some((window, _)) = &self.window {
-                window.set_cursor(if hit.is_some() {
+                window.set_cursor(if hit.is_some() || self.camera_hover.is_some() {
                     CursorIcon::Pointer
                 } else {
                     CursorIcon::Default
@@ -2918,6 +3246,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = None;
+                self.camera_pressed = None;
                 self.banner_pressed = None;
                 self.sync_banner_cursor();
             }
@@ -2927,9 +3256,22 @@ impl ApplicationHandler<UserEvent> for App {
                 ..
             } => match state {
                 ElementState::Pressed => {
+                    self.camera_pressed = self.camera_hit();
                     self.banner_pressed = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
                 }
                 ElementState::Released => {
+                    if let Some(action) = self
+                        .camera_pressed
+                        .take()
+                        .filter(|a| Some(a) == self.camera_hit().as_ref())
+                    {
+                        match action {
+                            CameraAction::Toggle => self.panel_open = !self.panel_open,
+                            CameraAction::Tab(tab) => self.tab = tab,
+                            CameraAction::Adjust(id, command) => self.shared.adjust(id, command),
+                        }
+                        self.refresh();
+                    }
                     let pressed = self.banner_pressed.take();
                     let released = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
                     if pressed.is_some() && pressed == released {
@@ -2971,7 +3313,7 @@ impl ApplicationHandler<UserEvent> for App {
                                     && size.height >= Shell::MIN_LIVE_HEIGHT
                             }) =>
                     {
-                        self.details = !self.details
+                        self.panel_open = !self.panel_open
                     }
                     _ => {}
                 }
