@@ -1985,6 +1985,7 @@ impl Live {
                 continue;
             };
             let editable = entry.starts_with('=');
+            let focus = editable && key == "focusMode";
             let value = &entry[1..];
             let mid = y + height * 0.5;
             let unit = (height * 0.8).min(35.0 * scale);
@@ -2020,6 +2021,16 @@ impl Live {
                         CameraAction::Adjust(self.controls.0, format!("adjust:{key}:+")),
                         false,
                     );
+                } else if focus {
+                    // One switch, not two arrows: the page treats both directions of
+                    // `adjust:focusMode` as the same toggle, so only `+` is sent.
+                    self.focus_switch(
+                        c,
+                        Rect::new(right - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit),
+                        value,
+                        CameraAction::Adjust(self.controls.0, format!("adjust:{key}:+")),
+                        buttons,
+                    );
                 } else {
                     c.round_rect(
                         right - 174.0 * scale,
@@ -2043,38 +2054,99 @@ impl Live {
                     }
                 }
             }
-            let center = if editable && single {
-                right - 135.0 * scale
-            } else {
-                right - 87.0 * scale
-            };
-            let text = if key == "mic" && !editable {
-                "Off · enable on phone"
-            } else {
-                value
-            };
-            let max = if !editable {
-                170.0
-            } else if single {
-                72.0
-            } else {
-                100.0
-            };
-            let text = draw::ellipsize(&f.bold, size, text, max * scale);
-            c.text(
-                &f.bold,
-                size,
-                center - draw::measure(&f.bold, size, &text) / 2.0,
-                mid + size * 0.34,
-                if editable {
-                    (ink, 1.0)
+            if !focus {
+                let center = if editable && single {
+                    right - 135.0 * scale
                 } else {
-                    self.colors.panel_text.muted
-                },
-                &text,
-            );
+                    right - 87.0 * scale
+                };
+                let text = if key == "mic" && !editable {
+                    "Off · enable on phone"
+                } else {
+                    value
+                };
+                let max = if !editable {
+                    170.0
+                } else if single {
+                    72.0
+                } else {
+                    100.0
+                };
+                let text = draw::ellipsize(&f.bold, size, text, max * scale);
+                c.text(
+                    &f.bold,
+                    size,
+                    center - draw::measure(&f.bold, size, &text) / 2.0,
+                    mid + size * 0.34,
+                    if editable {
+                        (ink, 1.0)
+                    } else {
+                        self.colors.panel_text.muted
+                    },
+                    &text,
+                );
+            }
             y += height;
         }
+    }
+
+    /// The focus row is a single switch. Its label is the state the phone last confirmed, and
+    /// clicking it only asks the phone to toggle; the picture in the row changes when the page
+    /// answers with `controls:`. Both old arrows sent the same toggle, so one never did anything.
+    fn focus_switch(
+        &self,
+        c: &mut Canvas,
+        r: Rect,
+        value: &str,
+        action: CameraAction,
+        buttons: &mut Buttons,
+    ) {
+        let ink = self.colors.panel_text.title;
+        let locked = value == "Locked";
+        let hover = self.hover.as_ref() == Some(&action);
+        c.round_rect(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            r.h * 0.28,
+            (ink, if hover { 0.14 } else { 0.07 }),
+        );
+        let track = r.h * 0.6;
+        let width = track * 1.8;
+        let x = r.right() - r.h * 0.36 - width;
+        let y = r.y + (r.h - track) / 2.0;
+        let fill = if locked {
+            (self.colors.accent, 1.0)
+        } else {
+            (ink, 0.18)
+        };
+        c.round_rect(x, y, width, track, track / 2.0, fill);
+        let knob = track / 2.0 - r.h * 0.08;
+        let center = if locked {
+            width - track / 2.0
+        } else {
+            track / 2.0
+        };
+        c.circle(
+            x + center,
+            y + track / 2.0,
+            knob,
+            (if locked { self.colors.accent_text } else { ink }, 1.0),
+        );
+        let font = &draw::fonts().bold;
+        let size = r.h * 0.4;
+        let room = (x - r.x - r.h * 0.5).max(0.0);
+        let label = draw::ellipsize(font, size, value, room);
+        c.text(
+            font,
+            size,
+            r.x + r.h * 0.36,
+            r.y + r.h * 0.5 + size * 0.34,
+            (ink, 1.0),
+            &label,
+        );
+        buttons.0.push((r, action));
     }
 
     const BAA: &'static str = "ばあ!";
