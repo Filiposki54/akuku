@@ -510,11 +510,11 @@ impl Shell {
             );
         }
         let size = 13.0 * s;
-        let left = self.width - margin - draw::measure(&f.mono, size, status);
+        let left = self.width - margin - draw::measure(&f.regular, size, status);
         if left > x + logo + 30.0 * s {
             c.circle(left - 13.0 * s, mid, 3.8 * s, (colors.accent, 1.0));
             c.text(
-                &f.mono,
+                &f.regular,
                 size,
                 left,
                 mid + 4.5 * s,

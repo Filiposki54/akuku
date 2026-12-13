@@ -247,8 +247,15 @@ impl Tray {
         }
         // On success the parent menu owns the submenu.
         let theme_title = Self::wide(theme_label);
-        if unsafe { AppendMenuW(menu, MF_POPUP, themes.0 as usize, PCWSTR(theme_title.as_ptr())) }
-            .is_err()
+        if unsafe {
+            AppendMenuW(
+                menu,
+                MF_POPUP,
+                themes.0 as usize,
+                PCWSTR(theme_title.as_ptr()),
+            )
+        }
+        .is_err()
         {
             let _ = unsafe { DestroyMenu(themes) };
         }

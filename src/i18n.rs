@@ -957,7 +957,7 @@ pub static JA: Text = Text {
     status_connecting: "接続中",
     status_waiting_for_phone: "スマホを待機中",
     status_hotspot: "インターネット共有",
-    scan_with: "カメラでスキャン",
+    scan_with: "スキャン",
     scan_with_iphone: "iPhoneで。",
     scan_with_phone: "スマホで。",
     scan_hotspot_keep: "インターネット共有をオンのままにしてください。",
