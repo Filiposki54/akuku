@@ -49,7 +49,7 @@ Read-only. It checks that this run's Akuku is alive, that it owns TCP and UDP 84
 
 `verify.sh stop` kills this run's Akuku with `SIGKILL`, `verify.sh start` starts it again with the same pairing. `AKUKU_VERIFY_ONLY=<regex>` runs only the matching check ids. `AKUKU_VERIFY_PAGE=<file>` tests another copy of the page, and `AKUKU_VERIFY_BIN=<binary>` another Akuku, such as a release: CI runs this commit's page with this commit's Akuku and with the latest release (`ci.sh`). `AKUKU_VERIFY_NO_TRUST=1` replays pages older than the trust screen.
 
-`features.json` lists every user-visible feature and the checks that prove it: these scenario ids, cargo tests and CI jobs. `node features.mjs result.txt` fails when a feature has no check, a named test or job does not exist or is `#[ignore]`d, a named scenario did not pass, or a scenario belongs to no feature. To add a feature, add its checks there; to remove one, delete its entry, so the removal shows in review. `lint-phone.mjs` checks the page statically: the script parses, every `#id` the script uses exists, no third-party requests, translation off, and a 64 KB size budget.
+`features.json` lists every user-visible feature and the checks that prove it: these scenario ids, cargo tests and CI jobs. `node features.mjs result.txt` fails when a feature has no check, a named test or job does not exist or is `#[ignore]`d, a named scenario did not pass, or a scenario belongs to no feature. To add a feature, add its checks there; to remove one, delete its entry, so the removal shows in review. `lint-phone.mjs` checks the page statically: the script parses, every `#id` the script uses exists, no third-party requests, translation off, and a 68 KiB size budget.
 
 ## Prove a check can fail
 
@@ -68,6 +68,10 @@ To drive other features, keep the run open (`launch`, then `phone`, and no `clea
 ```
 
 `eval` prints the result as JSON. `shot` saves a screenshot of the phone page in the run directory. The page uses stable element ids such as `#status`, `#sub`, `#settingsBtn` and `#r1080`. The recipes are in `features/`.
+
+## Pre-PR review
+
+For now, request the first independent review from Mistral (Mistral Large 4) using `.agents/review-checklist.md`. If Mistral wrote the change, use another provider. Pairing, TLS and WebRTC changes still require three independent providers as described in `AGENTS.md`.
 
 ## Evidence
 
