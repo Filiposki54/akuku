@@ -202,13 +202,13 @@ mini-ignored ;; cargo:preview_shortcuts_leave_other_keys_alone ;; src/window.rs:
 f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => true, ==> Key::Named(NamedKey::F11) => false,
 no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
 usb-60fps-flag ;; cargo:direct_updates_native_60fps ;; src/server.rs: (d.high_speed || d.fps >= 60) as u8 ==> d.high_speed as u8
-takeover-session ;; cargo:replaced_session_becomes_inactive ;; src/server.rs: self.shared.is_active(self.id) ==> { let _ = self.id; true }
+takeover-session ;; cargo:replaced_session_becomes_inactive ;; src/server.rs: !self.shared.is_active(self.id) ==> { let _ = self.id; false }
 origin-any-host ;; cargo:origin_check ;; src/server.rs: Self::is_ip_authority(origin_authority) && origin_authority ==> origin_authority
 replay-guard ;; cargo:replay_guard_rejects_duplicate_trans_id ;; src/rtc.rs: self.seen.iter().any(|&(existing, _)| existing == id) || self.seen.len() >= MAX_REPLAY_IDS ==> self.seen.len() >= MAX_REPLAY_IDS
 hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10, 2..=14] ==> [172, 20, 10, 2..=15]
 version-order ;; cargo:compares_release_versions ;; src/update.rs: Version(number()?, number()?, number()?) ==> { let (a, b, c) = (number()?, number()?, number()?); Version(a, c, b) }
 tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
-yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: Pixel::YUYV422 ==> Pixel::UYVY422
+yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: scaler.run(source, Pixel::YUYV422, ==> scaler.run(source, Pixel::UYVY422,
 orient-turn-broken ;; cargo:orientation_maps_every_pixel_of_planar_frames ;; src/output.rs: 1 => (dy, dw - 1 - dx), ==> 1 => (dy, dx),
 orient-echo-dropped ;; cargo:orient_message_sets_and_echoes ;; src/server.rs: out.push(orient.clone()); ==> out.push("orient:0".into());
 orient-parse-loose ;; cargo:orientation_parses_and_encodes_the_wire_format ;; src/shared.rs: "270" => 3, ==> "270" => 2,
