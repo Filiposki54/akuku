@@ -109,9 +109,11 @@ unshare -rnm bash -c 'mount -t tmpfs none /sys/class/video4linux; ip link set lo
 
 The agent runs the test. Use a phone offered for this session when the result depends on hardware. Collect any necessary requests for physical help (connect, unlock, approve a device prompt) into one short message. Continue independent checks while waiting. If access or control is unavailable, report the exact step as `SKIP` and why.
 
-Use an isolated test session. Leave the maintainer's running camera and pairing alone. Check which build and page the phone actually loaded. A published page cannot prove an unpublished edit. For Android USB see [usb.md](features/usb.md), for iPhone see [iphone-hotspot.md](features/iphone-hotspot.md).
+Prefer an isolated test session. If the maintainer offers a running session, assign just one agent to it. Only try reversible actions with a known way back. Never disconnect, reset pairing or restart that session. Run interruption checks on a separate test instance.
 
-Use the desktop controls or an available phone UI driver to change a setting. For example, change exposure, inspect the picture on the computer and restore the original setting. Check that the picture recovers without restarting. A label or protocol reply alone cannot prove this. Restore test settings, close only your session and keep private camera images and device identifiers out of the PR.
+Check which build and page the phone actually loaded. A published page cannot prove an unpublished edit. For Android USB see [usb.md](features/usb.md), for iPhone see [iphone-hotspot.md](features/iphone-hotspot.md).
+
+Use the [desktop rotation check](features/preview-window.md#camera-panel) for a reversible example. For a hardware change, also try the affected control in isolation and check that the picture recovers without restarting. Restore test settings, close only sessions you started and keep private camera images and device identifiers out of the PR.
 
 ## Not covered by the automated run
 
