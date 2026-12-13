@@ -45,6 +45,10 @@ const PILL: u32 = 0x0c_0d_11;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod omarchy;
+#[cfg(any(windows, test))]
+pub(crate) mod windows_theme;
+#[cfg(windows)]
+use windows_theme::WindowsTheme;
 
 #[derive(Clone, Copy, PartialEq)]
 struct TextColors {
@@ -82,6 +86,7 @@ struct Palette {
     soft: u32,
     secondary: u32,
     accent: u32,
+    accent_text: u32,
     dot: Paint,
     idle_background: u32,
     preview_text: TextColors,
@@ -98,6 +103,7 @@ impl Palette {
             soft: SOFT,
             secondary: CONCRETE,
             accent: YELLOW,
+            accent_text: INK,
             dot: (TILE_DOT, 1.0),
             idle_background: INK,
             preview_text: TextColors::DARK,
@@ -247,6 +253,8 @@ struct Placement {
 }
 
 struct App {
+    #[cfg(windows)]
+    theme: WindowsTheme,
     palette: Option<Palette>,
     #[cfg(target_os = "linux")]
     omarchy: Option<omarchy::Omarchy>,
@@ -1834,7 +1842,10 @@ impl Live {
         let grouped = matches!(action, CameraAction::Tab(_) | CameraAction::Toggle)
             || matches!(label, "<" | ">");
         let (bg, fg) = if selected {
-            ((self.colors.accent, if hover { 0.87 } else { 1.0 }), INK)
+            (
+                (self.colors.accent, if hover { 0.87 } else { 1.0 }),
+                self.colors.accent_text,
+            )
         } else {
             (
                 (
@@ -2362,6 +2373,8 @@ impl App {
         let mut qr = None;
         Qr::sync(&mut qr, shared.wifi_url());
         App {
+            #[cfg(windows)]
+            theme: WindowsTheme::from_id(&crate::setup::saved_theme()),
             palette: None,
             #[cfg(target_os = "linux")]
             omarchy: None,
@@ -2508,6 +2521,11 @@ impl App {
         );
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer");
+        #[cfg(windows)]
+        {
+            window.set_theme(self.theme.mode);
+            self.palette = self.theme.palette();
+        }
         self.window = Some((window, surface));
         self.visible = true;
         // The title is set again for the new window.
@@ -2540,6 +2558,19 @@ impl App {
                 if let Some((window, _)) = &self.window {
                     window.focus_window();
                 }
+            }
+            #[cfg(windows)]
+            Step::Theme(theme) => {
+                if let Err(error) = crate::setup::save_theme(theme.id) {
+                    eprintln!("Could not save theme: {error}");
+                    return;
+                }
+                self.theme = theme;
+                self.palette = theme.palette();
+                if let Some((window, _)) = &self.window {
+                    window.set_theme(theme.mode);
+                }
+                self.refresh();
             }
             Step::ResetPairing => self.reset_pairing(event_loop),
             Step::Update => self.handle_tray_update(event_loop),
@@ -3233,9 +3264,16 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::RedrawRequested => self.draw(),
-            WindowEvent::Resized(_)
-            | WindowEvent::ThemeChanged(_)
-            | WindowEvent::ScaleFactorChanged { .. } => self.refresh(),
+            WindowEvent::ThemeChanged(_) => {
+                #[cfg(windows)]
+                if self.theme.mode.is_some()
+                    && let Some((window, _)) = &self.window
+                {
+                    window.set_theme(self.theme.mode);
+                }
+                self.refresh();
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.refresh(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x as f32, position.y as f32));
                 self.sync_banner_cursor();
@@ -3425,6 +3463,9 @@ mod tests {
         if let Some(path) = std::env::var_os("AKUKU_SCREENSHOT_THEME") {
             app.palette = Some(omarchy::Omarchy::read(path.as_ref()).expect("theme palette"));
         }
+        if let Ok(id) = std::env::var("AKUKU_SCREENSHOT_WINDOWS_THEME") {
+            app.palette = windows_theme::WindowsTheme::from_id(&id).palette();
+        }
         let shot = |app: &App, banner: Option<&BannerView>, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
             let qr = app.iphone.as_ref().or(app.qr.as_ref()).map(|(_, qr)| qr);
@@ -3539,13 +3580,15 @@ mod tests {
                 .collect(),
         };
         let technical = app.technical_line();
-        let live = app.live();
+        let mut live = app.live();
         for (name, w, h, full) in [
             ("live-wide", 960, 540, false),
+            ("live-controls", 960, 540, false),
             ("live-full", 960, 540, true),
             ("live-short", 760, 300, false),
             ("live-narrow", 480, 360, true),
         ] {
+            live.panel_open = name == "live-controls";
             let mut buf = vec![INK; w * h];
             if full {
                 Blit::fill(

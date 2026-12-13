@@ -52,6 +52,10 @@ and **M** outside full screen to toggle a small, pinned preview. Some window man
 especially tiling Wayland compositors, choose their own size and stacking order.
 Move the pointer to bring the frame rate back.
 
+On Windows, right-click the Akuku icon in the notification area and open **Theme**.
+Choose **Light** or **Dark** for the preview window, or **Follow Windows** (the default)
+to let Windows choose the sidebar colors. Akuku remembers the choice after a restart.
+
 On Omarchy, the preview follows the desktop palette automatically, even during a call.
 Right-click the Akuku tray icon and open **Theme** to pick an installed palette just for
 Akuku, restore **Akuku** colors, or switch back to **Follow Omarchy**. The choice survives

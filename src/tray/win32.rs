@@ -12,11 +12,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, HMENU, MF_CHECKED,
+    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassW,
+    RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL,
+    WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -24,6 +24,7 @@ use super::{
     CHECK_UPDATE_LABEL, Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE,
     TOGGLE_LABEL, Tone,
 };
+use crate::window::windows_theme::WindowsTheme;
 
 const CALLBACK: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
@@ -31,6 +32,7 @@ const MENU_TOGGLE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_RESET: usize = 3;
 const MENU_UPDATE: usize = 4;
+const MENU_THEME: usize = 5;
 
 struct State {
     sender: Sender,
@@ -207,6 +209,27 @@ impl Tray {
         text.encode_utf16().chain([0]).collect()
     }
 
+    unsafe fn add_themes(menu: HMENU) {
+        let Ok(themes) = (unsafe { CreatePopupMenu() }) else {
+            return;
+        };
+        let saved = WindowsTheme::from_id(&crate::setup::saved_theme());
+        for (index, choice) in WindowsTheme::CHOICES.iter().enumerate() {
+            let label = Self::wide(choice.label);
+            let flags = if *choice == saved {
+                MF_STRING | MF_CHECKED
+            } else {
+                MF_STRING
+            };
+            let _ =
+                unsafe { AppendMenuW(themes, flags, MENU_THEME + index, PCWSTR(label.as_ptr())) };
+        }
+        // On success the parent menu owns the submenu.
+        if unsafe { AppendMenuW(menu, MF_POPUP, themes.0 as usize, w!("Theme")) }.is_err() {
+            let _ = unsafe { DestroyMenu(themes) };
+        }
+    }
+
     /// Shows the menu at the pointer and returns the chosen command.
     unsafe fn menu(hwnd: HWND, update_label: &str, update_enabled: bool) -> Option<Command> {
         let menu = unsafe { CreatePopupMenu() }.ok()?;
@@ -224,6 +247,7 @@ impl Tray {
         let mut point = POINT::default();
         let chosen = unsafe {
             let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
+            Self::add_themes(menu);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, MENU_RESET, PCWSTR(reset.as_ptr()));
             let _ = AppendMenuW(menu, update_flags, MENU_UPDATE, PCWSTR(update.as_ptr()));
@@ -243,6 +267,10 @@ impl Tray {
             MENU_RESET => Some(Command::ResetPairing),
             MENU_UPDATE if update_enabled => Some(Command::Update),
             MENU_QUIT => Some(Command::Quit),
+            MENU_THEME.. => WindowsTheme::CHOICES
+                .get(chosen - MENU_THEME)
+                .copied()
+                .map(Command::Theme),
             _ => None,
         }
     }
