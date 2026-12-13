@@ -517,11 +517,14 @@ function desktopControls(command) {
   for (const [key, read] of hardware) items.set(key, read());
   if (command) {
     const [, key, dir] = command.split(':');
-    if (dir === '+' || dir === '-') items.get(key)?.change?.(dir === '+' ? 1 : -1);
+    const item = items.get(key);
+    if (dir === '+' || dir === '-') item?.change?.(dir === '+' ? 1 : -1);
+    else if (dir === 'reset' || /^(\d{1,4}|10000)$/.test(dir)) item?.set?.(dir);
     return;
   }
   const state = Array.from(items, ([key, item]) =>
-    key + (item.change ? '=' : '~') + String(item.value).replace(/[;=~]/g, ' ').slice(0, 24)).join(';');
+    key + (item.change ? '=' : '~') + String(item.value).replace(/[;=~]/g, ' ').slice(0, 24) +
+    (item.set ? ';@' + key + '=' + item.pos : '')).join(';');
   if (lastControls !== state) { sendText('controls:' + state); lastControls = state; }
 }
 
@@ -579,15 +582,25 @@ function cameraTools(track) {
       const btn = document.createElement('button'), lbl = document.createElement('span'), val = document.createElement('span');
       btn.className = 'paramBtn'; lbl.className = 'lbl'; lbl.textContent = title; val.className = 'val';
       btn.append(lbl, val); $('#paramRow').append(btn);
-      hardware.set(key, () => ({value: val.textContent, change: step => {
-        const cur = pending.get(key)?.next ?? track.getSettings()[key];
-        const unit = cap.step || (cap.max - cap.min) / 100;
-        const stride = Math.max(1, Math.round((cap.max - cap.min) / unit / 40));
-        const next = Math.min(cap.max, Math.max(cap.min, cur + step * unit * stride));
-        pending.set(key, {next, mode: false, cap, onDone: () => btn.isConnected && syncRange(item)});
+      const {min, max, step = 0} = cap, span = max - min, start = initial[key];
+      const apply = next => {
+        pending.set(key, {next, cap, onDone: () => btn.isConnected && syncRange(item)});
         flush();
-      }}));
-      const item = {key, cap, btn, val}; ranges.push(item); btn.onclick = () => selectRange(item);
+      };
+      hardware.set(key, () => {
+        const cur = track.getSettings()[key], unit = step || span / 100;
+        const change = d => apply(Math.min(max, Math.max(min, (pending.get(key)?.next ?? cur) +
+          d * unit * Math.max(1, Math.round(span / unit / 40)))));
+        const set = dir => {
+          if (dir === 'reset') return apply(start);
+          const offset = span * (dir / 10000);
+          apply(Math.min(max, min + (step ? Math.round(offset / step) * step : offset)));
+        };
+        return {value: val.textContent, change, pos: Math.round((cur - min) / span * 10000),
+          set: Number.isFinite(span) && [cur, start].every(v => Number.isFinite(v) && min <= v && v <= max) &&
+            Number.isFinite(step) && step >= 0 ? set : null};
+      });
+      const item = {key, cap, btn, val, apply}; ranges.push(item); btn.onclick = () => selectRange(item);
     }
   }
   let selected = ranges[0] || null;
@@ -611,8 +624,7 @@ function cameraTools(track) {
       $('#hudReadout').classList.add('show'); $('#panel').classList.add('scrubbing');
       clearTimeout(scrubHide);
       scrubHide = setTimeout(() => { $('#hudReadout').classList.remove('show'); $('#panel').classList.remove('scrubbing'); }, 450);
-      pending.set(item.key, {next, mode: false, cap: item.cap, onDone: () => item.btn.isConnected && syncRange(item)});
-      flush();
+      item.apply(next);
     };
   }
 }
