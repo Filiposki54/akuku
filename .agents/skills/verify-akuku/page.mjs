@@ -4,7 +4,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const STATE = `(() => {
   const q = (s) => document.querySelector(s);
   const shown = (s) => !!q(s) && !q(s).hidden;
-  const status = q('#status')?.textContent ?? '';
+  const status = q('#status')?.dataset.key ?? q('#status')?.textContent ?? '';
   const stats = q('#stats')?.textContent ?? '';
   const fps = +(stats.match(/computer: (\\d+) fps/)?.[1] ?? 0);
   return {
