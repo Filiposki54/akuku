@@ -66,8 +66,11 @@ $grab = Mf grab
 if ($grab -notmatch 'mean luma [\d.]+') { $fail.Add('no frame from the Media Foundation camera without Akuku running') }
 
 $app = Start-Process "$work\akuku\akuku.exe" -ArgumentList '--no-usb' -WorkingDirectory "$work\akuku" -PassThru
-Start-Sleep 8
-$fed = Grab 'with-akuku'
+$deadline = [DateTime]::UtcNow.AddSeconds(30)
+$fed = -1
+do {
+  $fed = Grab 'with-akuku'
+} while (($fed -lt 24 -or $fed -gt 40) -and -not $app.HasExited -and [DateTime]::UtcNow -lt $deadline)
 "frame with Akuku running: mean luma $fed (Akuku's idle picture is 32)"
 if ($fed -lt 24 -or $fed -gt 40) { $fail.Add("the camera does not show Akuku's picture (mean luma $fed)") }
 $grab = Mf grab
