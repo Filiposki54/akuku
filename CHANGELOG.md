@@ -5,6 +5,14 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+## v0.7.0
+
+- Desktop & tray: added language switching (`Auto`, English, Polish, Spanish, Japanese) persisted across restarts, with localized desktop UI, tray menus, and update notices. (#105)
+- Phone page: added language switching (`Auto`, English, Polish, Spanish, Japanese) in Settings while keeping browser auto-translate disabled. (#106)
+- Desktop preview: control the connected phone camera directly from the live preview window (switch lenses, change quality, pause video, mute microphone, rotate, flip, and adjust supported phone controls such as zoom and exposure). (#102)
+- Windows tray: added a persistent preview theme picker (`Light`, `Dark`, and `Follow Windows`). (#104)
+- Install page: embedded the pixelated Akuku logo in the sample QR code on the setup page. (#107)
+
 ## v0.6.0
 
 - The desktop pairs by QR code and gives live video the full window by default.
