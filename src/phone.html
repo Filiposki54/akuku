@@ -341,6 +341,7 @@ applyLang(langChoice);
 
 function status(text, kind = '') {
   lastStatusRaw = text;
+  $('#status').dataset.key = text;
   $('#status').textContent = tr(text);
   document.body.dataset.state = kind;
   $('#sub').hidden = kind !== 'ok';
