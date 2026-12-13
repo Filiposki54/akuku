@@ -13,13 +13,19 @@ mod win32;
 
 use winit::event_loop::EventLoopProxy;
 
+use crate::i18n::LangChoice;
 use crate::window::UserEvent;
 
 pub const TITLE: &str = "Akuku";
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const LIVE_TITLE: &str = "Akuku · live";
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const TOGGLE_LABEL: &str = "Show / Hide Window";
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const RESET_LABEL: &str = "Reset Pairing (New QR Code)";
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const CHECK_UPDATE_LABEL: &str = "Check for Updates";
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const QUIT_LABEL: &str = "Quit";
 
 /// What the tray asks the window to do.
@@ -39,6 +45,8 @@ pub enum Command {
     Update,
     #[cfg(windows)]
     Theme(crate::window::windows_theme::WindowsTheme),
+    /// Switches the desktop display language.
+    Language(LangChoice),
     Quit,
 }
 
@@ -52,6 +60,7 @@ pub enum Step {
     Update,
     #[cfg(windows)]
     Theme(crate::window::windows_theme::WindowsTheme),
+    Language(LangChoice),
     Exit,
 }
 
@@ -63,6 +72,7 @@ impl Command {
             #[cfg(windows)]
             (Command::Theme(theme), _) => Step::Theme(theme),
             (Command::Update, _) => Step::Update,
+            (Command::Language(choice), _) => Step::Language(choice),
             (Command::Toggle, true) => Step::Close,
             (Command::Toggle | Command::Show, false) => Step::Open,
             (Command::Show, true) => Step::Focus,
@@ -142,6 +152,22 @@ impl Tray {
 
     #[cfg(not(any(target_os = "linux", windows)))]
     pub fn set_update(&self, _: String, _: bool) {}
+
+    /// Updates the tray menu and tooltip language.
+    #[cfg(target_os = "linux")]
+    pub fn set_lang(&self, choice: LangChoice) {
+        self.inner.set_lang(choice);
+    }
+
+    #[cfg(windows)]
+    pub fn set_lang(&self, choice: LangChoice) {
+        if let Some(tray) = &self.inner {
+            tray.set_lang(choice);
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub fn set_lang(&self, _: LangChoice) {}
 }
 
 /// Which way round the mark reads, so it stays visible on the panel behind it.

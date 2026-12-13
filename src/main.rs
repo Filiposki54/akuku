@@ -10,6 +10,7 @@ mod cameras;
 mod crypto;
 mod draw;
 mod fast;
+mod i18n;
 mod iphone;
 mod output;
 mod rtc;

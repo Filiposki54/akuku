@@ -14,7 +14,8 @@ use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{CursorIcon, Fullscreen, Icon, Theme, Window, WindowId, WindowLevel};
 
 use crate::draw::{self, Canvas, Paint};
-use crate::setup::PairingCode;
+use crate::i18n::{self, LangChoice, Text};
+use crate::setup::{self, PairingCode};
 use crate::shared::{Fast, Frame, Link, Shared, UsbState};
 use crate::tray::{self, Step, Tray};
 use crate::update::{
@@ -255,6 +256,8 @@ struct Placement {
 struct App {
     #[cfg(windows)]
     theme: WindowsTheme,
+    lang: LangChoice,
+    text: &'static Text,
     palette: Option<Palette>,
     #[cfg(target_os = "linux")]
     omarchy: Option<omarchy::Omarchy>,
@@ -507,11 +510,11 @@ impl Shell {
             );
         }
         let size = 13.0 * s;
-        let left = self.width - margin - draw::measure(&f.mono, size, status);
+        let left = self.width - margin - draw::measure(&f.regular, size, status);
         if left > x + logo + 30.0 * s {
             c.circle(left - 13.0 * s, mid, 3.8 * s, (colors.accent, 1.0));
             c.text(
-                &f.mono,
+                &f.regular,
                 size,
                 left,
                 mid + 4.5 * s,
@@ -567,7 +570,8 @@ impl Shell {
         let f = draw::fonts();
         let (w, h) = (self.width, self.height);
         let s = self.scale;
-        let hotspot = idle.scan == Some(Idle::HOTSPOT);
+        let t = idle.text;
+        let hotspot = idle.scan == Some((t.scan_hotspot_title, t.scan_hotspot_note));
         let stacked = w < 620.0 * s && h > w * 1.12;
         let unit = s
             .min(w / if stacked { 360.0 } else { 820.0 })
@@ -578,11 +582,11 @@ impl Shell {
             c,
             colors,
             if idle.fault.is_some() {
-                "Preview only"
+                t.headline_preview_only
             } else if hotspot {
-                "Personal Hotspot"
+                t.status_hotspot
             } else {
-                "Waiting for phone"
+                t.status_waiting_for_phone
             },
         );
         let footer = 64.0 * unit;
@@ -654,11 +658,11 @@ impl Shell {
         );
         y += 14.0 * unit;
         for line in [
-            "Scan with",
+            t.scan_with,
             if hotspot {
-                "your iPhone."
+                t.scan_with_iphone
             } else {
-                "your phone."
+                t.scan_with_phone
             },
         ] {
             y += size * 0.95;
@@ -674,15 +678,9 @@ impl Shell {
         }
         y += 13.0 * unit;
         let lines = if hotspot {
-            [
-                "Keep Personal Hotspot on.",
-                "Open Camera and scan this code.",
-            ]
+            [t.scan_hotspot_keep, t.scan_prompt_short]
         } else {
-            [
-                "Use the same Wi-Fi on both devices.",
-                "Open your phone camera and scan the code.",
-            ]
+            [t.scan_wifi_same, t.scan_prompt_long]
         };
         let body = if stacked { 15.0 } else { 18.0 } * unit;
         for line in lines {
@@ -690,22 +688,22 @@ impl Shell {
             c.text(&f.regular, body, x, y, (colors.soft, 1.0), line);
         }
         let next = if idle.fault.is_some() {
-            "No system camera installed."
+            t.no_system_camera_short
         } else {
-            "Next, allow camera access on your phone."
+            t.scan_next_allow
         };
         c.text(&f.bold, body, x, y + body * 2.0, (colors.accent, 1.0), next);
         let base = h - footer;
         c.round_rect(0.0, base, w, 1.0, 0.0, (colors.foreground, 0.13));
         let x = 25.0 * unit;
         let note = if idle.fault.is_some() {
-            "Reinstall Akuku to restore the camera."
+            t.reinstall_restore_camera
         } else if hotspot {
-            "Keep the iPhone connected by cable."
+            t.keep_iphone_cable
         } else if stacked {
-            "No Wi-Fi? Connect with USB."
+            t.no_wifi_short
         } else {
-            "No Wi-Fi?   Android · plug in USB      iPhone · enable Personal Hotspot first"
+            t.no_wifi_long
         };
         let baseline = base + footer * 0.58;
         c.text(
@@ -717,12 +715,12 @@ impl Shell {
             note,
         );
         if !stacked {
-            let security = "Encrypted connection";
+            let security = t.encrypted_connection;
             let size = 13.0 * unit;
             c.text(
-                &f.mono,
+                &f.regular,
                 size,
-                w - x - draw::measure(&f.mono, size, security),
+                w - x - draw::measure(&f.regular, size, security),
                 baseline,
                 (colors.soft, 1.0),
                 security,
@@ -1191,10 +1189,11 @@ struct Panel {
 impl Panel {
     fn new(idle: &Idle, scale: f32, colors: TextColors, width: f32, detail: Detail) -> Panel {
         let mut top = Board::new(scale, width, colors);
+        let t = idle.text;
         if idle.steps {
-            top.label("GET CONNECTED");
+            top.label(t.label_get_connected);
             top.gap(10.0 * scale);
-            for (i, (title, note)) in Idle::STEPS.iter().enumerate() {
+            for (i, (title, note)) in t.steps().iter().enumerate() {
                 if i > 0 {
                     top.gap(14.0 * scale);
                 }
@@ -1221,7 +1220,7 @@ impl Panel {
             }
         } else {
             // A failure the app really sees: what still works, and what broke.
-            top.label("STATUS");
+            top.label(t.label_status);
             top.gap(12.0 * scale);
             for (i, status) in idle.statuses.iter().enumerate() {
                 if i > 0 {
@@ -1232,9 +1231,9 @@ impl Panel {
         }
         if idle.other && detail.other {
             top.gap(22.0 * scale);
-            top.label("No Wi-Fi? Plug in USB");
+            top.label(t.no_wifi_plug_in_usb);
             top.gap(9.0 * scale);
-            for (i, (label, text)) in Idle::OTHER.iter().enumerate() {
+            for (i, (label, text)) in t.other_paths().iter().enumerate() {
                 if i > 0 {
                     top.gap(4.0 * scale);
                 }
@@ -1401,10 +1400,6 @@ struct Fault {
 impl Fault {
     /// 別のホーム, "another platform": take the other way in, so the phone sends over Wi-Fi.
     const OTHER_PLATFORM: &'static str = "別のホーム";
-    const USB_HEADLINE: &'static str = "The USB camera didn't start.";
-    const NO_CAMERA: &'static str = "No system camera yet.";
-    const NO_CAMERA_DETAIL: &'static str =
-        "Preview only. Run the installer again to restore the camera on Windows or Linux.";
     const PAD: f32 = 20.0;
     const MAX_WIDTH: f32 = 440.0;
     const MARGIN: f32 = 20.0;
@@ -1542,6 +1537,7 @@ impl Alert {
 
 /// What the window shows while there is no picture yet.
 struct Idle {
+    text: &'static Text,
     colors: Palette,
     title: String,
     note: Option<String>,
@@ -1561,36 +1557,9 @@ struct Idle {
 }
 
 impl Idle {
-    const STEPS: [(&'static str, &'static str); 3] = [
-        ("Scan with your phone", "Use the camera on the same Wi-Fi."),
-        ("Check the computer", "Trust it and allow camera access."),
-        ("Choose “Akuku”", "Select it as the camera in your call."),
-    ];
-    const OTHER: [(&'static str, &'static str); 2] = [
-        (
-            "USB",
-            "plug in an Android phone, the camera page opens by itself",
-        ),
-        ("iPhone", "turn on Personal Hotspot, then plug in a cable"),
-    ];
-    const WIFI: (&'static str, &'static str) = (
-        "Scan with your phone.",
-        "Same Wi-Fi network · encrypted connection",
-    );
-    const WIFI_INSTEAD: (&'static str, &'static str) = (
-        "Scan with your phone.",
-        "Wi-Fi instead of the USB camera · encrypted connection",
-    );
-    const HOTSPOT: (&'static str, &'static str) = (
-        "Scan the code with the iPhone.",
-        "Personal Hotspot · encrypted connection",
-    );
-    const WAITING: &'static str = "Waiting for the phone…";
-    const USB_UNAVAILABLE: &'static str = "USB camera unavailable";
-    const NO_CAMERA: &'static str = "No system camera";
-
     fn new() -> Idle {
         Idle {
+            text: &i18n::EN,
             colors: Palette::akuku(false),
             title: String::new(),
             note: None,
@@ -1774,6 +1743,7 @@ impl Buttons {
 
 /// What the sidebar says while the picture is coming through.
 struct Live {
+    text: &'static Text,
     panel_open: bool,
     tab: CameraTab,
     controls: (u64, String),
@@ -1808,12 +1778,12 @@ impl Live {
             self.headline,
         );
         let right = c.w as f32 - x;
-        let hint = "M mini   F full screen";
+        let hint = self.text.live_keys_hint;
         let size = 12.0 * s;
         c.text(
-            &f.mono,
+            &f.regular,
             size,
-            right - 158.0 * s - draw::measure(&f.mono, size, hint),
+            right - 158.0 * s - draw::measure(&f.regular, size, hint),
             y + 31.0 * s,
             (self.colors.soft, 1.0),
             hint,
@@ -1822,7 +1792,7 @@ impl Live {
             c,
             buttons,
             Rect::new(right - 138.0 * s, y + 9.0 * s, 138.0 * s, 36.0 * s),
-            "Camera",
+            self.text.camera_button,
             CameraAction::Toggle,
             true,
         );
@@ -1915,6 +1885,7 @@ impl Live {
 
     fn controls(&self, c: &mut Canvas, panel: &Rect, scale: f32, buttons: &mut Buttons) {
         let f = draw::fonts();
+        let t = self.text;
         let ink = self.colors.panel_text.title;
         let (x, y, w) = (panel.x, panel.y, panel.w);
         let s = scale.min(panel.h / 350.0);
@@ -1925,21 +1896,21 @@ impl Live {
             x + 34.0 * s,
             y + 24.0 * s,
             (ink, 1.0),
-            "Camera",
+            t.camera_button,
         );
         self.button(
             c,
             buttons,
             Rect::new(x + w - 78.0 * s, y, 78.0 * s, 32.0 * s),
-            "Close",
+            t.close_button,
             CameraAction::Toggle,
             false,
         );
         c.round_rect(x, y + 48.0 * s, w, 40.0 * s, 11.0 * s, (ink, 0.07));
         for (i, (tab, label)) in [
-            (CameraTab::Stream, "Stream"),
-            (CameraTab::Image, "Image"),
-            (CameraTab::Info, "Info"),
+            (CameraTab::Stream, t.tab_stream),
+            (CameraTab::Image, t.tab_image),
+            (CameraTab::Info, t.tab_info),
         ]
         .into_iter()
         .enumerate()
@@ -1970,26 +1941,26 @@ impl Live {
                 x,
                 top + 22.0 * s,
                 (ink, 1.0),
-                "Reload the camera page on your phone.",
+                t.reload_phone_page,
             );
             return;
         }
         let rows: &[(&str, &str)] = match self.tab {
             CameraTab::Stream => &[
-                ("lens", "Lens"),
-                ("size", "Quality"),
-                ("rate", "Frame rate"),
-                ("pause", "Picture"),
-                ("mic", "Microphone"),
+                ("lens", t.ctl_lens),
+                ("size", t.ctl_quality),
+                ("rate", t.ctl_frame_rate),
+                ("pause", t.ctl_picture),
+                ("mic", t.ctl_microphone),
             ],
             _ => &[
-                ("rotate", "Rotation"),
-                ("flip", "Flip"),
-                ("zoom", "Zoom"),
-                ("exposureCompensation", "Exposure"),
-                ("brightness", "Brightness"),
-                ("focusMode", "Focus"),
-                ("exposureMode", "Metering"),
+                ("rotate", t.ctl_rotation),
+                ("flip", t.ctl_flip),
+                ("zoom", t.ctl_zoom),
+                ("exposureCompensation", t.ctl_exposure),
+                ("brightness", t.ctl_brightness),
+                ("focusMode", t.ctl_focus),
+                ("exposureMode", t.ctl_metering),
             ],
         };
         let mut y = top;
@@ -2035,11 +2006,11 @@ impl Live {
                         );
                     }
                     let action = if key == "mic" {
-                        "Mute"
+                        t.action_mute
                     } else if value == "Live" {
-                        "Pause"
+                        t.action_pause
                     } else {
-                        "Resume"
+                        t.action_resume
                     };
                     self.button(
                         c,
@@ -2154,7 +2125,7 @@ impl Live {
             c.h,
             &preview,
         );
-        Pills::draw(c, &preview, scale, technical, paused, 1.0);
+        Pills::draw(c, &preview, scale, technical, paused, 1.0, self.text);
     }
 
     /// Everything the sidebar shows, so the cache can tell when it went stale.
@@ -2272,7 +2243,15 @@ impl Chrome {
 struct Pills;
 
 impl Pills {
-    fn draw(c: &mut Canvas, area: &Rect, scale: f32, technical: &str, paused: bool, alpha: f32) {
+    fn draw(
+        c: &mut Canvas,
+        area: &Rect,
+        scale: f32,
+        technical: &str,
+        paused: bool,
+        alpha: f32,
+        text: &Text,
+    ) {
         if alpha <= 0.0 {
             return;
         }
@@ -2283,9 +2262,9 @@ impl Pills {
         let size = 12.0 * scale;
         let tracking = 0.16 * size;
         let (label, fill, ink) = if paused {
-            ("PAUSED", YELLOW, INK)
+            (text.pill_paused, YELLOW, INK)
         } else {
-            ("LIVE", PILL, WHITE)
+            (text.pill_live, PILL, WHITE)
         };
         let width = 2.0 * pad + 2.0 * dot + gap + Font::ExtraBold.measure(size, tracking, label);
         let mid = y + height / 2.0;
@@ -2372,9 +2351,13 @@ impl App {
     ) -> Self {
         let mut qr = None;
         Qr::sync(&mut qr, shared.wifi_url());
+        let lang = setup::saved_lang();
+        let text = lang.resolve().text();
         App {
             #[cfg(windows)]
             theme: WindowsTheme::from_id(&crate::setup::saved_theme()),
+            lang,
+            text,
             palette: None,
             #[cfg(target_os = "linux")]
             omarchy: None,
@@ -2398,7 +2381,7 @@ impl App {
             activity: Instant::now(),
             overlay_active: false,
             live: false,
-            tray_update: (tray::CHECK_UPDATE_LABEL.into(), true),
+            tray_update: (text.tray_check_update.into(), true),
             banner: BannerLayout::default(),
             cursor: None,
             banner_hover: None,
@@ -2425,7 +2408,7 @@ impl App {
                 tray.set_live(live);
             }
         }
-        let update_item = self.shared.update_state().tray_item();
+        let update_item = self.shared.update_state().tray_item(self.text);
         if update_item != self.tray_update {
             self.tray_update = update_item.clone();
             if let Some(tray) = &self.tray {
@@ -2574,6 +2557,7 @@ impl App {
             }
             Step::ResetPairing => self.reset_pairing(event_loop),
             Step::Update => self.handle_tray_update(event_loop),
+            Step::Language(choice) => self.set_lang(choice),
             Step::Exit => {
                 if self.shared.request_shutdown() {
                     event_loop.exit();
@@ -2599,36 +2583,44 @@ impl App {
         }
     }
 
+    fn set_lang(&mut self, choice: LangChoice) {
+        if let Err(error) = setup::save_lang(choice) {
+            eprintln!("Could not save language: {error}");
+        }
+        self.lang = choice;
+        self.text = choice.resolve().text();
+        self.chrome = None;
+        if let Some(tray) = &self.tray {
+            tray.set_lang(choice);
+        }
+        self.refresh();
+    }
+
     fn status(&self) -> String {
         if cfg!(not(target_os = "linux")) {
             return "Akuku".into();
         }
         let s = &self.shared;
+        let t = self.text;
         let live = s.frame().is_some();
         let mut title = match (s.fast(), s.link(), live) {
-            (Fast::On, _, true) => "Akuku — camera over USB".to_string(),
-            (Fast::Starting | Fast::On, _, _) => "Akuku — starting the USB camera…".to_string(),
-            (_, Link::Usb, true) => "Akuku — USB".to_string(),
-            (_, Link::Wifi, true) => "Akuku — Wi-Fi".to_string(),
-            (_, Link::Cable, true) => "Akuku — iPhone cable".to_string(),
-            _ if self.iphone.is_some() => {
-                "Akuku — iPhone hotspot: scan the code with the iPhone".into()
-            }
+            (Fast::On, _, true) => t.title_usb_camera.to_string(),
+            (Fast::Starting | Fast::On, _, _) => t.title_starting_usb.to_string(),
+            (_, Link::Usb, true) => t.title_usb.to_string(),
+            (_, Link::Wifi, true) => t.title_wifi.to_string(),
+            (_, Link::Cable, true) => t.title_iphone_cable.to_string(),
+            _ if self.iphone.is_some() => t.title_iphone_hotspot.into(),
             _ => match s.usb() {
-                UsbState::NoDebugging => {
-                    "Akuku — phone plugged in: enable USB debugging in Developer options".into()
-                }
-                UsbState::Unauthorized => "Akuku — confirm USB debugging on the phone".into(),
-                UsbState::Ready => "Akuku — phone on USB, turn the camera on".into(),
-                UsbState::Absent if self.qr.is_some() => {
-                    "Akuku — scan the code or plug in USB".into()
-                }
-                UsbState::Absent => "Akuku — plug the phone in over USB".into(),
+                UsbState::NoDebugging => t.title_no_debugging.into(),
+                UsbState::Unauthorized => t.title_unauthorized.into(),
+                UsbState::Ready => t.title_usb_ready.into(),
+                UsbState::Absent if self.qr.is_some() => t.title_scan_or_usb.into(),
+                UsbState::Absent => t.title_plug_in_usb.into(),
             },
         };
         if live {
             if s.paused() {
-                title += " · paused";
+                title += t.title_paused_suffix;
             }
             title += &format!(" · {} fps", s.fps());
             if let Some(info) = s.camera() {
@@ -2638,7 +2630,7 @@ impl App {
         #[cfg(target_os = "linux")]
         match s.camera_device() {
             Some(dev) => title += &format!(" · {dev}"),
-            None => title += " · no virtual camera",
+            None => title += t.title_no_virtual_camera,
         }
         title
     }
@@ -2655,60 +2647,62 @@ impl App {
 
     fn idle(&self) -> Idle {
         let s = &self.shared;
+        let t = self.text;
         let fast = s.fast();
         let mut idle = Idle::new();
+        idle.text = t;
         idle.colors = self.colors();
         match (&fast, s.link(), s.usb()) {
-            (Fast::Starting | Fast::On, _, _) => idle.title = "Starting the USB camera…".into(),
+            (Fast::Starting | Fast::On, _, _) => idle.title = t.idle_starting_usb.into(),
             (Fast::Failed(e), Link::Usb | Link::Wifi | Link::Cable, _) => {
                 // The camera the app starts for itself is what failed, so the brand board shows
                 // up and the code stays: Wi-Fi is the other platform to take.
                 idle.statuses = vec![
-                    Status::works(format!("Phone connected · {}", Idle::path(s.link()))),
-                    Status::fails(format!("USB camera unavailable: {e}")),
+                    Status::works(t.idle_phone_connected_path(Idle::path(s.link()))),
+                    Status::fails(t.idle_usb_unavailable_err(e)),
                 ];
                 idle.fault = Some(Fault::new(
                     Some(Fault::OTHER_PLATFORM),
-                    Fault::USB_HEADLINE,
+                    t.fault_usb_headline,
                     e.clone(),
                 ));
-                idle.scan = Some(Idle::WIFI_INSTEAD);
-                idle.chip = Some((Idle::USB_UNAVAILABLE, Tone::Alarm));
+                idle.scan = Some((t.scan_wifi_title, t.scan_wifi_instead_note));
+                idle.chip = Some((t.chip_usb_unavailable, Tone::Alarm));
             }
             (_, Link::Usb | Link::Wifi | Link::Cable, _) => {
-                idle.title = "Phone connected".into();
-                idle.note = Some("Waiting for video. Turn the camera on in the phone page.".into());
+                idle.title = t.idle_phone_connected.into();
+                idle.note = Some(t.idle_waiting_video.into());
             }
             _ if self.iphone.is_some() => {
-                idle.title = "iPhone on Personal Hotspot".into();
-                idle.note = Some("Scan this code with the iPhone camera.".into());
-                idle.scan = Some(Idle::HOTSPOT);
+                idle.title = t.idle_iphone_hotspot.into();
+                idle.note = Some(t.idle_scan_with_iphone.into());
+                idle.scan = Some((t.scan_hotspot_title, t.scan_hotspot_note));
             }
             (_, _, UsbState::NoDebugging) => {
-                idle.title = "Phone plugged in".into();
+                idle.title = t.idle_phone_plugged_in.into();
                 idle.warn = true;
-                idle.note = Some("Enable USB debugging in Developer options.".into());
+                idle.note = Some(t.idle_enable_usb_debug.into());
             }
             (_, _, UsbState::Unauthorized) => {
-                idle.title = "Phone plugged in".into();
+                idle.title = t.idle_phone_plugged_in.into();
                 idle.warn = true;
-                idle.note = Some("Confirm “Allow USB debugging?” on the phone.".into());
+                idle.note = Some(t.idle_confirm_usb_debug.into());
             }
             (_, _, UsbState::Ready) => {
-                idle.title = "Phone plugged in".into();
-                idle.note = Some("Turn the camera on in the page that opened on the phone.".into());
+                idle.title = t.idle_phone_plugged_in.into();
+                idle.note = Some(t.idle_turn_on_camera_page.into());
             }
             (Fast::Failed(e), _, _) => {
-                idle.title = "Connect your phone".into();
+                idle.title = t.idle_connect_phone.into();
                 idle.warn = true;
-                idle.note = Some(format!("USB camera unavailable: {e}"));
+                idle.note = Some(t.idle_usb_unavailable_err(e));
             }
             _ if self.qr.is_some() => {
                 idle.steps = true;
-                idle.chip = Some((Idle::WAITING, Tone::Waiting));
-                idle.scan = Some(Idle::WIFI);
+                idle.chip = Some((t.chip_waiting, Tone::Waiting));
+                idle.scan = Some((t.scan_wifi_title, t.scan_wifi_note));
             }
-            _ => idle.title = "Connect your phone".into(),
+            _ => idle.title = t.idle_connect_phone.into(),
         }
         idle.other = s.usb() == UsbState::Absent
             && s.link() == Link::None
@@ -2718,8 +2712,12 @@ impl App {
         // No system camera means the picture only lives in this window. That is a failure the app
         // can see, but a failed USB camera is the more useful thing to say, so it keeps the board.
         if idle.device.is_none() && idle.fault.is_none() {
-            idle.fault = Some(Fault::new(None, Fault::NO_CAMERA, Fault::NO_CAMERA_DETAIL));
-            idle.chip = Some((Idle::NO_CAMERA, Tone::Alarm));
+            idle.fault = Some(Fault::new(
+                None,
+                t.fault_no_camera,
+                t.fault_no_camera_detail,
+            ));
+            idle.chip = Some((t.chip_no_camera, Tone::Alarm));
         }
         idle
     }
@@ -2753,43 +2751,48 @@ impl App {
     fn device_line(&self) -> Option<String> {
         #[cfg(target_os = "linux")]
         return match (self.shared.camera_device(), self.camera_title()) {
-            (Some(dev), Some(name)) => Some(format!("Camera “{name}”: {dev} · F for full screen")),
+            (Some(dev), Some(name)) => Some(self.text.device_line_linux(&name, &dev)),
             _ => None,
         };
         #[cfg(windows)]
         return self
             .camera_title()
-            .map(|name| format!("Camera “{name}” · F for full screen"));
+            .map(|name| self.text.device_line_win(&name));
         #[cfg(not(any(target_os = "linux", windows)))]
-        Some("F for full screen".into())
+        Some(self.text.device_line_other.into())
     }
 
     /// The sidebar while the picture is coming through, built from what the app really knows.
     fn live(&self) -> Live {
         let s = &self.shared;
+        let t = self.text;
         let mut rows = Vec::new();
         if let Some(info) = s.camera() {
-            rows.push(("Phone", info));
+            rows.push((t.row_phone, info));
         }
         let connection = self.connection_line();
-        rows.push(("Connection", connection.clone()));
+        rows.push((t.row_connection, connection.clone()));
         let camera = self.camera_row();
         let paused = s.paused();
         let ready = camera.is_some() && !paused;
         let headline = if camera.is_none() {
-            "Preview only"
+            t.headline_preview_only
         } else if paused {
-            "Picture paused"
+            t.headline_picture_paused
         } else {
-            "Choose Akuku in your call."
+            t.headline_choose_akuku
         };
         let missing = if cfg!(target_os = "macos") {
-            "Preview only on macOS"
+            t.missing_macos
         } else {
-            "Unavailable · check camera installation"
+            t.missing_camera
         };
-        rows.push(("System camera", camera.unwrap_or_else(|| missing.into())));
+        rows.push((
+            t.row_system_camera,
+            camera.unwrap_or_else(|| missing.into()),
+        ));
         Live {
+            text: t,
             panel_open: self.panel_open,
             controls: s.controls(),
             tab: self.tab,
@@ -2806,11 +2809,12 @@ impl App {
     /// say "encrypted"; the USB page comes over the cable as plain HTTP from localhost, and the
     /// fast USB camera is scrcpy, not the phone page at all.
     fn connection_line(&self) -> String {
+        let t = self.text;
         match (self.shared.fast(), self.shared.link()) {
-            (Fast::On, _) => "USB camera".into(),
-            (_, Link::Wifi) => "Wi-Fi · encrypted".into(),
-            (_, Link::Cable) => "iPhone cable · encrypted".into(),
-            _ => "USB".into(),
+            (Fast::On, _) => t.conn_usb_camera.into(),
+            (_, Link::Wifi) => t.conn_wifi_encrypted.into(),
+            (_, Link::Cable) => t.conn_iphone_cable_encrypted.into(),
+            _ => t.conn_usb.into(),
         }
     }
 
@@ -2852,7 +2856,7 @@ impl App {
         let banner = self
             .shared
             .update_state()
-            .banner(Updater::can_self_update(&self.shared));
+            .banner(Updater::can_self_update(&self.shared), self.text);
         let live = frame.is_some().then(|| self.live());
         let technical = live.as_ref().map(|_| self.technical_line());
         let hovered = self.banner_hover;
@@ -2911,6 +2915,7 @@ impl App {
                     technical,
                     paused,
                     if paused { 1.0 } else { fade.clamp(0.0, 1.0) },
+                    self.text,
                 );
                 BannerLayout::default()
             }
@@ -3136,7 +3141,8 @@ fn draw_idle(
     hovered: Option<BannerHit>,
 ) -> BannerLayout {
     let shell = Shell::new(c.w as f32, c.h as f32, scale);
-    if (idle.steps || idle.scan == Some(Idle::HOTSPOT))
+    if (idle.steps
+        || idle.scan == Some((idle.text.scan_hotspot_title, idle.text.scan_hotspot_note)))
         && let Some(qr) = qr
         && shell.width >= 320.0 * scale
         && shell.height >= 240.0 * scale
@@ -3148,9 +3154,9 @@ fn draw_idle(
         c,
         idle.colors,
         if idle.fault.is_some() {
-            "Check setup"
+            idle.text.status_check_setup
         } else {
-            "Connecting"
+            idle.text.status_connecting
         },
     );
     let preview = shell.preview();
@@ -3498,7 +3504,9 @@ mod tests {
         }
         shared.set_usb(UsbState::Absent, None);
         let v060 = Version::parse("0.6.0").unwrap();
-        let banner = UpdateState::Available(v060.clone()).banner(true).unwrap();
+        let banner = UpdateState::Available(v060.clone())
+            .banner(true, &i18n::EN)
+            .unwrap();
         for (name, w, h) in [
             ("update-wide", 960, 540),
             ("update-tall", 917, 1032),
@@ -3511,7 +3519,7 @@ mod tests {
             done: 21,
             total: Some(50),
         }
-        .banner(true)
+        .banner(true, &i18n::EN)
         .unwrap();
         save(
             "update-downloading",
@@ -3523,7 +3531,7 @@ mod tests {
             version: Some(v060),
             reason: "could not reach download server".into(),
         }
-        .banner(true)
+        .banner(true, &i18n::EN)
         .unwrap();
         save(
             "update-failed",
@@ -3610,6 +3618,7 @@ mod tests {
                     &technical,
                     false,
                     1.0,
+                    &i18n::EN,
                 );
             } else {
                 let shell = Shell::new(w as f32, h as f32, 1.0);
@@ -3651,7 +3660,7 @@ mod tests {
             App::new(bare.clone(), None, None),
         );
         let banner = UpdateState::Available(Version::parse("0.6.0").unwrap())
-            .banner(true)
+            .banner(true, &i18n::EN)
             .unwrap();
         // A QR code is rows of white and ink modules: count white-to-ink edges. A blank card adds two per row.
         let edges = |buf: &[u32]| {
@@ -3745,7 +3754,7 @@ mod tests {
             shared.set_camera_device(None);
             let idle = app.idle();
             let fault = idle.fault.as_ref().expect("no system camera is a failure");
-            assert_eq!(fault.headline, Fault::NO_CAMERA);
+            assert_eq!(fault.headline, app.text.fault_no_camera);
             assert_eq!(fault.label, None);
         }
     }
@@ -3796,7 +3805,9 @@ mod tests {
         let area = Rect::new(0.0, 57.0, w as f32, h as f32 - 57.0 - 64.0);
         let v = Version::parse("0.6.0").unwrap();
 
-        let available = UpdateState::Available(v.clone()).banner(true).unwrap();
+        let available = UpdateState::Available(v.clone())
+            .banner(true, &i18n::EN)
+            .unwrap();
         let layout = draw_banner(&mut canvas, &area, 1.0, &available, None);
         let (rect, action) = layout
             .primary
@@ -3812,7 +3823,7 @@ mod tests {
 
         // Clicking Dismiss on UpToDate clears the banner back to Idle.
         shared.set_update_state(UpdateState::UpToDate);
-        let up_to_date = shared.update_state().banner(true).unwrap();
+        let up_to_date = shared.update_state().banner(true, &i18n::EN).unwrap();
         let ok_layout = draw_banner(&mut canvas, &area, 1.0, &up_to_date, None);
         let (_, dismiss_action) = ok_layout.primary.expect("up-to-date has OK button");
         app.run_banner_action(dismiss_action);
@@ -3824,7 +3835,7 @@ mod tests {
             done: 50,
             total: Some(100),
         }
-        .banner(true)
+        .banner(true, &i18n::EN)
         .unwrap();
         let busy = draw_banner(&mut canvas, &area, 1.0, &downloading, None);
         assert!(busy.primary.is_none());
@@ -3835,7 +3846,7 @@ mod tests {
             version: Some(v),
             reason: "offline".into(),
         }
-        .banner(true)
+        .banner(true, &i18n::EN)
         .unwrap();
         let err = draw_banner(&mut canvas, &area, 1.0, &failed, None);
         let dismiss = err.dismiss.expect("failed banner has a dismiss button");
