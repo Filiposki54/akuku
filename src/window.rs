@@ -28,6 +28,8 @@ const SOFT: u32 = 0xba_be_bd;
 const WHITE: u32 = 0xff_ff_ff;
 const CONCRETE: u32 = 0xed_ed_eb;
 const GRAPHITE: u32 = 0x5c_5c_5c;
+const GOLD: u32 = 0xff_c9_00;
+const PUPIL: u32 = 0x2b_2b_2b;
 const YELLOW: u32 = 0xff_da_35;
 const YELLOW_HOVER: u32 = 0xf0_c8_1e;
 const TILE_DOT: u32 = 0xe0_af_00;
@@ -121,8 +123,36 @@ struct Qr {
 }
 
 impl Qr {
+    /// 11×11 pixel-art Akuku mark aligned 1:1 to QR modules for standard Wi-Fi codes.
+    const LOGO_11: &'static [&'static [u8]] = &[
+        b".GGGGGGGGG.",
+        b"GGGGGGGGGRG",
+        b"GGGGGGGGGGG",
+        b"GGGGGGGGGGG",
+        b"GGGGGGGGGGG",
+        b"GGIIIIIIIGG",
+        b"GGIIPPWIIGG",
+        b"GGIIPPPIIGG",
+        b"GGGIIIIIGGG",
+        b"GGGGIIIGGGG",
+        b".GGGGGGGGG.",
+    ];
+    /// 9×9 pixel-art Akuku mark for compact QR codes.
+    const LOGO_9: &'static [&'static [u8]] = &[
+        b".GGGGGGG.",
+        b"GGGGGGGRG",
+        b"GGGGGGGGG",
+        b"GGGGGGGGG",
+        b"GGIIIIIGG",
+        b"GGIIPWIGG",
+        b"GGIIIIIGG",
+        b"GGGIIIGGG",
+        b".GGGGGGG.",
+    ];
+
     fn new(url: &str) -> Option<Qr> {
-        let code = qrcode::QrCode::new(url).ok()?;
+        // High error correction (30%) keeps the code scannable with the centred pixel logo.
+        let code = qrcode::QrCode::with_error_correction_level(url, qrcode::EcLevel::H).ok()?;
         Some(Qr {
             size: code.width(),
             dark: code
@@ -131,6 +161,43 @@ impl Qr {
                 .map(|c| c == qrcode::Color::Dark)
                 .collect(),
         })
+    }
+
+    fn logo(&self) -> Option<&'static [&'static [u8]]> {
+        if self.size >= 41 {
+            Some(Self::LOGO_11)
+        } else if self.size >= 29 {
+            Some(Self::LOGO_9)
+        } else {
+            None
+        }
+    }
+
+    fn module_color(&self, mx: usize, my: usize) -> Option<u32> {
+        if let Some(logo) = self.logo() {
+            let n = logo.len();
+            let clear = n + 2;
+            let start = (self.size - clear) / 2;
+            let end = start + clear;
+            if (start..end).contains(&mx) && (start..end).contains(&my) {
+                let lx = mx.checked_sub(start + 1);
+                let ly = my.checked_sub(start + 1);
+                if let (Some(lx), Some(ly)) = (lx, ly)
+                    && lx < n
+                    && ly < n
+                {
+                    return match logo[ly][lx] {
+                        b'G' => Some(GOLD),
+                        b'I' => Some(INK),
+                        b'P' => Some(PUPIL),
+                        b'R' => Some(RED),
+                        _ => None,
+                    };
+                }
+                return None;
+            }
+        }
+        self.dark[my * self.size + mx].then_some(INK)
     }
 
     /// Keeps `slot` showing the code for `url`, building it again only when the link changes.
@@ -289,15 +356,15 @@ fn draw_qr(qr: &Qr, c: &mut Canvas, x: usize, y: usize, side: usize) {
     );
     for my in 0..qr.size {
         for mx in 0..qr.size {
-            if !qr.dark[my * qr.size + mx] {
+            let Some(color) = qr.module_color(mx, my) else {
                 continue;
-            }
+            };
             let (px, py) = (x + (mx + 4) * module, y + (my + 4) * module);
             if px + module > c.w || py + module > c.h {
                 continue;
             }
             for row in c.buf[py * c.w..].chunks_mut(c.w).take(module) {
-                row[px..px + module].fill(INK);
+                row[px..px + module].fill(color);
             }
         }
     }
