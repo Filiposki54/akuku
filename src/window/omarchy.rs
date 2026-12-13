@@ -112,6 +112,7 @@ impl Omarchy {
             background,
             foreground,
             accent,
+            accent_text: super::INK,
             soft: foreground,
             secondary: foreground,
             dot: (background, 0.23),

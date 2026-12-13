@@ -86,6 +86,7 @@ struct Palette {
     soft: u32,
     secondary: u32,
     accent: u32,
+    accent_text: u32,
     dot: Paint,
     idle_background: u32,
     preview_text: TextColors,
@@ -102,6 +103,7 @@ impl Palette {
             soft: SOFT,
             secondary: CONCRETE,
             accent: YELLOW,
+            accent_text: INK,
             dot: (TILE_DOT, 1.0),
             idle_background: INK,
             preview_text: TextColors::DARK,
@@ -1840,7 +1842,10 @@ impl Live {
         let grouped = matches!(action, CameraAction::Tab(_) | CameraAction::Toggle)
             || matches!(label, "<" | ">");
         let (bg, fg) = if selected {
-            ((self.colors.accent, if hover { 0.87 } else { 1.0 }), INK)
+            (
+                (self.colors.accent, if hover { 0.87 } else { 1.0 }),
+                self.colors.accent_text,
+            )
         } else {
             (
                 (
@@ -3575,13 +3580,15 @@ mod tests {
                 .collect(),
         };
         let technical = app.technical_line();
-        let live = app.live();
+        let mut live = app.live();
         for (name, w, h, full) in [
             ("live-wide", 960, 540, false),
+            ("live-controls", 960, 540, false),
             ("live-full", 960, 540, true),
             ("live-short", 760, 300, false),
             ("live-narrow", 480, 360, true),
         ] {
+            live.panel_open = name == "live-controls";
             let mut buf = vec![INK; w * h];
             if full {
                 Blit::fill(

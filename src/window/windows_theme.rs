@@ -42,6 +42,7 @@ impl WindowsTheme {
                 soft: 0x37_38_39,
                 secondary: 0x49_4a_4b,
                 accent: 0x85_53_00,
+                accent_text: super::WHITE,
                 dot: (INK, 0.22),
                 idle_background: 0xe7_e6_de,
                 preview_text: TextColors::LIGHT,
