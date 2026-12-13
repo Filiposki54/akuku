@@ -105,10 +105,18 @@ unshare -rnm bash -c 'mount -t tmpfs none /sys/class/video4linux; ip link set lo
   AKUKU_VERIFY_NO_WINDOW=1 .agents/skills/verify-akuku/verify.sh all'
 ```
 
-## Not covered
+## Physical phone
+
+The agent runs the test. Use a phone offered for this session when the result depends on hardware. Collect any necessary requests for physical help (connect, unlock, approve a device prompt) into one short message. Continue independent checks while waiting. If access or control is unavailable, report the exact step as `SKIP` and why.
+
+Use an isolated test session. Leave the maintainer's running camera and pairing alone. Check which build and page the phone actually loaded. A published page cannot prove an unpublished edit. For Android USB see [usb.md](features/usb.md), for iPhone see [iphone-hotspot.md](features/iphone-hotspot.md).
+
+Use the desktop controls or an available phone UI driver to change a setting. For example, change exposure, inspect the picture on the computer and restore the original setting. Check that the picture recovers without restarting. A label or protocol reply alone cannot prove this. Restore test settings, close only your session and keep private camera images and device identifiers out of the PR.
+
+## Not covered by the automated run
 
 - Chrome Translate itself, real camera hardware, and Chrome's Local Network Access prompt on a page from github.io need a real phone. `notranslate` and the layout checks cover what can be checked here.
-- USB (adb and scrcpy) needs a real phone. Use `--no-usb` here and ask the maintainer to test USB with their phone.
+- USB (adb and scrcpy) needs a separate physical phone session. The automated run uses `--no-usb`.
 - iPhone over USB needs a real iPhone. `iphone.sh` simulates its Personal Hotspot link in a network namespace. See `features/iphone-hotspot.md`.
 - The published GitHub Pages copy of the phone page changes only after a merge. After a merge that changes `src/phone.html`, check that the commit's `pages` run succeeded.
 - Windows runs only in the maintainer's VM: `packaging/test-windows.sh`. See AGENTS.md.

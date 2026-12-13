@@ -20,7 +20,8 @@ Preconditions:
 
 - A real Android phone with USB debugging, `adb` and `scrcpy`. `verify.sh` launches with `--no-usb`, so start Akuku without it for this feature.
 
-- **Not automated.** Report USB as not verified and ask the maintainer to test it with their phone.
+- Follow the [physical phone instructions](../SKILL.md#physical-phone). Before launching with USB enabled, check `adb devices` locally. Akuku tries every authorized device, so keep unrelated devices out of the test environment or skip USB. Never stop a foreign adb server.
+- Once the test phone connects, use the Akuku window or available phone UI controls. Check the requested lens, resolution or frame rate on the computer and restore the starting mode. Report unsupported or unreachable steps as `SKIP`.
 
 ## Gotchas
 

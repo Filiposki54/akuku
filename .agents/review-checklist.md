@@ -21,6 +21,7 @@ Return:
 - Every affected surface in `AGENTS.md` is either verified or listed under `Not verified`.
 
 ## 4. Verification, keep bar & PR rules
+- For a feature release PR, check that the independent usability session describes actions and visible results, with failures and skipped paths clearly identified. A code review score cannot establish usability.
 - One problem per PR; high-risk areas (security, pairing, TLS, WebRTC, network exposure, packaging, releases, CI) use `needs-maintainer` instead of auto-merge.
 - Bug fixes have a real before/after proof; `SKIP` is never reported as `PASS`.
 - Permanent Rust/phone tests have a mutation (`verify.sh mutate`) and a row in `docs/testing.md`.
