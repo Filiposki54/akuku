@@ -69,6 +69,10 @@ To drive other features, keep the run open (`launch`, then `phone`, and no `clea
 
 `eval` prints the result as JSON. `shot` saves a screenshot of the phone page in the run directory. The page uses stable element ids such as `#status`, `#sub`, `#settingsBtn` and `#r1080`. The recipes are in `features/`.
 
+## Pre-PR review
+
+For now, request the first independent review from Mistral (Mistral Large 4) using `.agents/review-checklist.md`. If Mistral wrote the change, use another provider. Pairing, TLS and WebRTC changes still require three independent providers as described in `AGENTS.md`.
+
 ## Evidence
 
 Evidence stays in `target/verify-akuku/<time>/`. `target/verify-akuku/latest` links to the last run.
