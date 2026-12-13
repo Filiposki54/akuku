@@ -1814,7 +1814,7 @@ impl Live {
             c,
             buttons,
             Rect::new(right - 138.0 * s, y + 9.0 * s, 138.0 * s, 36.0 * s),
-            "Camera   D",
+            "Camera",
             CameraAction::Toggle,
             true,
         );
@@ -1831,20 +1831,63 @@ impl Live {
     ) {
         let ink = self.colors.panel_text.title;
         let hover = self.hover.as_ref() == Some(&action);
-        let (bg, fg) = if selected && !self.panel_open {
-            ((self.colors.accent, if hover { 0.8 } else { 1.0 }), INK)
-        } else if selected {
-            ((ink, 1.0), self.colors.sidebar)
+        let grouped = matches!(action, CameraAction::Tab(_) | CameraAction::Toggle)
+            || matches!(label, "‹" | "›");
+        let (bg, fg) = if selected {
+            ((self.colors.accent, if hover { 0.87 } else { 1.0 }), INK)
         } else {
-            ((ink, if hover { 0.18 } else { 0.07 }), ink)
+            (
+                (
+                    ink,
+                    if hover {
+                        0.14
+                    } else if grouped {
+                        0.0
+                    } else {
+                        0.07
+                    },
+                ),
+                ink,
+            )
         };
-        c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.28, bg);
+        c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.26, bg);
         let font = &draw::fonts().bold;
-        let size = r.h * if label.len() == 1 { 0.58 } else { 0.4 };
+        let size = r.h
+            * if matches!(label, "‹" | "›") {
+                0.62
+            } else {
+                0.4
+            };
+        let mut center = r.x + r.w / 2.0;
+        if action == CameraAction::Toggle {
+            let unit = r.h / 32.0;
+            let x = r.right() - 30.0 * unit;
+            c.round_rect(
+                x,
+                r.y + 5.0 * unit,
+                22.0 * unit,
+                22.0 * unit,
+                5.0 * unit,
+                (fg, 0.12),
+            );
+            c.text(
+                font,
+                12.0 * unit,
+                x + 6.5 * unit,
+                r.y + 20.0 * unit,
+                (fg, 1.0),
+                "D",
+            );
+            center -= 13.0 * unit;
+            if !self.panel_open {
+                Self::sliders(c, r.x + 12.0 * unit, r.y + 8.0 * unit, 0.72 * unit, fg);
+                center += 10.0 * unit;
+            }
+        }
         c.text(
             font,
             size,
-            r.x + (r.w - draw::measure(font, size, label)) * 0.5,
+            center - draw::measure(font, size, label) * 0.5,
             r.y + r.h * 0.5 + size * 0.34,
             (fg, 1.0),
             label,
@@ -1852,15 +1895,23 @@ impl Live {
         buttons.0.push((r, action));
     }
 
+    fn sliders(c: &mut Canvas, x: f32, y: f32, s: f32, ink: u32) {
+        for (dx, dy) in [(7.0, 5.0), (15.0, 16.0)] {
+            c.round_rect(x + s, y + (dy - 1.0) * s, 20.0 * s, 2.0 * s, s, (ink, 1.0));
+            c.circle(x + dx * s, y + dy * s, 3.5 * s, (ink, 1.0));
+        }
+    }
+
     fn controls(&self, c: &mut Canvas, panel: &Rect, scale: f32, buttons: &mut Buttons) {
         let f = draw::fonts();
         let ink = self.colors.panel_text.title;
         let (x, y, w) = (panel.x, panel.y, panel.w);
-        let s = scale.min(panel.h / 370.0);
+        let s = scale.min(panel.h / 350.0);
+        Self::sliders(c, x, y + 5.0 * s, s, ink);
         c.text(
             &f.extra_bold,
             24.0 * s,
-            x,
+            x + 34.0 * s,
             y + 24.0 * s,
             (ink, 1.0),
             "Camera",
@@ -1869,10 +1920,11 @@ impl Live {
             c,
             buttons,
             Rect::new(x + w - 78.0 * s, y, 78.0 * s, 32.0 * s),
-            "Close  D",
+            "Close",
             CameraAction::Toggle,
             false,
         );
+        c.round_rect(x, y + 48.0 * s, w, 40.0 * s, 11.0 * s, (ink, 0.07));
         for (i, (tab, label)) in [
             (CameraTab::Stream, "Stream"),
             (CameraTab::Image, "Image"),
@@ -1885,9 +1937,9 @@ impl Live {
                 c,
                 buttons,
                 Rect::new(
-                    x + i as f32 * (w + 6.0 * s) / 3.0,
-                    y + 46.0 * s,
-                    (w - 12.0 * s) / 3.0,
+                    x + 3.0 * s + i as f32 * (w - 6.0 * s) / 3.0,
+                    y + 51.0 * s,
+                    (w - 6.0 * s) / 3.0,
                     34.0 * s,
                 ),
                 label,
@@ -1895,7 +1947,7 @@ impl Live {
                 self.tab == tab,
             );
         }
-        let top = y + 96.0 * s;
+        let top = y + 100.0 * s;
         if self.tab == CameraTab::Info {
             self.sidebar(c, &Rect::new(x, top, w, panel.bottom() - top), scale);
             return;
@@ -1930,7 +1982,17 @@ impl Live {
             ],
         };
         let mut y = top;
-        let height = ((panel.bottom() - top) / rows.len() as f32).min(57.0 * scale);
+        let visible = rows
+            .iter()
+            .filter(|(key, _)| {
+                self.controls
+                    .1
+                    .split(';')
+                    .any(|entry| entry.starts_with(key))
+            })
+            .count()
+            .max(1);
+        let height = ((panel.bottom() - top) / visible as f32).min(60.0 * scale);
         for &(key, label) in rows {
             let Some(entry) = self
                 .controls
@@ -1945,12 +2007,22 @@ impl Live {
             let mid = y + height * 0.5;
             let unit = (height * 0.8).min(35.0 * scale);
             let size = (unit * 0.46).min(14.0 * scale);
-            c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
+            if y > top {
+                c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
+            }
             c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), label);
             let right = x + w;
             let single = matches!(key, "pause" | "mic");
             if editable {
                 if single {
+                    if value != "Paused" {
+                        c.circle(
+                            right - 163.0 * scale,
+                            mid,
+                            size * 0.24,
+                            (self.colors.ready, 1.0),
+                        );
+                    }
                     let action = if key == "mic" {
                         "Mute"
                     } else if value == "Live" {
@@ -1967,8 +2039,16 @@ impl Live {
                         false,
                     );
                 } else {
+                    c.round_rect(
+                        right - 174.0 * scale,
+                        mid - unit / 2.0,
+                        174.0 * scale,
+                        unit,
+                        unit * 0.28,
+                        (ink, 0.07),
+                    );
                     for (left, dir, symbol) in
-                        [(right - 174.0 * scale, "-", "<"), (right - unit, "+", ">")]
+                        [(right - 174.0 * scale, "-", "‹"), (right - unit, "+", "›")]
                     {
                         self.button(
                             c,

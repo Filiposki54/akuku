@@ -444,32 +444,29 @@ function formatParam(key, v) {
 
 // Only advertise to a desktop that requested controls on this connection.
 // Commands name a camera setting, never an arbitrary element on the page.
-let controlSocket = null, lastControls = '', hardware = new Map();
+const hardware = new Map();
+let lastControls = '';
 function desktopControls(command) {
-  if (!ws || controlSocket !== ws || ws.readyState !== 1) return;
+  if (!ws?.controls || ws.readyState !== 1) return;
   const items = new Map();
-  function choice(key, value, options, apply) {
-    const index = options.indexOf(value);
+  function choice(key, value, current, options, apply) {
+    const index = options.indexOf(current);
     items.set(key, {value, change: options.length > 1 && index >= 0
       ? step => apply(options[(index + step + options.length) % options.length]) : null});
   }
   const available = ids => ids.filter(id => !$('#' + id).disabled);
   const lens = currentLens();
   const enabled = lenses.filter(l => usbReady || l.kind !== 'u');
-  choice('lens', lens, enabled, l => chooseLens(l.id));
-  items.get('lens').value = lens?.label || 'Default';
+  choice('lens', lens?.label || 'Default', lens, enabled, l => chooseLens(l.id));
   const sizes = available(['r720', 'r1080', 'r2160']);
   if (!$('#auto').hidden) sizes.push('auto');
   const size = automatic ? 'auto' : 'r' + H;
-  choice('size', size, sizes, id => $('#' + id).click());
-  items.get('size').value = automatic ? 'Auto' : H === 2160 ? '4K' : H + 'p';
+  const click = id => $('#' + id).click();
+  choice('size', automatic ? 'Auto' : H === 2160 ? '4K' : H + 'p', size, sizes, click);
   const rate = $('#m60').getAttribute('aria-pressed') === 'true' ? 'm60' : 'm30';
-  choice('rate', rate, available(['m30', 'm60']), id => $('#' + id).click());
-  items.get('rate').value = rate.slice(1) + ' fps';
-  choice('rotate', rot, [0, 90, 180, 270], angle => setOrient(angle, flip, true));
-  items.get('rotate').value = rot + '°';
-  choice('flip', flip, ['n', 'm', 'v'], f => setOrient(rot, f, true));
-  items.get('flip').value = {n:'Off', m:'Mirror', v:'Vertical'}[flip];
+  choice('rate', rate.slice(1) + ' fps', rate, available(['m30', 'm60']), click);
+  choice('rotate', rot + '°', rot, [0, 90, 180, 270], angle => setOrient(angle, flip, true));
+  choice('flip', {n:'Off', m:'Mirror', v:'Vertical'}[flip], flip, ['n', 'm', 'v'], f => setOrient(rot, f, true));
   items.set('pause', {value: paused ? 'Paused' : 'Live', change: () => $('#pause').click()});
   items.set('mic', {value: micWanted ? 'On' : 'Off', change: micWanted ? () => {
     micWanted = false;
@@ -521,7 +518,7 @@ function cameraTools(track) {
       finally { if (!pending.has(key)) onDone?.(); }
     }
     applying = false;
-    queueMicrotask(() => desktopControls());
+    queueMicrotask(desktopControls);
   };
   const setNeedle = (cap, v) => {
     const p = Math.max(0, Math.min(1, (v - cap.min) / (cap.max - cap.min)));
@@ -824,7 +821,7 @@ function stopMic() {
 }
 
 function setPaused(on) {
-  queueMicrotask(() => desktopControls());
+  queueMicrotask(desktopControls);
   paused = on;
   $('#pause').setAttribute('aria-pressed', String(on));
   $('#pauseLabel').textContent = on ? 'Resume' : 'Pause';
@@ -833,7 +830,7 @@ function setPaused(on) {
 }
 
 function updateMic() {
-  queueMicrotask(() => desktopControls());
+  queueMicrotask(desktopControls);
   $('#mic').setAttribute('aria-pressed', micWanted);
   $('#micLabel').textContent = micWanted ? 'Mic on' : 'Mic off';
 }
@@ -909,16 +906,21 @@ function onSize(text) {
 
 // Orientation (rot degrees, flip n/m/v) stays hidden until echoed by the computer.
 function setOrient(r, f, send) {
-  queueMicrotask(() => desktopControls());
+  queueMicrotask(desktopControls);
   rot = r; flip = f;
   for (const b of [$('#o0'), $('#o90'), $('#o180'), $('#o270')])
     b.setAttribute('aria-pressed', +b.id.slice(1) === r);
   for (const b of [$('#fn'), $('#fm'), $('#fv')])
     b.setAttribute('aria-pressed', b.id === 'f' + f);
-  if (send) sendText('orient:' + r + (f === 'n' ? '' : f));
+  if (send && ws) {
+    // Only the phone writes orientation. A delayed echo must not undo the next click.
+    ws.localOrient = true;
+    sendText('orient:' + r + (f === 'n' ? '' : f));
+  }
 }
 
 function onOrient(text) {
+  if (ws?.localOrient) return;
   const m = /^(\d{1,3})([mv]?)$/.exec(text);
   if (!m || ![0, 90, 180, 270].includes(+m[1])) return;
   for (const g of document.querySelectorAll('.group.orient')) g.hidden = false;
@@ -1122,7 +1124,7 @@ function connect() {
   sock.onmessage = ({data}) => {
     if (ws !== sock) return;
     sock.heard = performance.now();
-    if (data === 'controls?') { controlSocket = sock; lastControls = ''; queueMicrotask(() => desktopControls()); return; }
+    if (data === 'controls?') { sock.controls = true; lastControls = ''; queueMicrotask(desktopControls); return; }
     if (data.startsWith('adjust:')) return desktopControls(data);
     if (data === 'k') { inflight = Math.max(0, inflight - 1); return; }
     if (data === 'key') { needKey = true; return; }
@@ -1215,7 +1217,7 @@ function profile(auto, high) {
   showProfile();
 }
 function showProfile() {
-  queueMicrotask(() => desktopControls());
+  queueMicrotask(desktopControls);
   const wifi = !cable && location.hostname !== 'localhost' && !!stream;
   $('#auto').hidden = $('#profiles').hidden = !wifi;
   if (ws?.readyState !== 1) {

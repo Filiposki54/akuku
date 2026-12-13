@@ -113,6 +113,7 @@ await check('desktop-controls', async () => {
   const state = () => main.tab.eval('lastControls');
   const initial = await state();
   await main.computerSays('adjust:rotate:+');
+  await main.computerSays('orient:0');
   const rotated = await state();
   await main.computerSays('adjust:rotate:-');
   const restored = await state();
@@ -168,7 +169,7 @@ await check('orient', async () => {
   // Record what the page sends; the computer echoes the stored orientation back through onOrient.
   await main.tab.eval(`(() => { window.__sent = []; window.__send = ws.send.bind(ws);
     window.__wrap = ws.send = (d) => { if (typeof d === 'string') window.__sent.push(d); return window.__send(d); }; return true; })()`);
-  const sent = () => main.tab.eval('window.__sent.join(",")');
+  const sent = () => main.tab.eval('window.__sent.filter(d => d.startsWith("orient:")).join(",")');
   const orientState = () => main.tab.eval('[rot, flip].join("")');
   const untilSent = async (needle, ms) => {
     const end = Date.now() + ms;
