@@ -1832,7 +1832,7 @@ impl Live {
         let ink = self.colors.panel_text.title;
         let hover = self.hover.as_ref() == Some(&action);
         let grouped = matches!(action, CameraAction::Tab(_) | CameraAction::Toggle)
-            || matches!(label, "‹" | "›");
+            || matches!(label, "<" | ">");
         let (bg, fg) = if selected {
             ((self.colors.accent, if hover { 0.87 } else { 1.0 }), INK)
         } else {
@@ -1853,7 +1853,7 @@ impl Live {
         c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.26, bg);
         let font = &draw::fonts().bold;
         let size = r.h
-            * if matches!(label, "‹" | "›") {
+            * if matches!(label, "<" | ">") {
                 0.62
             } else {
                 0.4
@@ -2048,7 +2048,7 @@ impl Live {
                         (ink, 0.07),
                     );
                     for (left, dir, symbol) in
-                        [(right - 174.0 * scale, "-", "‹"), (right - unit, "+", "›")]
+                        [(right - 174.0 * scale, "-", "<"), (right - unit, "+", ">")]
                     {
                         self.button(
                             c,
