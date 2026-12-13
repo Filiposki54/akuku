@@ -175,6 +175,10 @@ translated-page ;; notranslate ;; @a26945d
 stats-over-pills ;; layout/live ;; @068a312
 button-too-wide ;; +takeover layout/trust ;; </style> ==> #trust{min-width:420px}</style>
 stale-live ;; stale-live ;; @a9e202b
+offline-controls ;; stale-live ;; const online = ws?.readyState === 1; ==> const online = true;
+offline-dim ;; stale-live ;; stopCamera(); stopMic(); setPaused(false); $('#dim').hidden = true; ==> stopCamera(); stopMic(); setPaused(false);
+offline-chips ;; stale-live ;; .pill{display:flex}.pill,.chip{ ==> .pill,.chip{display:flex;
+offline-mic ;; stale-live ;; for (const id of ['mic', 'lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online; ==> for (const id of ['lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online;
 no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 1500); ==> retry = 0;
 no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
 broken-link-silent ;; broken-link ;; status('This link is broken. Scan the QR code on your computer again.', 'warn'); ==> status('Connecting…');
