@@ -20,11 +20,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{
-    CHECK_UPDATE_LABEL, Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE,
-    TOGGLE_LABEL, Tone,
-};
+use crate::i18n::LangChoice;
+use crate::setup;
 use crate::window::windows_theme::WindowsTheme;
+
+use super::{Command, Icon, Sender, TITLE, Tone};
 
 const CALLBACK: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
@@ -33,11 +33,14 @@ const MENU_QUIT: usize = 2;
 const MENU_RESET: usize = 3;
 const MENU_UPDATE: usize = 4;
 const MENU_THEME: usize = 5;
+const MENU_LANG_BASE: usize = 100;
 
 struct State {
     sender: Sender,
     data: NOTIFYICONDATAW,
     taskbar_created: u32,
+    live: bool,
+    lang: LangChoice,
     update_label: String,
     update_enabled: bool,
 }
@@ -108,7 +111,8 @@ impl Tray {
             hIcon: icon,
             ..Default::default()
         };
-        Self::set_tip(&mut data, false);
+        let lang = setup::saved_lang();
+        Self::set_tip(&mut data, false, lang);
         // Explorer broadcasts this when it starts or restarts, and the icon must be added again.
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         // Before Explorer is up (right after sign-in) this fails, and TaskbarCreated adds it later.
@@ -118,7 +122,9 @@ impl Tray {
                 sender,
                 data,
                 taskbar_created,
-                update_label: CHECK_UPDATE_LABEL.into(),
+                live: false,
+                lang,
+                update_label: lang.resolve().text().tray_check_update.into(),
                 update_enabled: true,
             })
         });
@@ -137,7 +143,8 @@ impl Tray {
             };
             let old = state.data.hIcon;
             state.data.hIcon = icon;
-            Self::set_tip(&mut state.data, live);
+            state.live = live;
+            Self::set_tip(&mut state.data, live, state.lang);
             let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &state.data) };
             let _ = unsafe { DestroyIcon(old) };
             true
@@ -197,9 +204,23 @@ impl Tray {
         }
     }
 
-    fn set_tip(data: &mut NOTIFYICONDATAW, live: bool) {
+    pub fn set_lang(&self, lang: LangChoice) {
+        STATE.with_borrow_mut(|s| {
+            if let Some(state) = s.as_mut() {
+                state.lang = lang;
+                Self::set_tip(&mut state.data, state.live, lang);
+                let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &state.data) };
+            }
+        });
+    }
+
+    fn set_tip(data: &mut NOTIFYICONDATAW, live: bool, lang: LangChoice) {
         data.szTip.fill(0);
-        let text = if live { LIVE_TITLE } else { TITLE };
+        let text = if live {
+            lang.resolve().text().tray_live_title
+        } else {
+            TITLE
+        };
         for (dst, src) in data.szTip.iter_mut().zip(text.encode_utf16()) {
             *dst = src;
         }
@@ -209,7 +230,7 @@ impl Tray {
         text.encode_utf16().chain([0]).collect()
     }
 
-    unsafe fn add_themes(menu: HMENU) {
+    unsafe fn add_themes(menu: HMENU, theme_label: &str) {
         let Ok(themes) = (unsafe { CreatePopupMenu() }) else {
             return;
         };
@@ -225,20 +246,35 @@ impl Tray {
                 unsafe { AppendMenuW(themes, flags, MENU_THEME + index, PCWSTR(label.as_ptr())) };
         }
         // On success the parent menu owns the submenu.
-        if unsafe { AppendMenuW(menu, MF_POPUP, themes.0 as usize, w!("Theme")) }.is_err() {
+        let theme_title = Self::wide(theme_label);
+        if unsafe { AppendMenuW(menu, MF_POPUP, themes.0 as usize, PCWSTR(theme_title.as_ptr())) }
+            .is_err()
+        {
             let _ = unsafe { DestroyMenu(themes) };
         }
     }
 
     /// Shows the menu at the pointer and returns the chosen command.
-    unsafe fn menu(hwnd: HWND, update_label: &str, update_enabled: bool) -> Option<Command> {
+    unsafe fn menu(
+        hwnd: HWND,
+        lang: LangChoice,
+        update_label: &str,
+        update_enabled: bool,
+    ) -> Option<Command> {
+        let t = lang.resolve().text();
         let menu = unsafe { CreatePopupMenu() }.ok()?;
-        let (toggle, reset, update, quit) = (
-            Self::wide(TOGGLE_LABEL),
-            Self::wide(RESET_LABEL),
+        let lang_menu = unsafe { CreatePopupMenu() }.ok()?;
+        let (toggle, lang_title, reset, update, quit) = (
+            Self::wide(t.tray_toggle),
+            Self::wide(t.tray_language),
+            Self::wide(t.tray_reset_pairing),
             Self::wide(update_label),
-            Self::wide(QUIT_LABEL),
+            Self::wide(t.tray_quit),
         );
+        let lang_labels: Vec<Vec<u16>> = LangChoice::ALL
+            .iter()
+            .map(|&choice| Self::wide(choice.menu_label(t)))
+            .collect();
         let update_flags = if update_enabled {
             MF_STRING
         } else {
@@ -246,8 +282,22 @@ impl Tray {
         };
         let mut point = POINT::default();
         let chosen = unsafe {
+            for (i, (&choice, label)) in LangChoice::ALL.iter().zip(&lang_labels).enumerate() {
+                let flags = if choice == lang {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING
+                };
+                let _ = AppendMenuW(lang_menu, flags, MENU_LANG_BASE + i, PCWSTR(label.as_ptr()));
+            }
             let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
-            Self::add_themes(menu);
+            Self::add_themes(menu, t.tray_theme);
+            let _ = AppendMenuW(
+                menu,
+                MF_POPUP,
+                lang_menu.0 as usize,
+                PCWSTR(lang_title.as_ptr()),
+            );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, MENU_RESET, PCWSTR(reset.as_ptr()));
             let _ = AppendMenuW(menu, update_flags, MENU_UPDATE, PCWSTR(update.as_ptr()));
@@ -267,6 +317,10 @@ impl Tray {
             MENU_RESET => Some(Command::ResetPairing),
             MENU_UPDATE if update_enabled => Some(Command::Update),
             MENU_QUIT => Some(Command::Quit),
+            id if id >= MENU_LANG_BASE => LangChoice::ALL
+                .get(id - MENU_LANG_BASE)
+                .copied()
+                .map(Command::Language),
             MENU_THEME.. => WindowsTheme::CHOICES
                 .get(chosen - MENU_THEME)
                 .copied()
@@ -282,13 +336,14 @@ impl Tray {
         lparam: LPARAM,
     ) -> LRESULT {
         // Clone what is needed and release the borrow: the menu's modal loop calls back in here.
-        let Some((sender, data, taskbar_created, update_label, update_enabled)) = STATE
+        let Some((sender, data, taskbar_created, lang, update_label, update_enabled)) = STATE
             .with_borrow(|s| {
                 s.as_ref().map(|s| {
                     (
                         s.sender.clone(),
                         s.data,
                         s.taskbar_created,
+                        s.lang,
                         s.update_label.clone(),
                         s.update_enabled,
                     )
@@ -302,7 +357,7 @@ impl Tray {
                 let command = match lparam.0 as u32 {
                     WM_LBUTTONUP => Some(Command::Toggle),
                     WM_RBUTTONUP | WM_CONTEXTMENU => unsafe {
-                        Self::menu(hwnd, &update_label, update_enabled)
+                        Self::menu(hwnd, lang, &update_label, update_enabled)
                     },
                     _ => None,
                 };

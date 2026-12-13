@@ -515,6 +515,20 @@ pub fn save_theme(choice: &str) -> io::Result<()> {
     write_private(&StateDir::path()?.join("theme"), choice.as_bytes())
 }
 
+pub fn saved_lang() -> crate::i18n::LangChoice {
+    StateDir::path()
+        .ok()
+        .and_then(|dir| fs::read_to_string(dir.join("lang")).ok())
+        .map(|text| crate::i18n::LangChoice::parse(&text))
+        .unwrap_or_default()
+}
+
+pub fn save_lang(choice: crate::i18n::LangChoice) -> io::Result<()> {
+    let dir = StateDir::path()?;
+    private_dir(&dir)?;
+    write_private(&dir.join("lang"), choice.id().as_bytes())
+}
+
 pub fn saved_size() -> Option<(u32, u32)> {
     let text = fs::read_to_string(StateDir::path().ok()?.join("size")).ok()?;
     let (w, h) = text.trim().split_once('x')?;

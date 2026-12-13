@@ -26,7 +26,7 @@ fetch() { curl -fsSL "$RAW/$1" -o "$2"; }
 
 # Everything the UI draws on top of the Latin ranges: quotes, ellipsis, dashes,
 # multiplication and middle dots, bullets, arrows and the status marks.
-PUNCT="U+2018,U+2019,U+201C,U+201D,U+2026,U+2013,U+2014,U+00D7,U+00B7,U+2022,U+2190,U+2192,U+2713,U+25CF"
+PUNCT="U+2018,U+2019,U+201C,U+201D,U+201E,U+2026,U+2013,U+2014,U+00D7,U+00B7,U+2022,U+2190,U+2192,U+2713,U+25CF"
 LATIN="U+0020-007E,U+00A0-00FF,U+0100-017F"
 
 # The program draws with ab_glyph, which reads the legacy kern table only, never
@@ -70,11 +70,22 @@ subset "$WORK/DMMono-Regular.ttf" --output-file="$OUT/DMMono-Regular.ttf" \
     --unicodes="U+0020-007E,U+00D7,U+00B7,U+2026" --layout-features='' \
     --no-hinting --name-IDs='*' --drop-tables+="$DEAD"
 
-# Noto Sans JP 700: only the small Japanese labels the window actually draws.
-JP_TEXT='アクク スマホ パソコン ばあ 別のホーム !'
+# Noto Sans JP 700: the decorative Japanese labels plus every glyph used by the JA translation.
+JP_TEXT='アクク スマホ パソコン ばあ 別のホーム ! 日本語'
 fetch "ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf" "$WORK/NotoSansJP.ttf"
 fetch "ofl/notosansjp/OFL.txt" "$OUT/OFL-NotoSansJP.txt"
-jp_unicodes=$(py -c 'import sys; print(",".join(f"U+{ord(c):04X}" for c in sorted(set(sys.argv[1]))))' "$JP_TEXT")
+jp_unicodes=$(python3 -c '
+import pathlib, re, sys
+chars = set(sys.argv[1])
+src = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+m = re.search(r"pub static JA: Text = Text \{.*?\n\};", src, re.S)
+if m:
+    for s in re.findall(r"\"([^\"]*)\"", m.group(0)):
+        for ch in s:
+            if ord(ch) > 0x7f:
+                chars.add(ch)
+print(",".join(f"U+{ord(c):04X}" for c in sorted(chars)))
+' "$JP_TEXT" "$ROOT/src/i18n.rs")
 ft varLib.instancer "$WORK/NotoSansJP.ttf" wght=700 -o "$WORK/NotoSansJP-700.ttf" >/dev/null
 subset "$WORK/NotoSansJP-700.ttf" --output-file="$OUT/NotoSansJP-Bold.ttf" \
     --unicodes="$jp_unicodes" --layout-features='' \
