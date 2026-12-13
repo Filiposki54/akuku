@@ -43,6 +43,75 @@ const ALARM: u32 = 0xfd_ec_ea;
 /// The translucent pill that carries the technical line over the picture.
 const PILL: u32 = 0x0c_0d_11;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod omarchy;
+
+#[derive(Clone, Copy, PartialEq)]
+struct TextColors {
+    title: u32,
+    muted: Paint,
+    faint: Paint,
+}
+
+impl TextColors {
+    const DARK: Self = Self {
+        title: WHITE,
+        muted: (CONCRETE, 0.66),
+        faint: (CONCRETE, 0.55),
+    };
+    const LIGHT: Self = Self {
+        title: INK,
+        muted: (GRAPHITE, 1.0),
+        faint: (GRAPHITE, 1.0),
+    };
+
+    #[cfg(target_os = "linux")]
+    fn themed(foreground: u32) -> Self {
+        Self {
+            title: foreground,
+            muted: (foreground, 0.82),
+            faint: (foreground, 0.75),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Palette {
+    background: u32,
+    foreground: u32,
+    soft: u32,
+    secondary: u32,
+    accent: u32,
+    dot: Paint,
+    idle_background: u32,
+    preview_text: TextColors,
+    ready: u32,
+    sidebar: u32,
+    panel_text: TextColors,
+}
+
+impl Palette {
+    fn akuku(dark: bool) -> Self {
+        Self {
+            background: STAGE,
+            foreground: WHITE,
+            soft: SOFT,
+            secondary: CONCRETE,
+            accent: YELLOW,
+            dot: (TILE_DOT, 1.0),
+            idle_background: INK,
+            preview_text: TextColors::DARK,
+            ready: 0xab_eb_bd,
+            sidebar: if dark { 0x20_21_21 } else { 0xf6_f5_ee },
+            panel_text: if dark {
+                TextColors::DARK
+            } else {
+                TextColors::LIGHT
+            },
+        }
+    }
+}
+
 const OVERLAY_TIME: Duration = Duration::from_secs(4);
 const OVERLAY_FADE: f32 = 0.4;
 
@@ -178,6 +247,11 @@ struct Placement {
 }
 
 struct App {
+    palette: Option<Palette>,
+    #[cfg(target_os = "linux")]
+    omarchy: Option<omarchy::Omarchy>,
+    #[cfg(target_os = "linux")]
+    next_palette_check: Instant,
     shared: Arc<Shared>,
     /// Absent only in the drawing tests, which run without an event loop, so without a tray.
     tray: Option<Tray>,
@@ -214,9 +288,13 @@ pub fn event_loop() -> EventLoop<UserEvent> {
 pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
     let proxy = event_loop.create_proxy();
     let tray = Tray::start(proxy.clone());
-    event_loop
-        .run_app(&mut App::new(shared, Some(tray), Some(proxy)))
-        .expect("window error");
+    let mut app = App::new(shared, Some(tray), Some(proxy));
+    #[cfg(target_os = "linux")]
+    {
+        app.omarchy = omarchy::Omarchy::detect();
+        app.palette = app.omarchy.as_ref().and_then(omarchy::Omarchy::palette);
+    }
+    event_loop.run_app(&mut app).expect("window error");
 }
 
 /// Scales a camera frame into the window buffer.
@@ -331,8 +409,7 @@ impl Rect {
     }
 }
 
-/// The frame every screen shares: black header, yellow tile strip, dark preview area and a
-/// white sidebar on the right. Narrow windows drop the sidebar and keep the whole width dark.
+/// The shared header, accent strip, preview and optional sidebar.
 struct Shell {
     scale: f32,
     width: f32,
@@ -391,7 +468,7 @@ impl Shell {
         )
     }
 
-    fn header(&self, c: &mut Canvas, status: &str) {
+    fn header(&self, c: &mut Canvas, colors: Palette, status: &str) {
         let s = self.scale;
         let f = draw::fonts();
         let mid = Self::HEADER * s * 0.5;
@@ -403,7 +480,7 @@ impl Shell {
             25.0 * s,
             x,
             mid + 8.0 * s,
-            (WHITE, 1.0),
+            (colors.foreground, 1.0),
             "Akuku",
             -0.8 * s,
         );
@@ -413,27 +490,41 @@ impl Shell {
                 15.0 * s,
                 x + logo + 13.0 * s,
                 mid + 6.0 * s,
-                (SOFT, 0.65),
+                (colors.soft, 0.65),
                 "アクク",
             );
         }
         let size = 13.0 * s;
         let left = self.width - margin - draw::measure(&f.mono, size, status);
         if left > x + logo + 30.0 * s {
-            c.circle(left - 13.0 * s, mid, 3.8 * s, (YELLOW, 1.0));
-            c.text(&f.mono, size, left, mid + 4.5 * s, (CONCRETE, 1.0), status);
+            c.circle(left - 13.0 * s, mid, 3.8 * s, (colors.accent, 1.0));
+            c.text(
+                &f.mono,
+                size,
+                left,
+                mid + 4.5 * s,
+                (colors.secondary, 1.0),
+                status,
+            );
         }
         let strip = Self::STRIP * s;
-        c.round_rect(0.0, self.top - strip, self.width, strip, 0.0, (YELLOW, 1.0));
+        c.round_rect(
+            0.0,
+            self.top - strip,
+            self.width,
+            strip,
+            0.0,
+            (colors.accent, 1.0),
+        );
         let mut dot = 4.0 * s;
         while dot < self.width {
-            c.circle(dot, self.top - strip / 2.0, s, (TILE_DOT, 1.0));
+            c.circle(dot, self.top - strip / 2.0, s, colors.dot);
             dot += 8.0 * s;
         }
     }
 
-    fn draw(&self, c: &mut Canvas, dark: bool, status: &str) {
-        self.header(c, status);
+    fn draw(&self, c: &mut Canvas, colors: Palette, status: &str) {
+        self.header(c, colors, status);
         if self.wide() {
             c.round_rect(
                 self.width - self.sidebar,
@@ -441,7 +532,7 @@ impl Shell {
                 self.sidebar,
                 self.height - self.top,
                 0.0,
-                (if dark { 0x20_21_21 } else { 0xf6_f5_ee }, 1.0),
+                (colors.sidebar, 1.0),
             );
         }
     }
@@ -469,9 +560,11 @@ impl Shell {
         let unit = s
             .min(w / if stacked { 360.0 } else { 820.0 })
             .min((h - self.top) / if stacked { 540.0 } else { 398.0 });
-        c.buf.fill(STAGE);
+        let colors = idle.colors;
+        c.buf.fill(colors.background);
         self.header(
             c,
+            colors,
             if idle.fault.is_some() {
                 "Preview only"
             } else if hotspot {
@@ -514,7 +607,7 @@ impl Shell {
                     len + stroke,
                     stroke,
                     unit,
-                    (YELLOW, 1.0),
+                    (colors.accent, 1.0),
                 );
                 c.round_rect(
                     px,
@@ -522,7 +615,7 @@ impl Shell {
                     stroke,
                     len + stroke,
                     unit,
-                    (YELLOW, 1.0),
+                    (colors.accent, 1.0),
                 );
             }
         }
@@ -538,7 +631,15 @@ impl Shell {
         } else {
             "01   /   WI-FI"
         };
-        c.text_spaced(&f.mono, 14.0 * unit, x, y, (YELLOW, 1.0), label, 1.1 * unit);
+        c.text_spaced(
+            &f.mono,
+            14.0 * unit,
+            x,
+            y,
+            (colors.accent, 1.0),
+            label,
+            1.1 * unit,
+        );
         y += 14.0 * unit;
         for line in [
             "Scan with",
@@ -549,7 +650,15 @@ impl Shell {
             },
         ] {
             y += size * 0.95;
-            c.text_spaced(&f.extra_bold, size, x, y, (WHITE, 1.0), line, -1.7 * unit);
+            c.text_spaced(
+                &f.extra_bold,
+                size,
+                x,
+                y,
+                (colors.foreground, 1.0),
+                line,
+                -1.7 * unit,
+            );
         }
         y += 13.0 * unit;
         let lines = if hotspot {
@@ -566,16 +675,16 @@ impl Shell {
         let body = if stacked { 15.0 } else { 18.0 } * unit;
         for line in lines {
             y += 1.36 * body;
-            c.text(&f.regular, body, x, y, (SOFT, 1.0), line);
+            c.text(&f.regular, body, x, y, (colors.soft, 1.0), line);
         }
         let next = if idle.fault.is_some() {
             "No system camera installed."
         } else {
             "Next, allow camera access on your phone."
         };
-        c.text(&f.bold, body, x, y + body * 2.0, (YELLOW, 1.0), next);
+        c.text(&f.bold, body, x, y + body * 2.0, (colors.accent, 1.0), next);
         let base = h - footer;
-        c.round_rect(0.0, base, w, 1.0, 0.0, (WHITE, 0.13));
+        c.round_rect(0.0, base, w, 1.0, 0.0, (colors.foreground, 0.13));
         let x = 25.0 * unit;
         let note = if idle.fault.is_some() {
             "Reinstall Akuku to restore the camera."
@@ -587,7 +696,14 @@ impl Shell {
             "No Wi-Fi?   Android · plug in USB      iPhone · enable Personal Hotspot first"
         };
         let baseline = base + footer * 0.58;
-        c.text(&f.regular, 15.0 * unit, x, baseline, (CONCRETE, 1.0), note);
+        c.text(
+            &f.regular,
+            15.0 * unit,
+            x,
+            baseline,
+            (colors.secondary, 1.0),
+            note,
+        );
         if !stacked {
             let security = "Encrypted connection";
             let size = 13.0 * unit;
@@ -596,7 +712,7 @@ impl Shell {
                 size,
                 w - x - draw::measure(&f.mono, size, security),
                 baseline,
-                (SOFT, 1.0),
+                (colors.soft, 1.0),
                 security,
             );
         }
@@ -701,17 +817,17 @@ struct Board {
     ops: Vec<Op>,
     scale: f32,
     width: f32,
-    dark: bool,
+    colors: TextColors,
     y: f32,
 }
 
 impl Board {
-    fn new(scale: f32, width: f32, dark: bool) -> Board {
+    fn new(scale: f32, width: f32, colors: TextColors) -> Board {
         Board {
             ops: Vec::new(),
             scale,
             width,
-            dark,
+            colors,
             y: 0.0,
         }
     }
@@ -727,23 +843,15 @@ impl Board {
     }
 
     fn title(&self) -> Paint {
-        if self.dark { (WHITE, 1.0) } else { (INK, 1.0) }
+        (self.colors.title, 1.0)
     }
 
     fn muted(&self) -> Paint {
-        if self.dark {
-            (CONCRETE, 0.66)
-        } else {
-            (GRAPHITE, 1.0)
-        }
+        self.colors.muted
     }
 
     fn faint(&self) -> Paint {
-        if self.dark {
-            (CONCRETE, 0.55)
-        } else {
-            (GRAPHITE, 1.0)
-        }
+        self.colors.faint
     }
 
     fn gap(&mut self, height: f32) {
@@ -1069,8 +1177,8 @@ struct Panel {
 }
 
 impl Panel {
-    fn new(idle: &Idle, scale: f32, dark: bool, width: f32, detail: Detail) -> Panel {
-        let mut top = Board::new(scale, width, dark);
+    fn new(idle: &Idle, scale: f32, colors: TextColors, width: f32, detail: Detail) -> Panel {
+        let mut top = Board::new(scale, width, colors);
         if idle.steps {
             top.label("GET CONNECTED");
             top.gap(10.0 * scale);
@@ -1122,7 +1230,7 @@ impl Panel {
             }
         }
 
-        let mut foot = Board::new(scale, width, dark);
+        let mut foot = Board::new(scale, width, colors);
         if let Some((chip, tone)) = idle.chip {
             foot.chip(chip, tone);
             foot.gap(10.0 * scale);
@@ -1157,10 +1265,17 @@ impl Panel {
     }
 
     /// The largest scale at which the panel still fits `room` pixels.
-    fn fitted(idle: &Idle, scale: f32, dark: bool, width: f32, room: f32, detail: Detail) -> f32 {
+    fn fitted(
+        idle: &Idle,
+        scale: f32,
+        colors: TextColors,
+        width: f32,
+        room: f32,
+        detail: Detail,
+    ) -> f32 {
         let mut fitting = scale;
         for _ in 0..3 {
-            let height = Panel::new(idle, fitting, dark, width, detail).height();
+            let height = Panel::new(idle, fitting, colors, width, detail).height();
             if height <= room {
                 break;
             }
@@ -1184,14 +1299,15 @@ impl<'a> Code<'a> {
         want: f32,
         width: f32,
         captions: Option<(&str, &str)>,
+        colors: TextColors,
     ) -> Code<'a> {
         let caption = captions.map(|(title, note)| {
-            let mut board = Board::new(scale, width, true);
+            let mut board = Board::new(scale, width, colors);
             board.gap(18.0 * scale);
             board.text(
                 Font::Bold,
                 16.0 * scale,
-                (WHITE, 1.0),
+                board.title(),
                 Align::Center,
                 0.0,
                 title,
@@ -1200,7 +1316,7 @@ impl<'a> Code<'a> {
             board.text(
                 Font::Regular,
                 13.0 * scale,
-                (CONCRETE, 0.66),
+                board.muted(),
                 Align::Center,
                 0.0,
                 note,
@@ -1221,15 +1337,23 @@ impl<'a> Code<'a> {
         width: f32,
         room: f32,
         captions: Option<(&str, &str)>,
+        colors: TextColors,
     ) -> Code<'a> {
         let want = (width * 0.62).min(300.0 * scale).min(room - 130.0 * scale);
-        let mut code = Code::new(qr, scale, want, width, captions);
+        let mut code = Code::new(qr, scale, want, width, captions, colors);
         for _ in 0..2 {
             let height = code.height();
             if height <= room {
                 break;
             }
-            code = Code::new(qr, scale, code.side * room / height, width, captions);
+            code = Code::new(
+                qr,
+                scale,
+                code.side * room / height,
+                width,
+                captions,
+                colors,
+            );
         }
         code
     }
@@ -1312,7 +1436,7 @@ impl Fault {
         let s = scale;
         let pad = Self::PAD * s;
         // The text keeps `pad` from both edges; the board itself is `width` wide.
-        let mut board = Board::new(s, width - pad, false);
+        let mut board = Board::new(s, width - pad, TextColors::LIGHT);
         let radius = 13.0 * s;
         let center = pad + radius;
         board.ops.push(Op::Disc {
@@ -1406,7 +1530,7 @@ impl Alert {
 
 /// What the window shows while there is no picture yet.
 struct Idle {
-    dark: bool,
+    colors: Palette,
     title: String,
     note: Option<String>,
     warn: bool,
@@ -1455,7 +1579,7 @@ impl Idle {
 
     fn new() -> Idle {
         Idle {
-            dark: false,
+            colors: Palette::akuku(false),
             title: String::new(),
             note: None,
             warn: false,
@@ -1504,7 +1628,7 @@ impl<'a> Stack<'a> {
                 .map_or(0.0, |alert| alert.height() + Self::GAP * scale);
         let code = qr
             .filter(|_| left >= 200.0 * scale)
-            .map(|qr| Code::fitted(qr, scale, area.w, left, idle.scan));
+            .map(|qr| Code::fitted(qr, scale, area.w, left, idle.scan, idle.colors.preview_text));
         Stack {
             scale,
             alert,
@@ -1528,12 +1652,18 @@ impl<'a> Stack<'a> {
             .map(|fault| Alert::new(fault, scale, Fault::width(scale, width)));
         let card = (width * 0.62).min(220.0 * scale);
         let scan = detail.captions.then_some(idle.scan).flatten();
-        let code = qr.map(|qr| Code::new(qr, scale, card, width, scan));
+        let code = qr.map(|qr| Code::new(qr, scale, card, width, scan, idle.colors.preview_text));
         let mut stack = Stack {
             scale,
             alert,
             code,
-            panel: Some(Panel::new(idle, scale, true, width, detail)),
+            panel: Some(Panel::new(
+                idle,
+                scale,
+                idle.colors.preview_text,
+                width,
+                detail,
+            )),
         };
         // Beside a failure the board and the status keep the room: a code shrunk until it cannot
         // be scanned helps nobody, and the window can be made bigger.
@@ -1609,7 +1739,7 @@ struct Live {
     details: bool,
     ready: bool,
     connection: String,
-    dark: bool,
+    colors: Palette,
     headline: &'static str,
     rows: Vec<(&'static str, String)>,
 }
@@ -1620,9 +1750,13 @@ impl Live {
     fn footer(&self, c: &mut Canvas, s: f32) {
         let f = draw::fonts();
         let y = c.h as f32 - Self::FOOT * s;
-        let color = if self.ready { 0xab_eb_bd } else { YELLOW };
+        let color = if self.ready {
+            self.colors.ready
+        } else {
+            self.colors.accent
+        };
         let x = 24.0 * s;
-        c.round_rect(0.0, y, c.w as f32, 1.0, 0.0, (WHITE, 0.14));
+        c.round_rect(0.0, y, c.w as f32, 1.0, 0.0, (self.colors.foreground, 0.14));
         c.circle(x + 4.0 * s, y + 27.0 * s, 4.0 * s, (color, 1.0));
         c.text(
             &f.bold,
@@ -1638,7 +1772,7 @@ impl Live {
             size,
             c.w as f32 - x - draw::measure(&f.mono, size, Self::HINT),
             y + 32.0 * s,
-            (SOFT, 1.0),
+            (self.colors.soft, 1.0),
             Self::HINT,
         );
     }
@@ -1664,7 +1798,10 @@ impl Live {
         paused: bool,
     ) {
         let key = Chrome::key(shell, scale, self);
-        if chrome.as_ref().is_none_or(|cached| !cached.matches(&key)) {
+        if chrome
+            .as_ref()
+            .is_none_or(|cached| cached.colors != self.colors || !cached.matches(&key))
+        {
             *chrome = Some(Chrome::new(shell, scale, self, &key));
         }
         if let Some(cached) = chrome.as_ref() {
@@ -1694,7 +1831,7 @@ impl Live {
 
     /// Everything the sidebar shows, so the cache can tell when it went stale.
     fn key(&self) -> String {
-        let mut key = format!("{} {} {}", self.details, self.dark, self.headline);
+        let mut key = format!("{} {} {}", self.details, self.ready, self.headline);
         for (label, value) in &self.rows {
             key.push('\u{1}');
             key.push_str(label);
@@ -1707,7 +1844,7 @@ impl Live {
     /// ばあ!, the headline, a row per fact, and the keyboard hint at the foot. A window too short
     /// for all of it first drops the hint, then shrinks what is left.
     fn sidebar(&self, c: &mut Canvas, panel: &Rect, scale: f32) {
-        let mut hint = Board::new(scale, panel.w, self.dark);
+        let mut hint = Board::new(scale, panel.w, self.colors.panel_text);
         hint.text(
             Font::Regular,
             11.5 * scale,
@@ -1738,7 +1875,7 @@ impl Live {
 
     /// ばあ! over the headline and the rows, laid out top down at `scale`.
     fn board(&self, scale: f32, width: f32) -> Board {
-        let mut board = Board::new(scale, width, self.dark);
+        let mut board = Board::new(scale, width, self.colors.panel_text);
         let size = 30.0 * scale;
         board.ops.push(Op::Text {
             font: Font::Japanese,
@@ -1774,6 +1911,7 @@ impl Live {
 /// sits on. It only changes with the window size or the sidebar text, so it is rasterised once
 /// and copied into every frame.
 struct Chrome {
+    colors: Palette,
     key: String,
     pixels: Vec<u32>,
 }
@@ -1785,20 +1923,21 @@ impl Chrome {
 
     fn new(shell: &Shell, scale: f32, live: &Live, key: &str) -> Chrome {
         let (w, h) = (shell.width as usize, shell.height as usize);
-        let mut pixels = vec![STAGE; w * h];
+        let mut pixels = vec![live.colors.background; w * h];
         let mut canvas = Canvas {
             buf: &mut pixels,
             w,
             h,
         };
         if live.details {
-            shell.draw(&mut canvas, live.dark, &live.connection);
+            shell.draw(&mut canvas, live.colors, &live.connection);
             live.sidebar(&mut canvas, &shell.panel(), scale);
         } else {
-            shell.header(&mut canvas, &live.connection);
+            shell.header(&mut canvas, live.colors, &live.connection);
             live.footer(&mut canvas, scale);
         }
         Chrome {
+            colors: live.colors,
             key: key.to_string(),
             pixels,
         }
@@ -1914,6 +2053,11 @@ impl App {
         let mut qr = None;
         Qr::sync(&mut qr, shared.wifi_url());
         App {
+            palette: None,
+            #[cfg(target_os = "linux")]
+            omarchy: None,
+            #[cfg(target_os = "linux")]
+            next_palette_check: Instant::now(),
             shared,
             tray,
             proxy,
@@ -2155,17 +2299,21 @@ impl App {
         title
     }
 
-    fn dark(&self) -> bool {
-        self.window
-            .as_ref()
-            .is_some_and(|(w, _)| w.theme() == Some(Theme::Dark))
+    fn colors(&self) -> Palette {
+        self.palette.unwrap_or_else(|| {
+            Palette::akuku(
+                self.window
+                    .as_ref()
+                    .is_some_and(|(w, _)| w.theme() == Some(Theme::Dark)),
+            )
+        })
     }
 
     fn idle(&self) -> Idle {
         let s = &self.shared;
         let fast = s.fast();
         let mut idle = Idle::new();
-        idle.dark = self.dark();
+        idle.colors = self.colors();
         match (&fast, s.link(), s.usb()) {
             (Fast::Starting | Fast::On, _, _) => idle.title = "Starting the USB camera…".into(),
             (Fast::Failed(e), Link::Usb | Link::Wifi | Link::Cable, _) => {
@@ -2302,7 +2450,7 @@ impl App {
             connection,
             ready,
             rows,
-            dark: self.dark(),
+            colors: self.colors(),
             headline,
         }
     }
@@ -2433,7 +2581,6 @@ impl App {
             }
             _ => {
                 self.overlay_active = false;
-                canvas.buf.fill(INK);
                 let qr = self.iphone.as_ref().or(self.qr.as_ref()).map(|(_, qr)| qr);
                 if let Some(idle) = &idle {
                     draw_idle(&mut canvas, scale, qr, idle, banner.as_ref(), hovered)
@@ -2637,9 +2784,10 @@ fn draw_idle(
     {
         return shell.scan(c, qr, idle, banner, hovered);
     }
+    c.buf.fill(idle.colors.idle_background);
     shell.draw(
         c,
-        idle.dark,
+        idle.colors,
         if idle.fault.is_some() {
             "Check setup"
         } else {
@@ -2654,8 +2802,15 @@ fn draw_idle(
 
     if shell.wide() {
         let panel = shell.panel();
-        let fitting = Panel::fitted(idle, scale, idle.dark, panel.w, panel.h, Detail::FULL);
-        Panel::new(idle, fitting, idle.dark, panel.w, Detail::FULL).draw_pinned(
+        let fitting = Panel::fitted(
+            idle,
+            scale,
+            idle.colors.panel_text,
+            panel.w,
+            panel.h,
+            Detail::FULL,
+        );
+        Panel::new(idle, fitting, idle.colors.panel_text, panel.w, Detail::FULL).draw_pinned(
             c,
             panel.x,
             panel.y,
@@ -2718,9 +2873,22 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        event_loop.set_control_flow(ControlFlow::WaitUntil(
-            Instant::now() + Duration::from_secs(1),
-        ));
+        let next = Instant::now() + Duration::from_secs(1);
+        #[cfg(target_os = "linux")]
+        if let Some(themes) = &self.omarchy {
+            // Frame events can indefinitely postpone ResumeTimeReached during a call.
+            if Instant::now() >= self.next_palette_check {
+                self.next_palette_check = next;
+                let palette = themes.palette();
+                if self.palette != palette {
+                    self.palette = palette;
+                    self.refresh();
+                }
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_palette_check));
+            return;
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(next));
     }
 
     fn new_events(&mut self, _: &ActiveEventLoop, cause: winit::event::StartCause) {
@@ -2911,6 +3079,10 @@ mod tests {
         #[cfg(target_os = "linux")]
         shared.set_camera_device(Some(device.clone()));
         let mut app = App::new(shared.clone(), None, None);
+        #[cfg(target_os = "linux")]
+        if let Some(path) = std::env::var_os("AKUKU_SCREENSHOT_THEME") {
+            app.palette = Some(omarchy::Omarchy::read(path.as_ref()).expect("theme palette"));
+        }
         let shot = |app: &App, banner: Option<&BannerView>, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
             let qr = app.iphone.as_ref().or(app.qr.as_ref()).map(|(_, qr)| qr);
