@@ -169,18 +169,33 @@ impl Canvas<'_> {
         tracking: f32,
     ) -> f32 {
         let scale = PxScale::from(size);
+        let fallback = &fonts().japanese;
         let scaled = font.as_scaled(scale);
+        let fb_scaled = fallback.as_scaled(scale);
         let mut caret = x;
-        let mut prev = None;
+        let mut prev: Option<(*const FontRef<'static>, ab_glyph::GlyphId)> = None;
         for c in text.chars() {
-            let id = scaled.glyph_id(c);
-            if let Some(p) = prev {
-                caret += scaled.kern(p, id);
+            let primary_id = scaled.glyph_id(c);
+            let (active_font, id) = if primary_id.0 != 0 {
+                (font, primary_id)
+            } else {
+                let fb_id = fb_scaled.glyph_id(c);
+                if fb_id.0 != 0 {
+                    (fallback, fb_id)
+                } else {
+                    (font, primary_id)
+                }
+            };
+            let active_scaled = active_font.as_scaled(scale);
+            if let Some((prev_font, p)) = prev
+                && std::ptr::eq(prev_font, active_font)
+            {
+                caret += active_scaled.kern(p, id);
             }
             let glyph = id.with_scale_and_position(scale, point(caret, baseline));
-            caret += scaled.h_advance(id) + tracking;
-            prev = Some(id);
-            if let Some(outline) = font.outline_glyph(glyph) {
+            caret += active_scaled.h_advance(id) + tracking;
+            prev = Some((active_font as *const _, id));
+            if let Some(outline) = active_font.outline_glyph(glyph) {
                 let b = outline.px_bounds();
                 outline.draw(|gx, gy, cover| {
                     self.blend(
@@ -202,16 +217,32 @@ pub fn measure(font: &FontRef<'static>, size: f32, text: &str) -> f32 {
 
 /// The width `text` takes with `tracking` pixels between the letters.
 pub fn measure_spaced(font: &FontRef<'static>, size: f32, text: &str, tracking: f32) -> f32 {
-    let scaled = font.as_scaled(PxScale::from(size));
+    let scale = PxScale::from(size);
+    let fallback = &fonts().japanese;
+    let scaled = font.as_scaled(scale);
+    let fb_scaled = fallback.as_scaled(scale);
     let mut width = 0.0;
-    let mut prev = None;
+    let mut prev: Option<(*const FontRef<'static>, ab_glyph::GlyphId)> = None;
     for c in text.chars() {
-        let id = scaled.glyph_id(c);
-        if let Some(p) = prev {
-            width += scaled.kern(p, id);
+        let primary_id = scaled.glyph_id(c);
+        let (active_font, id) = if primary_id.0 != 0 {
+            (font, primary_id)
+        } else {
+            let fb_id = fb_scaled.glyph_id(c);
+            if fb_id.0 != 0 {
+                (fallback, fb_id)
+            } else {
+                (font, primary_id)
+            }
+        };
+        let active_scaled = active_font.as_scaled(scale);
+        if let Some((prev_font, p)) = prev
+            && std::ptr::eq(prev_font, active_font)
+        {
+            width += active_scaled.kern(p, id);
         }
-        width += scaled.h_advance(id) + tracking;
-        prev = Some(id);
+        width += active_scaled.h_advance(id) + tracking;
+        prev = Some((active_font as *const _, id));
     }
     (width - if text.is_empty() { 0.0 } else { tracking }).max(0.0)
 }
@@ -231,6 +262,19 @@ pub fn ellipsize(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> St
     "…".to_string()
 }
 
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3000..=0x303F
+            | 0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+    )
+}
+
 pub fn wrap(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -240,10 +284,28 @@ pub fn wrap(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> Vec<Str
         } else {
             format!("{line} {word}")
         };
-        if !line.is_empty() && measure(font, size, &candidate) > max {
-            lines.push(std::mem::replace(&mut line, word.to_string()));
-        } else {
+        if measure(font, size, &candidate) <= max {
             line = candidate;
+            continue;
+        }
+        if !line.is_empty() && measure(font, size, word) <= max {
+            lines.push(std::mem::replace(&mut line, word.to_string()));
+            continue;
+        }
+        if !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+        }
+        if word.chars().any(is_cjk) {
+            for ch in word.chars() {
+                let mut next = line.clone();
+                next.push(ch);
+                if !line.is_empty() && measure(font, size, &next) > max {
+                    lines.push(std::mem::take(&mut line));
+                }
+                line.push(ch);
+            }
+        } else {
+            line = word.to_string();
         }
     }
     if !line.is_empty() {

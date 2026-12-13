@@ -108,30 +108,34 @@ impl UpdateState {
     }
 
     /// The banner to draw in the idle window, if any.
-    pub fn banner(&self, can_self_update: bool) -> Option<BannerView> {
+    pub fn banner(
+        &self,
+        can_self_update: bool,
+        text: &'static crate::i18n::Text,
+    ) -> Option<BannerView> {
         match self {
             Self::Idle => None,
             Self::Checking => Some(BannerView {
-                text: "Checking for updates…".into(),
+                text: text.banner_checking.into(),
                 button: None,
                 dismiss: false,
                 progress: None,
                 alarm: false,
             }),
             Self::UpToDate => Some(BannerView {
-                text: format!("Akuku v{} is up to date", env!("CARGO_PKG_VERSION")),
-                button: Some(("OK", BannerAction::Dismiss)),
+                text: text.banner_up_to_date(env!("CARGO_PKG_VERSION")),
+                button: Some((text.banner_ok, BannerAction::Dismiss)),
                 dismiss: false,
                 progress: None,
                 alarm: false,
             }),
             Self::Available(v) => Some(BannerView {
-                text: format!("Update available: v{v}"),
+                text: text.banner_available(v),
                 button: Some((
                     if can_self_update {
-                        "Update"
+                        text.banner_update
                     } else {
-                        "Download"
+                        text.banner_download
                     },
                     BannerAction::Install(v.clone()),
                 )),
@@ -144,24 +148,21 @@ impl UpdateState {
                 done,
                 total,
             } => {
-                let (text, progress) = match *total {
+                let (msg, progress) = match *total {
                     Some(t) if t > 0 => {
                         let pct = (done.saturating_mul(100) / t).min(100);
                         (
-                            format!("Downloading v{version}… {pct}%"),
+                            text.banner_downloading_pct(version, pct),
                             Some((*done as f32 / t as f32).clamp(0.0, 1.0)),
                         )
                     }
                     _ => (
-                        format!(
-                            "Downloading v{version}… {:.1} MB",
-                            *done as f64 / 1_048_576.0
-                        ),
+                        text.banner_downloading_mb(version, *done as f64 / 1_048_576.0),
                         None,
                     ),
                 };
                 Some(BannerView {
-                    text,
+                    text: msg,
                     button: None,
                     dismiss: false,
                     progress,
@@ -169,7 +170,7 @@ impl UpdateState {
                 })
             }
             Self::Installing(v) => Some(BannerView {
-                text: format!("Installing v{v}…"),
+                text: text.banner_installing(v),
                 button: None,
                 dismiss: false,
                 progress: Some(1.0),
@@ -181,8 +182,8 @@ impl UpdateState {
                     None => BannerAction::Check,
                 };
                 Some(BannerView {
-                    text: format!("Update failed: {reason}"),
-                    button: Some(("Retry", action)),
+                    text: text.banner_failed(reason),
+                    button: Some((text.banner_retry, action)),
                     dismiss: true,
                     progress: None,
                     alarm: true,
@@ -192,13 +193,13 @@ impl UpdateState {
     }
 
     /// Label and enabled flag for the tray menu's update entry.
-    pub fn tray_item(&self) -> (String, bool) {
+    pub fn tray_item(&self, text: &crate::i18n::Text) -> (String, bool) {
         match self {
             Self::Idle | Self::UpToDate | Self::Failed { version: None, .. } => {
-                (crate::tray::CHECK_UPDATE_LABEL.into(), true)
+                (text.tray_check_update.into(), true)
             }
-            Self::Checking => ("Checking for Updates…".into(), false),
-            Self::Available(v) => (format!("Update to v{v}"), true),
+            Self::Checking => (text.tray_checking_updates.into(), false),
+            Self::Available(v) => (text.tray_update_to(v), true),
             Self::Downloading {
                 version,
                 done,
@@ -207,16 +208,16 @@ impl UpdateState {
                 let label = match *total {
                     Some(t) if t > 0 => {
                         let pct = (done.saturating_mul(100) / t).min(100);
-                        format!("Downloading v{version}… {pct}%")
+                        text.tray_downloading_pct(version, pct)
                     }
-                    _ => format!("Downloading v{version}…"),
+                    _ => text.tray_downloading(version),
                 };
                 (label, false)
             }
-            Self::Installing(v) => (format!("Installing v{v}…"), false),
+            Self::Installing(v) => (text.tray_installing(v), false),
             Self::Failed {
                 version: Some(v), ..
-            } => (format!("Retry Update to v{v}"), true),
+            } => (text.tray_retry_update(v), true),
         }
     }
 }
@@ -1589,7 +1590,9 @@ mod tests {
     fn hint_and_banner_name_the_version() {
         let latest = v("v0.6.0");
         assert!(UpdateCheck::hint(&latest).contains("Akuku 0.6.0 is available"));
-        let view = UpdateState::Available(latest.clone()).banner(true).unwrap();
+        let view = UpdateState::Available(latest.clone())
+            .banner(true, &crate::i18n::EN)
+            .unwrap();
         assert!(view.text.starts_with("Update available: v0.6.0"));
         assert_eq!(
             view.button.map(|(_, action)| action),

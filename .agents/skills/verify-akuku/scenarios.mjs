@@ -213,10 +213,11 @@ await check('mic', async () => {
   await main.click('#mic');
   await sleep(2_000);
   const s = await main.state();
+  const pressed = await main.tab.eval(`document.querySelector('#mic').getAttribute('aria-pressed') === 'true'`);
   const label = await main.tab.eval(`document.querySelector('#micLabel').textContent`);
   await main.click('#mic');
   // #3: a microphone note must not replace "Live on your computer".
-  return [label === 'Mic on' && s.status === 'Live on your computer', `label "${label}", status "${s.status}", note "${s.sub}"`];
+  return [pressed && s.status === 'Live on your computer', `pressed ${pressed}, label "${label}", status "${s.status}", note "${s.sub}"`];
 });
 
 // --- Pause hides the picture while the phone stays live. The wire decides what to expect: an Akuku
@@ -244,6 +245,7 @@ await check('pause', async () => {
   log = await untilWire(main, 'got', (t) => t.startsWith('paused:'), 4_000);
   const label = () => main.tab.eval(`document.querySelector('#pauseLabel').textContent`);
   const pill = () => main.tab.eval(`document.querySelector('#livePill').textContent`);
+  const pausePressed = () => main.tab.eval(`document.querySelector('#pause').getAttribute('aria-pressed') === 'true'`);
   const still = await main.state();
   if (!wireText(log, 'got', (t) => t === 'paused:1')) {
     // No answer, so this computer predates the feature. The paused look is a property of the page,
@@ -251,17 +253,19 @@ await check('pause', async () => {
     await main.computerSays('paused:1');
     await snap(main, 'paused');
     await main.computerSays('paused:0');
-    return [still.live && !still.paused && (await label()) === 'Pause' && (await pill()) === 'LIVE',
-      `this computer predates pause: still live ${still.live} ${still.fps} fps, button "${await label()}", `
+    return [still.live && !still.paused && !(await pausePressed()),
+      `this computer predates pause: still live ${still.live} ${still.fps} fps, button "${await label()}", pill "${await pill()}", `
       + `no echo after ${JSON.stringify(log.sent.slice(-1))}`];
   }
   await snap(main, 'paused');
   const onLabel = await label();
   const onPill = await pill();
+  const onPressed = await pausePressed();
   await main.click('#pause');
   const off = await main.until((x) => !x.paused && x.live, 8_000);
   const back = await label();
-  return [still.paused && onLabel === 'Resume' && onPill === 'PAUSED' && still.live && off.live && back === 'Pause',
+  const offPressed = await pausePressed();
+  return [still.paused && onPressed && still.live && off.live && !offPressed,
     `paused: ${still.paused}, button "${onLabel}", pill "${onPill}", still live: ${still.live} ${still.fps} fps; `
     + `resumed: ${off.live}, button "${back}"`];
 });

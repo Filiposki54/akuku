@@ -4,16 +4,14 @@
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use crate::i18n::{LangChoice, Text};
 use crate::setup;
 use crate::window::omarchy::Omarchy;
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
-use super::{
-    CHECK_UPDATE_LABEL, Command, Icon, LIVE_TITLE, QUIT_LABEL, RESET_LABEL, Sender, TITLE,
-    TOGGLE_LABEL, Tone,
-};
+use super::{Command, Icon, Sender, TITLE, Tone};
 
 const ICON_SIZES: [u32; 4] = [22, 32, 48, 64];
 /// Most Linux panels are dark, so the mark is light.
@@ -22,11 +20,46 @@ const TONE: Tone = Tone::Light;
 struct Item {
     sender: Sender,
     live: bool,
+    lang: LangChoice,
     update_label: String,
     update_enabled: bool,
 }
 
 impl Item {
+    fn text(&self) -> &'static Text {
+        self.lang.resolve().text()
+    }
+
+    fn language_menu(&self) -> MenuItem<Self> {
+        let text = self.text();
+        let selected = LangChoice::ALL
+            .iter()
+            .position(|&c| c == self.lang)
+            .unwrap_or(0);
+        let group = RadioGroup {
+            selected,
+            options: LangChoice::ALL
+                .iter()
+                .map(|&choice| RadioItem {
+                    label: choice.menu_label(text).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            select: Box::new(|item: &mut Self, index| {
+                if let Some(&choice) = LangChoice::ALL.get(index) {
+                    item.lang = choice;
+                    item.sender.send(Command::Language(choice));
+                }
+            }),
+        };
+        SubMenu {
+            label: text.tray_language.into(),
+            submenu: vec![group.into()],
+            ..Default::default()
+        }
+        .into()
+    }
+
     fn theme_menu(&self) -> Option<MenuItem<Self>> {
         let themes = Omarchy::detect()?;
         let choices = themes.choices();
@@ -51,7 +84,7 @@ impl Item {
         };
         Some(
             SubMenu {
-                label: "Theme".into(),
+                label: self.text().tray_theme.into(),
                 submenu: vec![group.into()],
                 ..Default::default()
             }
@@ -84,10 +117,15 @@ impl ksni::Tray for Item {
     }
 
     fn tool_tip(&self) -> ToolTip {
-        let title = if self.live { LIVE_TITLE } else { TITLE };
+        let text = self.text();
+        let title = if self.live {
+            text.tray_live_title
+        } else {
+            TITLE
+        };
         ToolTip {
             title: title.into(),
-            description: "Phone webcam".into(),
+            description: text.tray_tooltip_desc.into(),
             ..Default::default()
         }
     }
@@ -97,16 +135,18 @@ impl ksni::Tray for Item {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        let text = self.text();
         let mut menu = vec![
             StandardItem {
-                label: TOGGLE_LABEL.into(),
+                label: text.tray_toggle.into(),
                 activate: Box::new(|item: &mut Self| item.sender.send(Command::Toggle)),
                 ..Default::default()
             }
             .into(),
+            self.language_menu(),
             MenuItem::Separator,
             StandardItem {
-                label: RESET_LABEL.into(),
+                label: text.tray_reset_pairing.into(),
                 activate: Box::new(|item: &mut Self| item.sender.send(Command::ResetPairing)),
                 ..Default::default()
             }
@@ -120,7 +160,7 @@ impl ksni::Tray for Item {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: QUIT_LABEL.into(),
+                label: text.tray_quit.into(),
                 icon_name: "application-exit".into(),
                 activate: Box::new(|item: &mut Self| item.sender.send(Command::Quit)),
                 ..Default::default()
@@ -143,6 +183,7 @@ impl ksni::Tray for Item {
 struct Inner {
     handle: Option<Handle<Item>>,
     live: bool,
+    lang: LangChoice,
     update_label: String,
     update_enabled: bool,
 }
@@ -155,21 +196,24 @@ impl Tray {
     /// Registers the icon on a background thread, so a slow or missing D-Bus never delays the
     /// window. Without a session bus or a StatusNotifierWatcher it does nothing.
     pub fn start(sender: Sender) -> Self {
+        let lang = setup::saved_lang();
         let inner = Arc::new(Mutex::new(Inner {
             handle: None,
             live: false,
-            update_label: CHECK_UPDATE_LABEL.into(),
+            lang,
+            update_label: lang.resolve().text().tray_check_update.into(),
             update_enabled: true,
         }));
         let slot = inner.clone();
         let register = move || {
-            let (live, update_label, update_enabled) = {
+            let (live, lang, update_label, update_enabled) = {
                 let s = slot.lock().unwrap_or_else(|e| e.into_inner());
-                (s.live, s.update_label.clone(), s.update_enabled)
+                (s.live, s.lang, s.update_label.clone(), s.update_enabled)
             };
             if let Ok(h) = (Item {
                 sender,
                 live,
+                lang,
                 update_label: update_label.clone(),
                 update_enabled,
             })
@@ -177,12 +221,15 @@ impl Tray {
             {
                 let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
                 if s.live != live
+                    || s.lang != lang
                     || s.update_label != update_label
                     || s.update_enabled != update_enabled
                 {
-                    let (live, label, enabled) = (s.live, s.update_label.clone(), s.update_enabled);
+                    let (live, lang, label, enabled) =
+                        (s.live, s.lang, s.update_label.clone(), s.update_enabled);
                     let _ = h.update(|item: &mut Item| {
                         item.live = live;
+                        item.lang = lang;
                         item.update_label = label;
                         item.update_enabled = enabled;
                     });
@@ -213,6 +260,14 @@ impl Tray {
                 item.update_label = label;
                 item.update_enabled = enabled;
             });
+        }
+    }
+
+    pub fn set_lang(&self, lang: LangChoice) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.lang = lang;
+        if let Some(h) = s.handle.as_ref() {
+            let _ = h.update(|item: &mut Item| item.lang = lang);
         }
     }
 }
