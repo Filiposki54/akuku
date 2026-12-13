@@ -8,7 +8,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 #[cfg(target_os = "linux")]
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{CursorIcon, Fullscreen, Icon, Theme, Window, WindowId, WindowLevel};
@@ -292,6 +292,9 @@ struct App {
     banner_pressed: Option<BannerHit>,
     /// The still parts of the live window, kept between frames.
     chrome: Option<Chrome>,
+    /// Modifier state from `ModifiersChanged`. winit 0.30 does not put it on the key event, and
+    /// a focus loss can miss the releases, so it is cleared when the window loses focus.
+    modifiers: ModifiersState,
 }
 
 pub fn event_loop() -> EventLoop<UserEvent> {
@@ -2310,7 +2313,15 @@ impl Pills {
 }
 
 impl App {
-    fn preview_key(key: &Key) -> Option<char> {
+    /// Ctrl, Alt or Super turn a letter into the system's shortcut, not ours; Shift is fine.
+    fn plain_letter(mods: ModifiersState) -> bool {
+        !(mods.control_key() || mods.alt_key() || mods.super_key())
+    }
+
+    fn preview_key(key: &Key, mods: ModifiersState) -> Option<char> {
+        if !Self::plain_letter(mods) {
+            return None;
+        }
         match key {
             Key::Character(c) if c.eq_ignore_ascii_case("m") => Some('m'),
             Key::Character(c) if c.eq_ignore_ascii_case("d") => Some('d'),
@@ -2335,12 +2346,17 @@ impl App {
         }
     }
 
-    /// F and F11 toggle full screen.
-    fn toggles_full_screen(key: &Key) -> bool {
+    /// What a key does to full screen: `Some(true)` enter, `Some(false)` leave, `None` ignore.
+    /// F11 always toggles and plain F only without Ctrl/Alt/Super; Escape only leaves full
+    /// screen, never enters it from a normal window.
+    fn fullscreen_toggle(key: &Key, mods: ModifiersState, fullscreen: bool) -> Option<bool> {
         match key {
-            Key::Named(NamedKey::F11) => true,
-            Key::Character(c) => c.eq_ignore_ascii_case("f"),
-            _ => false,
+            Key::Named(NamedKey::F11) => Some(!fullscreen),
+            Key::Named(NamedKey::Escape) if fullscreen => Some(false),
+            Key::Character(c) if Self::plain_letter(mods) && c.eq_ignore_ascii_case("f") => {
+                Some(!fullscreen)
+            }
+            _ => None,
         }
     }
 
@@ -2387,6 +2403,7 @@ impl App {
             banner_hover: None,
             banner_pressed: None,
             chrome: None,
+            modifiers: ModifiersState::empty(),
         }
     }
 
@@ -3334,6 +3351,13 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
             },
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+            }
+            WindowEvent::Focused(false) => {
+                // A release missed while another window had focus must not block plain shortcuts.
+                self.modifiers = ModifiersState::empty();
+            }
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
@@ -3345,7 +3369,8 @@ impl ApplicationHandler<UserEvent> for App {
                 ..
             } => {
                 self.activity = Instant::now();
-                match Self::preview_key(&logical_key) {
+                let mods = self.modifiers;
+                match Self::preview_key(&logical_key, mods) {
                     Some('m') => self.mini(),
                     Some('d')
                         if self.normal_size.is_none()
@@ -3361,18 +3386,21 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                     _ => {}
                 }
-                let fullscreen = App::toggles_full_screen(&logical_key);
-                if fullscreen && self.normal_size.is_some() {
+                let fullscreen = self
+                    .window
+                    .as_ref()
+                    .is_some_and(|(w, _)| w.fullscreen().is_some());
+                let toggle = Self::fullscreen_toggle(&logical_key, mods, fullscreen);
+                if toggle == Some(true) && self.normal_size.is_some() {
                     self.mini();
                 }
                 self.refresh();
-                if let (true, Some((window, _))) = (fullscreen, &self.window) {
-                    let next = if window.fullscreen().is_some() {
-                        None
-                    } else {
+                if let (Some(enter), Some((window, _))) = (toggle, &self.window) {
+                    window.set_fullscreen(if enter {
                         Some(Fullscreen::Borderless(None))
-                    };
-                    window.set_fullscreen(next);
+                    } else {
+                        None
+                    });
                 }
             }
             _ => {}
@@ -3398,28 +3426,89 @@ mod tests {
 
     #[test]
     fn preview_shortcuts_leave_other_keys_alone() {
-        for (key, action) in [
-            ("M", Some('m')),
-            ("m", Some('m')),
-            ("D", Some('d')),
-            ("d", Some('d')),
-            ("f", None),
-            ("minus", None),
+        for (key, mods, action) in [
+            ("M", ModifiersState::empty(), Some('m')),
+            ("m", ModifiersState::empty(), Some('m')),
+            ("D", ModifiersState::empty(), Some('d')),
+            ("d", ModifiersState::empty(), Some('d')),
+            ("f", ModifiersState::empty(), None),
+            ("minus", ModifiersState::empty(), None),
+            // Ctrl, Alt or Super with a letter is the system's shortcut, not ours.
+            ("M", ModifiersState::SUPER, None),
+            ("d", ModifiersState::ALT, None),
         ] {
-            assert_eq!(App::preview_key(&Key::Character(key.into())), action);
+            assert_eq!(
+                App::preview_key(&Key::Character(key.into()), mods),
+                action,
+                "{key:?} with {mods:?}"
+            );
         }
     }
 
     #[test]
     fn f_and_f11_toggle_full_screen() {
-        for (key, want) in [
-            (Key::Named(NamedKey::F11), true),
-            (Key::Character("f".into()), true),
-            (Key::Character("F".into()), true),
-            (Key::Character("g".into()), false),
-            (Key::Named(NamedKey::Escape), false),
+        for (key, mods, fullscreen, want) in [
+            (
+                Key::Named(NamedKey::F11),
+                ModifiersState::empty(),
+                false,
+                Some(true),
+            ),
+            (
+                Key::Named(NamedKey::F11),
+                ModifiersState::empty(),
+                true,
+                Some(false),
+            ),
+            (
+                Key::Character("f".into()),
+                ModifiersState::empty(),
+                false,
+                Some(true),
+            ),
+            (
+                Key::Character("F".into()),
+                ModifiersState::empty(),
+                true,
+                Some(false),
+            ),
+            (
+                Key::Character("g".into()),
+                ModifiersState::empty(),
+                false,
+                None,
+            ),
+            // Ctrl+F must not toggle in either state; Escape only leaves full screen.
+            (
+                Key::Character("f".into()),
+                ModifiersState::CONTROL,
+                false,
+                None,
+            ),
+            (
+                Key::Character("F".into()),
+                ModifiersState::CONTROL,
+                true,
+                None,
+            ),
+            (
+                Key::Named(NamedKey::Escape),
+                ModifiersState::empty(),
+                false,
+                None,
+            ),
+            (
+                Key::Named(NamedKey::Escape),
+                ModifiersState::empty(),
+                true,
+                Some(false),
+            ),
         ] {
-            assert_eq!(App::toggles_full_screen(&key), want, "{key:?}");
+            assert_eq!(
+                App::fullscreen_toggle(&key, mods, fullscreen),
+                want,
+                "{key:?} {mods:?} fullscreen={fullscreen}"
+            );
         }
     }
 
