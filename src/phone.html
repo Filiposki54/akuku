@@ -293,194 +293,34 @@ button:disabled{opacity:.45;cursor:default}
 let automatic = false, slowSeconds = 0, busy = false;
 let W = 1280, H = 720;
 const $ = s => document.querySelector(s);
-const I18N = {
-  en: {
-    kickerCamera: '02    /    CAMERA', kickerTrust: '02    /    NEW COMPUTER', kickerTakeover: '02    /    SWITCH PHONE',
-    slow: 'Low frame rate · Switch to 720p',
-    fastTitle: 'USB camera', fastBody: 'The computer controls the camera over the cable. The preview is on the computer.',
-    fastDark: 'In low light the picture is darker than at 30 fps.',
-    intro: 'Connect your camera.', trustTitle: 'Trust this computer?',
-    noticeBody: 'Your browser will ask for camera access. Video goes directly to your computer.',
-    startText: 'The camera is off.', startBtn: 'Turn camera on',
-    takeoverText: 'Use this phone instead?', takeoverBtn: 'Use this phone', trustBtn: 'Trust and connect',
-    settings: 'Settings', tabCamera: 'Camera', tabFrame: 'Frame', tabStream: 'Stream', tabLens: 'Lens',
-    grid: 'Grid', rotation: 'Rotation', mirrorFlip: 'Mirror / flip', off: 'Off', mirror: 'Mirror', flip: 'Flip',
-    quality: 'Quality', auto: 'Auto', frameRate: 'Frame rate',
-    profiles: 'Smooth · 720p   /   Detail · 1080p\nAuto starts at 1080p and drops to 720p if frames slow down.',
-    usbNote: 'Options marked USB need a cable and USB debugging.',
-    language: 'Language', forget: 'Forget this computer',
-    lens: 'Lens', dim: 'Dim', dimTap: 'Tap to show the preview',
-    micOn: 'Mic on', micOff: 'Mic off', pause: 'Pause', resume: 'Resume', live: 'LIVE', paused: 'PAUSED',
-    msg: {
-      'Connecting to the computer…': 'Connecting to the computer…',
-      'Live on your computer': 'Live on your computer',
-      'Confirm new computer': 'Confirm new computer',
-      'Another connection took over.': 'Another connection took over.',
-      'The camera was turned off.': 'The camera was turned off.',
-      'No pairing code. Scan the QR code on your computer.': 'No pairing code. Scan the QR code on your computer.',
-      'Pairing was reset on the computer. Scan the new QR code there.': 'Pairing was reset on the computer. Scan the new QR code there.',
-      'This link is broken. Scan the QR code on your computer again.': 'This link is broken. Scan the QR code on your computer again.',
-      'This page needs a secure address. Open the full link from the QR code.': 'This page needs a secure address. Open the full link from the QR code.',
-      'Switching back to 30 fps…': 'Switching back to 30 fps…',
-      'Switching back to the browser camera…': 'Switching back to the browser camera…',
-      'Turn the camera off in your call or OBS first, then change the quality.': 'Turn the camera off in your call or OBS first, then change the quality.',
-      'USB camera unavailable: ': 'USB camera unavailable: ',
-    },
-  },
-  pl: {
-    kickerCamera: '02    /    KAMERA', kickerTrust: '02    /    NOWY KOMPUTER', kickerTakeover: '02    /    ZMIEŃ TELEFON',
-    slow: 'Mało klatek · Przełącz na 720p',
-    fastTitle: 'Kamera USB', fastBody: 'Komputer steruje kamerą przez kabel. Podgląd jest na komputerze.',
-    fastDark: 'W słabym świetle obraz jest ciemniejszy niż przy 30 kl./s.',
-    intro: 'Podłącz swoją kamerę.', trustTitle: 'Zaufać temu komputerowi?',
-    noticeBody: 'Przeglądarka poprosi o dostęp do kamery. Obraz trafia bezpośrednio do komputera.',
-    startText: 'Kamera jest wyłączona.', startBtn: 'Włącz kamerę',
-    takeoverText: 'Użyć tego telefonu?', takeoverBtn: 'Użyj tego telefonu', trustBtn: 'Zaufaj i połącz',
-    settings: 'Ustawienia', tabCamera: 'Kamera', tabFrame: 'Kadr', tabStream: 'Obraz', tabLens: 'Obiektyw',
-    grid: 'Siatka', rotation: 'Obrót', mirrorFlip: 'Odbicie / lustro', off: 'Wył.', mirror: 'Lustro', flip: 'Obróć',
-    quality: 'Jakość', auto: 'Auto', frameRate: 'Klatki/s',
-    profiles: 'Płynny · 720p   /   Szczegóły · 1080p\nAuto startuje od 1080p i schodzi do 720p, gdy spada płynność.',
-    usbNote: 'Opcje oznaczone USB wymagają kabla i debugowania USB.',
-    language: 'Język', forget: 'Zapomnij ten komputer',
-    lens: 'Obiektyw', dim: 'Przyciemnij', dimTap: 'Dotknij, aby pokazać podgląd',
-    micOn: 'Mikrofon wł.', micOff: 'Mikrofon wył.', pause: 'Pauza', resume: 'Wznów', live: 'NA ŻYWO', paused: 'PAUZA',
-    msg: {
-      'Connecting to the computer…': 'Łączenie z komputerem…',
-      'Live on your computer': 'Na żywo na komputerze',
-      'Confirm new computer': 'Potwierdź nowy komputer',
-      'Another connection took over.': 'Inne połączenie przejęło kamerę.',
-      'The camera was turned off.': 'Kamera została wyłączona.',
-      'No pairing code. Scan the QR code on your computer.': 'Brak kodu parowania. Zeskanuj kod QR na komputerze.',
-      'Pairing was reset on the computer. Scan the new QR code there.': 'Parowanie zostało zresetowane. Zeskanuj nowy kod QR na komputerze.',
-      'This link is broken. Scan the QR code on your computer again.': 'Ten link jest uszkodzony. Zeskanuj kod QR na komputerze ponownie.',
-      'This page needs a secure address. Open the full link from the QR code.': 'Ta strona wymaga bezpiecznego adresu. Otwórz pełny link z kodu QR.',
-      'Switching back to 30 fps…': 'Powrót do 30 kl./s…',
-      'Switching back to the browser camera…': 'Powrót do kamery z przeglądarki…',
-      'Turn the camera off in your call or OBS first, then change the quality.': 'Najpierw wyłącz kamerę w rozmowie lub OBS, potem zmień jakość.',
-      'USB camera unavailable: ': 'Kamera USB niedostępna: ',
-    },
-  },
-  es: {
-    kickerCamera: '02    /    CÁMARA', kickerTrust: '02    /    NUEVO ORDENADOR', kickerTakeover: '02    /    CAMBIAR TELÉFONO',
-    slow: 'Pocos cuadros · Cambiar a 720p',
-    fastTitle: 'Cámara USB', fastBody: 'El ordenador controla la cámara por cable. La vista previa está en el ordenador.',
-    fastDark: 'Con poca luz la imagen es más oscura que a 30 fps.',
-    intro: 'Conecta tu cámara.', trustTitle: '¿Confiar en este ordenador?',
-    noticeBody: 'El navegador pedirá acceso a la cámara. El vídeo va directamente a tu ordenador.',
-    startText: 'La cámara está apagada.', startBtn: 'Encender cámara',
-    takeoverText: '¿Usar este teléfono?', takeoverBtn: 'Usar este teléfono', trustBtn: 'Confiar y conectar',
-    settings: 'Ajustes', tabCamera: 'Cámara', tabFrame: 'Encuadre', tabStream: 'Vídeo', tabLens: 'Lente',
-    grid: 'Cuadrícula', rotation: 'Rotación', mirrorFlip: 'Espejo / volteo', off: 'No', mirror: 'Espejo', flip: 'Voltear',
-    quality: 'Calidad', auto: 'Auto', frameRate: 'Cuadros/s',
-    profiles: 'Fluido · 720p   /   Detalle · 1080p\nAuto empieza en 1080p y baja a 720p si bajan los cuadros.',
-    usbNote: 'Las opciones con USB requieren cable y depuración USB.',
-    language: 'Idioma', forget: 'Olvidar este ordenador',
-    lens: 'Lente', dim: 'Atenuar', dimTap: 'Toca para ver la vista previa',
-    micOn: 'Micrófono', micOff: 'Silenciado', pause: 'Pausar', resume: 'Reanudar', live: 'EN VIVO', paused: 'PAUSA',
-    msg: {
-      'Connecting to the computer…': 'Conectando al ordenador…',
-      'Live on your computer': 'En vivo en tu ordenador',
-      'Confirm new computer': 'Confirma el nuevo ordenador',
-      'Another connection took over.': 'Otra conexión tomó el control.',
-      'The camera was turned off.': 'La cámara se apagó.',
-      'No pairing code. Scan the QR code on your computer.': 'Sin código de vinculación. Escanea el QR en tu ordenador.',
-      'Pairing was reset on the computer. Scan the new QR code there.': 'La vinculación se restableció. Escanea el nuevo QR allí.',
-      'This link is broken. Scan the QR code on your computer again.': 'Este enlace no funciona. Escanea el código QR de nuevo.',
-      'This page needs a secure address. Open the full link from the QR code.': 'Esta página necesita una dirección segura. Abre el enlace completo del QR.',
-      'Switching back to 30 fps…': 'Volviendo a 30 fps…',
-      'Switching back to the browser camera…': 'Volviendo a la cámara del navegador…',
-      'Turn the camera off in your call or OBS first, then change the quality.': 'Apaga primero la cámara en tu llamada u OBS y luego cambia la calidad.',
-      'USB camera unavailable: ': 'Cámara USB no disponible: ',
-    },
-  },
-  ja: {
-    kickerCamera: '02    /    カメラ', kickerTrust: '02    /    新しいパソコン', kickerTakeover: '02    /    スマホを切り替え',
-    slow: 'フレームレート低下 · 720pに切り替え',
-    fastTitle: 'USBカメラ', fastBody: 'パソコンがケーブル経由でカメラを制御します。プレビューはパソコンに表示されます。',
-    fastDark: '暗い場所では30 fps時より映像が暗くなります。',
-    intro: 'カメラを接続します。', trustTitle: 'このパソコンを信頼しますか？',
-    noticeBody: 'ブラウザがカメラへのアクセスを求めます。映像はパソコンに直接送られます。',
-    startText: 'カメラはオフです。', startBtn: 'カメラをオン',
-    takeoverText: 'このスマホを使いますか？', takeoverBtn: 'このスマホを使う', trustBtn: '信頼して接続',
-    settings: '設定', tabCamera: 'カメラ', tabFrame: '画面', tabStream: '配信', tabLens: 'レンズ',
-    grid: 'グリッド', rotation: '回転', mirrorFlip: '反転 / ミラー', off: 'オフ', mirror: 'ミラー', flip: '反転',
-    quality: '画質', auto: '自動', frameRate: 'FPS',
-    profiles: '滑らか · 720p   /   高精細 · 1080p\n自動は1080pで開始し、低下すると720pに下げます。',
-    usbNote: 'USB付きの項目にはケーブルとUSBデバッグが必要です。',
-    language: '言語', forget: 'このパソコンを削除',
-    lens: 'レンズ', dim: '暗くする', dimTap: 'タップしてプレビューを表示',
-    micOn: 'マイクON', micOff: 'マイクOFF', pause: '一時停止', resume: '再開', live: 'LIVE', paused: '一時停止',
-    msg: {
-      'Connecting to the computer…': 'パソコンに接続中…',
-      'Live on your computer': 'パソコンに配信中',
-      'Confirm new computer': '新しいパソコンを確認',
-      'Another connection took over.': '別の接続が切り替わりました。',
-      'The camera was turned off.': 'カメラがオフになりました。',
-      'No pairing code. Scan the QR code on your computer.': 'ペアリングコードがありません。パソコンのQRコードをスキャンしてください。',
-      'Pairing was reset on the computer. Scan the new QR code there.': 'ペアリングがリセットされました。新しいQRコードをスキャンしてください。',
-      'This link is broken. Scan the QR code on your computer again.': 'このリンクは無効です。パソコンのQRコードをもう一度スキャンしてください。',
-      'This page needs a secure address. Open the full link from the QR code.': '安全なアドレスが必要です。QRコードの完全なリンクを開いてください。',
-      'Switching back to 30 fps…': '30 fpsに戻しています…',
-      'Switching back to the browser camera…': 'ブラウザカメラに戻しています…',
-      'Turn the camera off in your call or OBS first, then change the quality.': '先に通話アプリやOBSでカメラをオフにしてから画質を変更してください。',
-      'USB camera unavailable: ': 'USBカメラを利用できません: ',
-    },
-  },
+const I18N={
+pl:{kickerCamera:'02    /    KAMERA',kickerTrust:'02    /    NOWY KOMPUTER',kickerTakeover:'02    /    ZMIEŃ TELEFON',slow:'Mało klatek · Przełącz na 720p',fastTitle:'Kamera USB',fastBody:'Komputer steruje kamerą przez kabel. Podgląd jest na komputerze.',fastDark:'W słabym świetle obraz jest ciemniejszy niż przy 30 kl./s.',intro:'Podłącz swoją kamerę.',trustTitle:'Zaufać temu komputerowi?',noticeBody:'Przeglądarka poprosi o dostęp do kamery. Obraz trafia bezpośrednio do komputera.',startText:'Kamera jest wyłączona.',startBtn:'Włącz kamerę',takeoverText:'Użyć tego telefonu?',takeoverBtn:'Użyj tego telefonu',trustBtn:'Zaufaj i połącz',settings:'Ustawienia',tabCamera:'Kamera',tabFrame:'Kadr',tabStream:'Obraz',tabLens:'Obiektyw',grid:'Siatka',rotation:'Obrót',mirrorFlip:'Odbicie / lustro',off:'Wył.',mirror:'Lustro',flip:'Obróć',quality:'Jakość',auto:'Auto',frameRate:'Klatki/s',profiles:'Płynny · 720p / Szczegóły · 1080p\nAuto startuje od 1080p i schodzi do 720p.',usbNote:'Opcje USB wymagają kabla i debugowania USB.',language:'Język',forget:'Zapomnij ten komputer',lens:'Obiektyw',dim:'Przyciemnij',dimTap:'Dotknij, aby pokazać podgląd',micOn:'Mikrofon wł.',micOff:'Mikrofon wył.',pause:'Pauza',resume:'Wznów',live:'NA ŻYWO',paused:'PAUZA',msg:{'Connecting to the computer…':'Łączenie z komputerem…','Live on your computer':'Na żywo na komputerze','Confirm new computer':'Potwierdź nowy komputer','Another connection took over.':'Inne połączenie przejęło kamerę.','The camera was turned off.':'Kamera została wyłączona.','No pairing code. Scan the QR code on your computer.':'Brak kodu parowania. Zeskanuj kod QR na komputerze.','Pairing was reset on the computer. Scan the new QR code there.':'Parowanie zresetowane. Zeskanuj nowy kod QR.','This link is broken. Scan the QR code on your computer again.':'Ten link jest uszkodzony. Zeskanuj kod QR ponownie.','This page needs a secure address. Open the full link from the QR code.':'Wymagany bezpieczny adres. Otwórz pełny link z QR.','Switching back to 30 fps…':'Powrót do 30 kl./s…','Switching back to the browser camera…':'Powrót do kamery z przeglądarki…','Turn the camera off in your call or OBS first, then change the quality.':'Wyłącz kamerę w rozmowie lub OBS, potem zmień jakość.','USB camera unavailable: ':'Kamera USB niedostępna: '}},
+es:{kickerCamera:'02    /    CÁMARA',kickerTrust:'02    /    NUEVO ORDENADOR',kickerTakeover:'02    /    CAMBIAR TELÉFONO',slow:'Pocos cuadros · Cambiar a 720p',fastTitle:'Cámara USB',fastBody:'El ordenador controla la cámara por cable. La vista previa está en el ordenador.',fastDark:'Con poca luz la imagen es más oscura que a 30 fps.',intro:'Conecta tu cámara.',trustTitle:'¿Confiar en este ordenador?',noticeBody:'El navegador pedirá acceso a la cámara. El vídeo va directo a tu ordenador.',startText:'La cámara está apagada.',startBtn:'Encender cámara',takeoverText:'¿Usar este teléfono?',takeoverBtn:'Usar este teléfono',trustBtn:'Confiar y conectar',settings:'Ajustes',tabCamera:'Cámara',tabFrame:'Encuadre',tabStream:'Vídeo',tabLens:'Lente',grid:'Cuadrícula',rotation:'Rotación',mirrorFlip:'Espejo / volteo',off:'No',mirror:'Espejo',flip:'Voltear',quality:'Calidad',auto:'Auto',frameRate:'Cuadros/s',profiles:'Fluido · 720p / Detalle · 1080p\nAuto empieza en 1080p y baja a 720p.',usbNote:'Las opciones USB requieren cable y depuración USB.',language:'Idioma',forget:'Olvidar este ordenador',lens:'Lente',dim:'Atenuar',dimTap:'Toca para ver la vista previa',micOn:'Micrófono',micOff:'Silenciado',pause:'Pausar',resume:'Reanudar',live:'EN VIVO',paused:'PAUSA',msg:{'Connecting to the computer…':'Conectando al ordenador…','Live on your computer':'En vivo en tu ordenador','Confirm new computer':'Confirma el nuevo ordenador','Another connection took over.':'Otra conexión tomó el control.','The camera was turned off.':'La cámara se apagó.','No pairing code. Scan the QR code on your computer.':'Sin código de vinculación. Escanea el QR.','Pairing was reset on the computer. Scan the new QR code there.':'Vinculación restablecida. Escanea el nuevo QR.','This link is broken. Scan the QR code on your computer again.':'Este enlace no funciona. Escanea el QR de nuevo.','This page needs a secure address. Open the full link from the QR code.':'Se requiere dirección segura. Abre el enlace del QR.','Switching back to 30 fps…':'Volviendo a 30 fps…','Switching back to the browser camera…':'Volviendo a la cámara del navegador…','Turn the camera off in your call or OBS first, then change the quality.':'Apaga primero la cámara en tu llamada u OBS.','USB camera unavailable: ':'Cámara USB no disponible: '}},
+ja:{kickerCamera:'02    /    カメラ',kickerTrust:'02    /    新しいパソコン',kickerTakeover:'02    /    スマホを切り替え',slow:'フレームレート低下 · 720pに切り替え',fastTitle:'USBカメラ',fastBody:'パソコンがケーブル経由でカメラを制御します。プレビューはパソコンに表示されます。',fastDark:'暗い場所では30 fps時より映像が暗くなります。',intro:'カメラを接続します。',trustTitle:'このパソコンを信頼しますか？',noticeBody:'ブラウザがカメラへのアクセスを求めます。映像はパソコンに直接送られます。',startText:'カメラはオフです。',startBtn:'カメラをオン',takeoverText:'このスマホを使いますか？',takeoverBtn:'このスマホを使う',trustBtn:'信頼して接続',settings:'設定',tabCamera:'カメラ',tabFrame:'画面',tabStream:'配信',tabLens:'レンズ',grid:'グリッド',rotation:'回転',mirrorFlip:'反転 / ミラー',off:'オフ',mirror:'ミラー',flip:'反転',quality:'画質',auto:'自動',frameRate:'FPS',profiles:'滑らか · 720p / 高精細 · 1080p\n自動は1080pで開始し、低下すると720pに下げます。',usbNote:'USB付きの項目にはケーブルとUSBデバッグが必要です。',language:'言語',forget:'このパソコンを削除',lens:'レンズ',dim:'暗くする',dimTap:'タップしてプレビューを表示',micOn:'マイクON',micOff:'マイクOFF',pause:'一時停止',resume:'再開',live:'LIVE',paused:'一時停止',msg:{'Connecting to the computer…':'パソコンに接続中…','Live on your computer':'パソコンに配信中','Confirm new computer':'新しいパソコンを確認','Another connection took over.':'別の接続が切り替わりました。','The camera was turned off.':'カメラがオフになりました。','No pairing code. Scan the QR code on your computer.':'ペアリングコードがありません。QRをスキャンしてください。','Pairing was reset on the computer. Scan the new QR code there.':'ペアリングがリセットされました。新しいQRをスキャンしてください。','This link is broken. Scan the QR code on your computer again.':'リンクが無効です。QRをもう一度スキャンしてください。','This page needs a secure address. Open the full link from the QR code.':'安全なアドレスが必要です。QRの完全なリンクを開いてください。','Switching back to 30 fps…':'30 fpsに戻しています…','Switching back to the browser camera…':'ブラウザカメラに戻しています…','Turn the camera off in your call or OBS first, then change the quality.':'先に通話アプリやOBSでカメラをオフにしてください。','USB camera unavailable: ':'USBカメラを利用できません: '}}
 };
-let langChoice = 'auto', lastStatusRaw = 'Connecting to the computer…';
-try { langChoice = localStorage.getItem('akuku.lang') || 'auto'; } catch {}
-const detectLang = () => {
-  const list = navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
-  for (const raw of list) {
-    const p = String(raw || '').toLowerCase().split(/[-_]/)[0];
-    if (p === 'jp') return 'ja';
-    if (I18N[p]) return p;
-  }
-  return 'en';
-};
-const activeLang = () => (langChoice !== 'auto' && I18N[langChoice]) ? langChoice : detectLang();
-const t = key => (I18N[activeLang()] || I18N.en)[key] ?? I18N.en[key] ?? key;
-const tr = text => {
-  const dict = (I18N[activeLang()] || I18N.en).msg;
-  if (dict[text]) return dict[text];
-  for (const [prefix, localized] of Object.entries(dict)) {
-    if (prefix.endsWith(': ') && text.startsWith(prefix)) return localized + text.slice(prefix.length);
-  }
-  return text;
-};
-function applyLang(choice) {
-  langChoice = (choice === 'auto' || I18N[choice]) ? choice : 'auto';
-  try { localStorage.setItem('akuku.lang', langChoice); } catch {}
-  const lang = activeLang();
-  const root = document.documentElement;
-  root.lang = lang;
-  root.style.setProperty('--kicker-camera', JSON.stringify(t('kickerCamera')));
-  root.style.setProperty('--kicker-trust', JSON.stringify(t('kickerTrust')));
-  root.style.setProperty('--kicker-takeover', JSON.stringify(t('kickerTakeover')));
-  document.querySelectorAll('[data-i18n]').forEach(el => {
-    const v = t(el.dataset.i18n);
-    if (typeof v === 'string') el.textContent = v;
-  });
-  const profiles = $('#profiles');
-  if (profiles) {
-    const lines = t('profiles').split('\n');
-    profiles.replaceChildren(document.createTextNode(lines[0]), document.createElement('br'), document.createTextNode(lines[1] || ''));
-  }
-  document.querySelectorAll('#langSeg button').forEach(btn => {
-    btn.setAttribute('aria-pressed', String(btn.dataset.lang === langChoice));
-  });
-  if ($('#status')) $('#status').textContent = tr(lastStatusRaw);
-  if (typeof paused === 'boolean') {
-    $('#pauseLabel').textContent = paused ? t('resume') : t('pause');
-    $('#livePillText').textContent = paused ? t('paused') : t('live');
-  }
-  if (typeof micWanted === 'boolean') {
-    $('#micLabel').textContent = micWanted ? t('micOn') : t('micOff');
-  }
+const EN_BASE={kickerCamera:'02    /    CAMERA',kickerTrust:'02    /    NEW COMPUTER',kickerTakeover:'02    /    SWITCH PHONE',micOn:'Mic on',micOff:'Mic off',pause:'Pause',resume:'Resume',live:'LIVE',paused:'PAUSED',profiles:'Smooth · 720p   /   Detail · 1080p\nAuto starts at 1080p and drops to 720p if frames slow down.'};
+document.querySelectorAll('[data-i18n]').forEach(el=>{if(!(el.dataset.i18n in EN_BASE))EN_BASE[el.dataset.i18n]=el.textContent});
+let langChoice='auto',lastStatusRaw='Connecting to the computer…';
+try{langChoice=localStorage.getItem('akuku.lang')||'auto'}catch{}
+const detectLang=()=>{for(const r of(navigator.languages?.length?navigator.languages:[navigator.language||'en'])){const p=String(r||'').toLowerCase().split(/[-_]/)[0];if(p==='jp')return'ja';if(p==='en'||I18N[p])return p}return'en'};
+const activeLang=()=>(langChoice==='en'||I18N[langChoice])?langChoice:detectLang();
+const t=k=>(I18N[activeLang()]||EN_BASE)[k]??EN_BASE[k]??k;
+const tr=text=>{const d=I18N[activeLang()]?.msg;if(!d)return text;if(d[text])return d[text];for(const[p,v]of Object.entries(d))if(p.endsWith(': ')&&text.startsWith(p))return v+text.slice(p.length);return text};
+function applyLang(choice){
+  langChoice=(choice==='auto'||choice==='en'||I18N[choice])?choice:'auto';
+  try{localStorage.setItem('akuku.lang',langChoice)}catch{}
+  const root=document.documentElement;
+  root.lang=activeLang();
+  for(const[v,k]of[['--kicker-camera','kickerCamera'],['--kicker-trust','kickerTrust'],['--kicker-takeover','kickerTakeover']])root.style.setProperty(v,JSON.stringify(t(k)));
+  document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=t(el.dataset.i18n)});
+  const pf=$('#profiles');
+  if(pf){const lines=t('profiles').split('\n');pf.replaceChildren(document.createTextNode(lines[0]),document.createElement('br'),document.createTextNode(lines[1]||''))}
+  document.querySelectorAll('#langSeg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lang===langChoice)));
+  if($('#status'))$('#status').textContent=tr(lastStatusRaw);
+  if(typeof paused==='boolean'){$('#pauseLabel').textContent=paused?t('resume'):t('pause');$('#livePillText').textContent=paused?t('paused'):t('live')}
+  if(typeof micWanted==='boolean')$('#micLabel').textContent=micWanted?t('micOn'):t('micOff');
 }
-document.querySelectorAll('#langSeg button').forEach(btn => {
-  btn.onclick = () => applyLang(btn.dataset.lang);
-});
+document.querySelectorAll('#langSeg button').forEach(b=>{b.onclick=()=>applyLang(b.dataset.lang)});
 let token = new URLSearchParams(location.hash.slice(1)).get('t');
 const video = $('video');
 let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generation = 0;

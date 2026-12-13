@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { Script } from 'node:vm';
 
-const BUDGET = 68 * 1024;
+const BUDGET = 80 * 1024; // includes inline pl/es/ja translations (en lives in the HTML)
 const file = process.argv[2] ?? 'src/phone.html';
 const html = readFileSync(file, 'utf8');
 const errors = [];
