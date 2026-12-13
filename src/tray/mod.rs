@@ -37,6 +37,8 @@ pub enum Command {
     ResetPairing,
     /// Checks for a newer release or installs the one already found.
     Update,
+    #[cfg(windows)]
+    Theme(crate::window::windows_theme::WindowsTheme),
     Quit,
 }
 
@@ -48,6 +50,8 @@ pub enum Step {
     Focus,
     ResetPairing,
     Update,
+    #[cfg(windows)]
+    Theme(crate::window::windows_theme::WindowsTheme),
     Exit,
 }
 
@@ -56,6 +60,8 @@ impl Command {
         match (self, visible) {
             (Command::Quit, _) => Step::Exit,
             (Command::ResetPairing, _) => Step::ResetPairing,
+            #[cfg(windows)]
+            (Command::Theme(theme), _) => Step::Theme(theme),
             (Command::Update, _) => Step::Update,
             (Command::Toggle, true) => Step::Close,
             (Command::Toggle | Command::Show, false) => Step::Open,
