@@ -442,7 +442,53 @@ function formatParam(key, v) {
   return (v > 0 ? '+' : '') + Math.round(v);
 }
 
+// Only advertise to a desktop that requested controls on this connection.
+// Commands name a camera setting, never an arbitrary element on the page.
+let controlSocket = null, lastControls = '', hardware = new Map();
+function desktopControls(command) {
+  if (!ws || controlSocket !== ws || ws.readyState !== 1) return;
+  const items = new Map();
+  function choice(key, value, options, apply) {
+    const index = options.indexOf(value);
+    items.set(key, {value, change: options.length > 1 && index >= 0
+      ? step => apply(options[(index + step + options.length) % options.length]) : null});
+  }
+  const available = ids => ids.filter(id => !$('#' + id).disabled);
+  const lens = currentLens();
+  const enabled = lenses.filter(l => usbReady || l.kind !== 'u');
+  choice('lens', lens, enabled, l => chooseLens(l.id));
+  items.get('lens').value = lens?.label || 'Default';
+  const sizes = available(['r720', 'r1080', 'r2160']);
+  if (!$('#auto').hidden) sizes.push('auto');
+  const size = automatic ? 'auto' : 'r' + H;
+  choice('size', size, sizes, id => $('#' + id).click());
+  items.get('size').value = automatic ? 'Auto' : H === 2160 ? '4K' : H + 'p';
+  const rate = $('#m60').getAttribute('aria-pressed') === 'true' ? 'm60' : 'm30';
+  choice('rate', rate, available(['m30', 'm60']), id => $('#' + id).click());
+  items.get('rate').value = rate.slice(1) + ' fps';
+  choice('rotate', rot, [0, 90, 180, 270], angle => setOrient(angle, flip, true));
+  items.get('rotate').value = rot + '°';
+  choice('flip', flip, ['n', 'm', 'v'], f => setOrient(rot, f, true));
+  items.get('flip').value = {n:'Off', m:'Mirror', v:'Vertical'}[flip];
+  items.set('pause', {value: paused ? 'Paused' : 'Live', change: () => $('#pause').click()});
+  items.set('mic', {value: micWanted ? 'On' : 'Off', change: micWanted ? () => {
+    micWanted = false;
+    try { localStorage.setItem('mic', '0'); } catch {}
+    syncMic();
+  } : null});
+  for (const [key, read] of hardware) items.set(key, read());
+  if (command) {
+    const [, key, dir] = command.split(':');
+    if (dir === '+' || dir === '-') items.get(key)?.change?.(dir === '+' ? 1 : -1);
+    return;
+  }
+  const state = Array.from(items, ([key, item]) =>
+    key + (item.change ? '=' : '~') + String(item.value).replace(/[;=~]/g, ' ').slice(0, 24)).join(';');
+  if (lastControls !== state) { sendText('controls:' + state); lastControls = state; }
+}
+
 function cameraTools(track) {
+  hardware.clear();
   showProfile();
   $('#tools').hidden = !track;
   $('#tabCamera').hidden = !track;
@@ -475,6 +521,7 @@ function cameraTools(track) {
       finally { if (!pending.has(key)) onDone?.(); }
     }
     applying = false;
+    queueMicrotask(() => desktopControls());
   };
   const setNeedle = (cap, v) => {
     const p = Math.max(0, Math.min(1, (v - cap.min) / (cap.max - cap.min)));
@@ -487,12 +534,21 @@ function cameraTools(track) {
       const label = document.createElement('label'), input = document.createElement('input'), text = document.createElement('span');
       label.className = 'chipToggle'; input.type = 'checkbox'; text.textContent = title;
       const sync = () => { input.checked = track.getSettings()[key] === 'manual'; };
+      hardware.set(key, () => ({value: input.checked ? 'Locked' : 'Auto', change: () => input.click()}));
       sync(); label.append(input, text); $('#adjust').append(label);
       input.onchange = () => { pending.set(key, {next: input.checked ? 'manual' : 'continuous', mode: true, cap, onDone: () => input.isConnected && sync()}); flush(); };
     } else {
       const btn = document.createElement('button'), lbl = document.createElement('span'), val = document.createElement('span');
       btn.className = 'paramBtn'; lbl.className = 'lbl'; lbl.textContent = title; val.className = 'val';
       btn.append(lbl, val); $('#paramRow').append(btn);
+      hardware.set(key, () => ({value: val.textContent, change: step => {
+        const cur = pending.get(key)?.next ?? track.getSettings()[key];
+        const unit = cap.step || (cap.max - cap.min) / 100;
+        const stride = Math.max(1, Math.round((cap.max - cap.min) / unit / 40));
+        const next = Math.min(cap.max, Math.max(cap.min, cur + step * unit * stride));
+        pending.set(key, {next, mode: false, cap, onDone: () => btn.isConnected && syncRange(item)});
+        flush();
+      }}));
       const item = {key, cap, btn, val}; ranges.push(item); btn.onclick = () => selectRange(item);
     }
   }
@@ -768,6 +824,7 @@ function stopMic() {
 }
 
 function setPaused(on) {
+  queueMicrotask(() => desktopControls());
   paused = on;
   $('#pause').setAttribute('aria-pressed', String(on));
   $('#pauseLabel').textContent = on ? 'Resume' : 'Pause';
@@ -776,6 +833,7 @@ function setPaused(on) {
 }
 
 function updateMic() {
+  queueMicrotask(() => desktopControls());
   $('#mic').setAttribute('aria-pressed', micWanted);
   $('#micLabel').textContent = micWanted ? 'Mic on' : 'Mic off';
 }
@@ -851,6 +909,7 @@ function onSize(text) {
 
 // Orientation (rot degrees, flip n/m/v) stays hidden until echoed by the computer.
 function setOrient(r, f, send) {
+  queueMicrotask(() => desktopControls());
   rot = r; flip = f;
   for (const b of [$('#o0'), $('#o90'), $('#o180'), $('#o270')])
     b.setAttribute('aria-pressed', +b.id.slice(1) === r);
@@ -1063,6 +1122,8 @@ function connect() {
   sock.onmessage = ({data}) => {
     if (ws !== sock) return;
     sock.heard = performance.now();
+    if (data === 'controls?') { controlSocket = sock; lastControls = ''; queueMicrotask(() => desktopControls()); return; }
+    if (data.startsWith('adjust:')) return desktopControls(data);
     if (data === 'k') { inflight = Math.max(0, inflight - 1); return; }
     if (data === 'key') { needKey = true; return; }
     if (data === 'unpaired') {
@@ -1154,6 +1215,7 @@ function profile(auto, high) {
   showProfile();
 }
 function showProfile() {
+  queueMicrotask(() => desktopControls());
   const wifi = !cable && location.hostname !== 'localhost' && !!stream;
   $('#auto').hidden = $('#profiles').hidden = !wifi;
   if (ws?.readyState !== 1) {

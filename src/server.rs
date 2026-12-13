@@ -529,7 +529,9 @@ impl Session {
 
     pub fn text(&self, text: &str) {
         let shared = &self.shared;
-        if let Some(info) = text.strip_prefix("info:") {
+        if let Some(controls) = text.strip_prefix("controls:") {
+            shared.set_controls(self.id, controls);
+        } else if let Some(info) = text.strip_prefix("info:") {
             if !matches!(shared.fast(), Fast::On | Fast::Starting) {
                 shared.set_camera(Some(info.chars().take(80).collect()));
             }
@@ -571,9 +573,11 @@ impl Session {
         let fps = shared.fps();
         let mut out = Vec::new();
         if !self.cable_sent {
+            out.push("controls?".into());
             out.push(format!("cable:{}", cable as u8));
             self.cable_sent = true;
         }
+        out.extend(shared.take_commands(self.id));
         let size = shared.size();
         if self.size != Some(size) {
             out.push(format!("size:{}x{}", size.0, size.1));
@@ -883,6 +887,25 @@ mod tests {
         assert!(!first.contains(&"cable:1".to_string()));
         wifi.text("res:3840x2160");
         assert_eq!(shared.size(), SIZES[0]);
+    }
+
+    #[test]
+    fn controls_follow_active_phone() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let mut first = Session::new(shared.clone(), Link::Wifi, 0);
+        assert!(first.updates().contains(&"controls?".to_string()));
+        first.text("controls:rotate=0");
+        let (id, state) = shared.controls();
+        assert_eq!(state, "rotate=0");
+        shared.adjust(id, "adjust:rotate:+".into());
+        assert_eq!(first.updates(), ["adjust:rotate:+"]);
+        shared.adjust(id, "adjust:rotate:-".into());
+        let mut second = Session::new(shared.clone(), Link::Usb, 0);
+        first.text("controls:rotate=90");
+        assert!(shared.controls().1.is_empty());
+        second.text("controls:rotate=180");
+        shared.adjust(id, "adjust:rotate:+".into());
+        assert!(!second.updates().iter().any(|m| m.starts_with("adjust:")));
     }
 
     #[test]

@@ -108,6 +108,17 @@ await main.click('#done');
 await main.click('#lensBtn');
 await snap(main, 'lens');
 await main.click('#done');
+await check('desktop-controls', async () => {
+  await main.computerSays('controls?');
+  const state = () => main.tab.eval('lastControls');
+  const initial = await state();
+  await main.computerSays('adjust:rotate:+');
+  const rotated = await state();
+  await main.computerSays('adjust:rotate:-');
+  const restored = await state();
+  return [initial.includes('rotate=0°') && rotated.includes('rotate=90°') && restored.includes('rotate=0°'),
+    'phone reports rotation before and after desktop adjustments'];
+});
 await check('framing', async () => {
   await main.click('#settingsBtn');
   await main.click('#thirds');
