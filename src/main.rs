@@ -9,9 +9,11 @@ mod audio;
 mod cameras;
 mod crypto;
 mod draw;
+mod face;
 mod fast;
 mod i18n;
 mod iphone;
+mod nametag;
 mod output;
 mod rtc;
 mod server;
@@ -220,6 +222,7 @@ fn main() {
     );
     shared.set_state_dir(setup.state_dir.clone());
     shared.set_orient(setup::read_orient(&setup.state_dir).unwrap_or_default());
+    shared.tag.load(&setup.state_dir);
     handle_signals(shared.clone());
     audio::init();
 

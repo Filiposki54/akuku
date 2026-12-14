@@ -295,6 +295,7 @@ pub struct Shared {
     frame: Mutex<Option<Arc<Frame>>>,
     state: Mutex<State>,
     state_dir: OnceLock<PathBuf>,
+    pub tag: crate::nametag::Tag,
 }
 
 impl Shared {
@@ -311,6 +312,7 @@ impl Shared {
             frame: Mutex::new(None),
             state: Mutex::new(State::default()),
             state_dir: OnceLock::new(),
+            tag: crate::nametag::Tag::default(),
         }
     }
 

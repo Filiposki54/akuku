@@ -461,6 +461,8 @@ struct App {
     /// Modifier state from `ModifiersChanged`. winit 0.30 does not put it on the key event, and
     /// a focus loss can miss the releases, so it is cleared when the window loses focus.
     modifiers: ModifiersState,
+    /// The nick being typed in the name tag tab.
+    nick_edit: Option<String>,
 }
 
 pub fn event_loop() -> EventLoop<UserEvent> {
@@ -1954,6 +1956,18 @@ enum CameraTab {
     Stream,
     Image,
     Info,
+    Tag,
+}
+
+/// What the name tag tab shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct TagView {
+    nick: String,
+    /// The nick being typed, while the field has the keyboard.
+    editing: Option<String>,
+    on: bool,
+    owner: bool,
+    learning: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1965,6 +1979,10 @@ enum CameraAction {
     Tab(CameraTab),
     Adjust(u64, String),
     Slide(u64, &'static str, f32, f32),
+    TagEdit,
+    TagOnOff,
+    TagLearn,
+    TagForget,
 }
 
 /// The small line icons on the header buttons and the panel's close button.
@@ -2054,6 +2072,7 @@ struct Live {
     headline: &'static str,
     rows: Vec<(&'static str, String)>,
     theme: ThemeButton,
+    tag: TagView,
 }
 
 impl Live {
@@ -2244,6 +2263,7 @@ impl Live {
             (CameraTab::Stream, t.tab_stream),
             (CameraTab::Image, t.tab_image),
             (CameraTab::Info, t.tab_info),
+            (CameraTab::Tag, t.tab_tag),
         ]
         .into_iter()
         .enumerate()
@@ -2252,9 +2272,9 @@ impl Live {
                 c,
                 buttons,
                 Rect::new(
-                    x + 3.0 * s + i as f32 * (w - 6.0 * s) / 3.0,
+                    x + 3.0 * s + i as f32 * (w - 6.0 * s) / 4.0,
                     y + 51.0 * s,
-                    (w - 6.0 * s) / 3.0,
+                    (w - 6.0 * s) / 4.0,
                     34.0 * s,
                 ),
                 label,
@@ -2265,6 +2285,15 @@ impl Live {
         let top = y + 100.0 * s;
         if self.tab == CameraTab::Info {
             self.sidebar(c, &Rect::new(x, top, w, panel.bottom() - top), scale);
+            return;
+        }
+        if self.tab == CameraTab::Tag {
+            self.tag_rows(
+                c,
+                &Rect::new(x, top, w, panel.bottom() - top),
+                scale,
+                buttons,
+            );
             return;
         }
         if self.controls.1.is_empty() {
@@ -2530,6 +2559,174 @@ impl Live {
         buttons.0.push((r, action));
     }
 
+    /// The name tag tab: the nick field, the on/off switch, whose face gets it, and a note
+    /// that the face stays on this computer.
+    fn tag_rows(&self, c: &mut Canvas, area: &Rect, scale: f32, buttons: &mut Buttons) {
+        let f = draw::fonts();
+        let t = self.text;
+        let ink = self.colors.panel_text.title;
+        let (x, w, right) = (area.x, area.w, area.right());
+        let height = (area.h / 4.0).min(60.0 * scale);
+        let unit = (height * 0.8).min(35.0 * scale);
+        let size = (unit * 0.46).min(14.0 * scale);
+        let tag = &self.tag;
+        for row in 0..3 {
+            let y = area.y + row as f32 * height;
+            let mid = y + height * 0.5;
+            if row > 0 {
+                c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
+            }
+            let label = [t.tag_nick, t.tag_show, t.tag_face][row];
+            c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), label);
+            let field = Rect::new(right - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit);
+            match row {
+                0 => {
+                    let hover = self.hover == Some(CameraAction::TagEdit);
+                    let editing = tag.editing.is_some();
+                    c.round_rect(
+                        field.x,
+                        field.y,
+                        field.w,
+                        field.h,
+                        field.h * 0.28,
+                        if editing {
+                            (self.colors.accent, 1.0)
+                        } else {
+                            (ink, if hover { 0.14 } else { 0.07 })
+                        },
+                    );
+                    let (text, paint) = match &tag.editing {
+                        Some(typed) => (format!("{typed}|"), (self.colors.accent_text, 1.0)),
+                        None if tag.nick.is_empty() => {
+                            (t.tag_nick_hint.to_owned(), self.colors.panel_text.muted)
+                        }
+                        None => (tag.nick.clone(), (ink, 1.0)),
+                    };
+                    let room = field.w - field.h * 0.72;
+                    let text = draw::ellipsize(&f.bold, size, &text, room);
+                    c.text(
+                        &f.bold,
+                        size,
+                        field.x + field.h * 0.36,
+                        mid + size * 0.34,
+                        paint,
+                        &text,
+                    );
+                    buttons.0.push((field, CameraAction::TagEdit));
+                }
+                1 => self.switch(
+                    c,
+                    field,
+                    if tag.on { t.tag_on } else { t.tag_off },
+                    tag.on,
+                    CameraAction::TagOnOff,
+                    buttons,
+                ),
+                _ => {
+                    let (status, action, label) = match (tag.learning, tag.owner) {
+                        (Some(n), _) => (
+                            format!("{} {n}/{}", t.tag_face_learning, crate::nametag::SAMPLES),
+                            None,
+                            "",
+                        ),
+                        (None, true) => (
+                            t.tag_face_known.to_owned(),
+                            Some(CameraAction::TagForget),
+                            t.tag_forget,
+                        ),
+                        (None, false) => (
+                            t.tag_face_any.to_owned(),
+                            Some(CameraAction::TagLearn),
+                            t.tag_learn,
+                        ),
+                    };
+                    let small = size * 0.9;
+                    let text = draw::ellipsize(&f.bold, small, &status, w * 0.42);
+                    c.text(
+                        &f.bold,
+                        small,
+                        x + 56.0 * scale,
+                        mid + small * 0.34,
+                        self.colors.panel_text.muted,
+                        &text,
+                    );
+                    if let Some(action) = action {
+                        let bw =
+                            (draw::measure(&f.bold, unit * 0.4, label) + unit).max(90.0 * scale);
+                        self.button(
+                            c,
+                            buttons,
+                            Rect::new(right - bw, mid - unit / 2.0, bw, unit),
+                            label,
+                            action,
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+        let note = draw::ellipsize(&f.regular, size * 0.9, t.tag_note, w);
+        c.text(
+            &f.regular,
+            size * 0.9,
+            x,
+            area.y + 3.0 * height + size * 1.4,
+            self.colors.panel_text.muted,
+            &note,
+        );
+    }
+
+    /// An on/off switch with its state as the label, like the focus row.
+    fn switch(
+        &self,
+        c: &mut Canvas,
+        r: Rect,
+        label: &str,
+        on: bool,
+        action: CameraAction,
+        buttons: &mut Buttons,
+    ) {
+        let ink = self.colors.panel_text.title;
+        let hover = self.hover.as_ref() == Some(&action);
+        c.round_rect(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            r.h * 0.28,
+            (ink, if hover { 0.14 } else { 0.07 }),
+        );
+        let track = r.h * 0.6;
+        let width = track * 1.8;
+        let x = r.right() - r.h * 0.36 - width;
+        let y = r.y + (r.h - track) / 2.0;
+        let fill = if on {
+            (self.colors.accent, 1.0)
+        } else {
+            (ink, 0.18)
+        };
+        c.round_rect(x, y, width, track, track / 2.0, fill);
+        let knob = track / 2.0 - r.h * 0.08;
+        let center = if on { width - track / 2.0 } else { track / 2.0 };
+        c.circle(
+            x + center,
+            y + track / 2.0,
+            knob,
+            (if on { self.colors.accent_text } else { ink }, 1.0),
+        );
+        let font = &draw::fonts().bold;
+        let size = r.h * 0.4;
+        c.text(
+            font,
+            size,
+            r.x + r.h * 0.36,
+            r.y + r.h * 0.5 + size * 0.34,
+            (ink, 1.0),
+            label,
+        );
+        buttons.0.push((r, action));
+    }
+
     const BAA: &'static str = "ばあ!";
 
     /// The window with the picture in it: the cached chrome, the picture fitted into the preview
@@ -2579,7 +2776,7 @@ impl Live {
     /// Everything the header and the sidebar show, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{:?} {} {} {} {} {:?} {:?} {:?} {:?}",
+            "{:?} {} {} {} {} {:?} {:?} {:?} {:?} {:?}",
             self.theme,
             self.panel_open,
             self.ready,
@@ -2588,7 +2785,8 @@ impl Live {
             self.tab,
             self.controls,
             self.hover,
-            self.drag
+            self.drag,
+            self.tag
         );
         for (label, value) in &self.rows {
             key.push('\u{1}');
@@ -2885,6 +3083,7 @@ impl App {
             visible: true,
             placement: Placement::default(),
             mini: Mini::new(),
+            nick_edit: None,
             panel_open: false,
             tab: CameraTab::Stream,
             camera_pressed: None,
@@ -3360,6 +3559,16 @@ impl App {
             colors: self.colors(),
             headline,
             theme: self.theme_button(),
+            tag: {
+                let tag = s.tag.get();
+                TagView {
+                    nick: tag.nick,
+                    editing: self.nick_edit.clone(),
+                    on: tag.on,
+                    owner: tag.owner.is_some(),
+                    learning: tag.learning,
+                }
+            },
         }
     }
 
@@ -3407,6 +3616,10 @@ impl App {
         if frame.is_none() {
             self.panel_open = false;
             self.exit_mini();
+        }
+        // A nick field that went out of sight keeps what was typed and lets go of the keys.
+        if self.nick_edit.is_some() && !self.nick_field_shown() {
+            self.finish_nick(true);
         }
         self.sync_mini();
         let idle = frame.is_none().then(|| self.idle());
@@ -3526,6 +3739,48 @@ impl App {
         }
         let fraction = ((self.cursor?.0 - left) / width).clamp(0.0, 1.0);
         Some((key, (fraction * 10000.0).round() as u16))
+    }
+
+    /// Typing in the nick field: Enter keeps the nick, Escape drops the change.
+    fn type_nick(&mut self, event: &KeyEvent) {
+        let Some(typed) = self.nick_edit.as_mut() else {
+            return;
+        };
+        match &event.logical_key {
+            Key::Named(NamedKey::Enter) => self.finish_nick(true),
+            Key::Named(NamedKey::Escape) => self.finish_nick(false),
+            Key::Named(NamedKey::Backspace) => {
+                typed.pop();
+            }
+            _ => {
+                if let Some(text) = &event.text
+                    && !self.modifiers.control_key()
+                    && !self.modifiers.super_key()
+                {
+                    typed.extend(text.chars().filter(|c| !c.is_control()));
+                    let kept: String = typed.chars().take(24).collect();
+                    *typed = kept;
+                }
+            }
+        }
+    }
+
+    fn nick_field_shown(&self) -> bool {
+        self.panel_open && self.tab == CameraTab::Tag && self.camera_visible
+    }
+
+    fn finish_nick(&mut self, keep: bool) {
+        if let Some(typed) = self.nick_edit.take()
+            && keep
+        {
+            let nick = typed.trim().to_owned();
+            let was_empty = self.shared.tag.get().nick.is_empty();
+            self.shared.tag.set_nick(&nick);
+            // The first nick also switches the sign on: typing it is asking for it.
+            if was_empty && !nick.is_empty() {
+                self.shared.tag.set_on(true);
+            }
+        }
     }
 
     fn camera_hit(&self) -> Option<CameraAction> {
@@ -3915,7 +4170,24 @@ impl ApplicationHandler<UserEvent> for App {
                         .take()
                         .filter(|a| drag.is_some() || Some(a) == self.camera_hit().as_ref())
                     {
+                        // Read before the nick is kept: keeping a first nick switches the sign on.
+                        let was_on = self.shared.tag.get().on;
+                        if action != CameraAction::TagEdit {
+                            self.finish_nick(true);
+                        }
                         match action {
+                            CameraAction::TagEdit => {
+                                if self.nick_edit.is_none() {
+                                    self.nick_edit = Some(self.shared.tag.get().nick);
+                                }
+                            }
+                            CameraAction::TagOnOff => self.shared.tag.set_on(!was_on),
+                            CameraAction::TagLearn => self.shared.tag.learn(),
+                            CameraAction::TagForget => {
+                                if let Err(e) = self.shared.tag.forget() {
+                                    eprintln!("Could not forget the face: {e}");
+                                }
+                            }
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
                             CameraAction::Close => self.panel_open = false,
                             CameraAction::Mini => self.mini(),
@@ -3961,6 +4233,14 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(false) => {
                 // A release missed while another window had focus must not block plain shortcuts.
                 self.modifiers = ModifiersState::empty();
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if self.nick_edit.is_some() && self.nick_field_shown() =>
+            {
+                if event.state == ElementState::Pressed {
+                    self.type_nick(&event);
+                    self.refresh();
+                }
             }
             WindowEvent::KeyboardInput {
                 event:
@@ -4472,8 +4752,22 @@ mod tests {
             ("live-short", 760, 300, false),
             ("live-narrow", 480, 360, true),
             ("live-image", 960, 540, false),
+            ("live-tag", 960, 540, false),
+            ("live-tag-edit", 960, 540, false),
+            ("live-tag-owner", 960, 540, false),
         ] {
-            live.panel_open = matches!(name, "live-controls" | "live-image");
+            live.panel_open =
+                matches!(name, "live-controls" | "live-image") || name.starts_with("live-tag");
+            if name.starts_with("live-tag") {
+                live.tab = CameraTab::Tag;
+                live.tag = TagView {
+                    nick: "Mikołaj".into(),
+                    editing: (name == "live-tag-edit").then(|| "Mikoł".into()),
+                    on: true,
+                    owner: name == "live-tag-owner",
+                    learning: None,
+                };
+            }
             if name == "live-image" {
                 live.tab = CameraTab::Image;
                 live.controls.1 = "rotate=0°;flip=Off;zoom=2.0×;exposureCompensation=+0.5;brightness=+12;focusMode=Auto;@zoom=2500;@exposureCompensation=6250;@brightness=8000".into();
