@@ -170,18 +170,24 @@ impl Owner {
     /// Faces collected so far while learning, or None when not learning. Learning gives up after
     /// `LEARN_FOR`.
     pub fn learning(&self) -> Option<u8> {
-        let mut s = self.state.lock().unwrap();
-        if s.learning
+        let expired = self
+            .state
+            .lock()
+            .unwrap()
+            .learning
             .as_ref()
-            .is_some_and(|l| l.since.elapsed() >= LEARN_FOR)
-        {
-            s.learning = None;
+            .is_some_and(|l| l.since.elapsed() >= LEARN_FOR);
+        if expired {
+            self.stop_learning();
         }
+        let s = self.state.lock().unwrap();
         s.learning.as_ref().map(|l| l.samples.len() as u8)
     }
 
     /// Starts collecting the owner's face from the next pictures with one face in them.
     pub fn learn(&self) {
+        // Every change of generation holds the disk, so none falls inside a save.
+        let _disk = self.disk.lock().unwrap();
         let mut s = self.state.lock().unwrap();
         s.generation += 1;
         s.learning = Some(Learning {
@@ -190,8 +196,13 @@ impl Owner {
         });
     }
 
+    /// Stops learning, also a save of what was learned that has not finished.
     pub fn stop_learning(&self) {
-        self.state.lock().unwrap().learning = None;
+        let _disk = self.disk.lock().unwrap();
+        let mut s = self.state.lock().unwrap();
+        if s.learning.take().is_some() {
+            s.generation += 1;
+        }
     }
 
     /// Adds one look at the face; with `SAMPLES` looks at the same person, their mean is saved
@@ -249,11 +260,15 @@ impl Owner {
                 }
             }
         };
-        thread::Builder::new()
+        let saving = thread::Builder::new()
             .name("owner-save".into())
             .spawn(save)
             .inspect_err(|e| eprintln!("Name tag: could not save the face: {e}"))
-            .ok()
+            .ok();
+        if saving.is_none() {
+            self.state.lock().unwrap().learning = None;
+        }
+        saving
     }
 
     fn mean(samples: &[Embedding]) -> Embedding {
@@ -477,7 +492,7 @@ impl Recognizer {
             *self = Recognizer::default();
             return Whose::Nobody;
         }
-        if src != self.src {
+        if self.src != src {
             // The phone turned or changed lens: where the owner was is not in this picture.
             self.restart();
             self.src = src;

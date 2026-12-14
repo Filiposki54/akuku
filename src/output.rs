@@ -24,6 +24,8 @@ const MAX_FRAME_DIM: usize = 4096;
 struct Decoded {
     frame: Video,
     blend: Option<Video>,
+    /// Counts the stream resets before this picture: a new phone, a reconnect or another lens.
+    stream: u64,
 }
 
 #[derive(Default)]
@@ -36,6 +38,11 @@ impl Slot {
     fn put(&self, picture: Decoded) {
         *self.picture.lock().unwrap() = Some(picture);
         self.ready.notify_one();
+    }
+
+    /// Drops a picture not yet taken, as when the stream it is from ended.
+    fn clear(&self) {
+        self.picture.lock().unwrap().take();
     }
 
     fn take(&self, timeout: Duration) -> Option<Decoded> {
@@ -100,6 +107,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     let mut last_out = Instant::now();
     let mut skipped: Option<Video> = None;
     let mut xform = Transformer::new();
+    let mut stream = 0u64;
     loop {
         match shared.take(Duration::from_secs(1)) {
             None => {}
@@ -113,7 +121,11 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                     Ok(Some(frame)) => {
                         errors = 0;
                         if let Some(frame) = turned(&mut xform, &shared, frame) {
-                            slot.put(Decoded { frame, blend: None });
+                            slot.put(Decoded {
+                                frame,
+                                blend: None,
+                                stream,
+                            });
                         }
                     }
                     Ok(None) => {}
@@ -126,6 +138,8 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 }
             }
             Some(Packet::Reset) => {
+                stream += 1;
+                slot.clear();
                 h264 = None;
                 waiting_key = true;
                 skipped = None;
@@ -160,6 +174,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                             slot.put(Decoded {
                                 frame,
                                 blend: skipped.take(),
+                                stream,
                             });
                         } else {
                             skipped = Some(frame);
@@ -724,8 +739,8 @@ struct VideoOut {
     tag: Overlay,
     /// Tells the owner's face from others, while a face is remembered.
     owner: Recognizer,
-    /// The phone session the faces are from.
-    session: u64,
+    /// The stream and orientation the faces are from.
+    source: Option<(u64, Orientation)>,
 }
 
 impl VideoOut {
@@ -751,7 +766,7 @@ impl VideoOut {
             framing: Framing::new(),
             tag: Overlay::default(),
             owner: Recognizer::default(),
-            session: 0,
+            source: None,
         }
     }
 
@@ -896,15 +911,6 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sink.poll(&shared, notify_ref);
         out.sync_size(&shared);
 
-        let session = shared.session();
-        if session != out.session {
-            // Another phone, or the same one again: nothing seen in the last one's picture counts.
-            out.session = session;
-            out.framing.restart();
-            out.tag.restart();
-            out.owner.restart();
-            shared.owner.stop_learning();
-        }
         let tag = shared.name_tag();
         // Learning a face needs the faces even while the sign is off.
         let faces = tag.shown() || shared.owner.learning().is_some();
@@ -919,7 +925,16 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             Some(Decoded {
                 frame: decoded,
                 blend,
+                stream,
             }) => {
+                let source = (stream, shared.orient());
+                if out.source.replace(source).is_some_and(|was| was != source) {
+                    // Another phone, lens or mirroring: nothing seen in the last picture counts.
+                    out.framing.restart();
+                    out.tag.restart();
+                    out.owner.restart();
+                    shared.owner.stop_learning();
+                }
                 if out.paused {
                     // The phone is still sending, so the stream is not stale and the frame rate the
                     // page shows stays true even though nothing of the picture is shown.
