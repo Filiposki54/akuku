@@ -134,7 +134,7 @@ impl Rect {
         }
     }
 
-    fn overlap(&self, other: &Rect) -> f32 {
+    pub fn overlap(&self, other: &Rect) -> f32 {
         let w = (self.x + self.w).min(other.x + other.w) - self.x.max(other.x);
         let h = (self.y + self.h).min(other.y + other.h) - self.y.max(other.y);
         if w <= 0.0 || h <= 0.0 {
@@ -144,9 +144,17 @@ impl Rect {
     }
 }
 
+/// A face the finder saw: its box, and its eyes, nose tip and mouth (the eye on the left of the
+/// picture first), in the pixels of the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Face {
+    pub rect: Rect,
+    pub points: [(f32, f32); 4],
+}
+
 /// The faces the finder last saw, in the pixels of the picture it looked at.
 pub struct Faces {
-    pub found: Vec<Rect>,
+    pub found: Vec<Face>,
     pub src: (u32, u32),
     pub at: Instant,
 }
@@ -264,7 +272,8 @@ impl Framing {
         if let Some((faces, _)) = found {
             if !faces.is_empty() {
                 self.seen = Some(now);
-                let aim = Rect::around(&faces, src, aspect);
+                let rects: Vec<Rect> = faces.iter().map(|f| f.rect).collect();
+                let aim = Rect::around(&rects, src, aspect);
                 if !self.aim.near(&aim) {
                     self.aim = aim;
                     let (cx, cy) = aim.centre();
@@ -323,7 +332,7 @@ impl Input {
 #[derive(Default)]
 struct Post {
     input: Option<Input>,
-    faces: Option<(Vec<Rect>, (u32, u32))>,
+    faces: Option<(Vec<Face>, (u32, u32))>,
     busy: bool,
     stop: bool,
 }
@@ -397,7 +406,7 @@ impl Finder {
         self.mailbox.wake.notify_one();
     }
 
-    fn take(&self) -> Option<(Vec<Rect>, (u32, u32))> {
+    fn take(&self) -> Option<(Vec<Face>, (u32, u32))> {
         self.mailbox.post.lock().unwrap().faces.take()
     }
 }
@@ -444,7 +453,7 @@ impl Model {
     }
 
     /// The faces in `input`, in the pixels of the picture it was made from.
-    fn faces(&self, input: &Input) -> TractResult<Vec<Rect>> {
+    fn faces(&self, input: &Input) -> TractResult<Vec<Face>> {
         let (ox, oy) = ((SIDE - input.w) / 2, (SIDE - input.h) / 2);
         let tensor = tract_ndarray::Array4::from_shape_fn((1, SIDE, SIDE, 3), |(_, y, x, c)| {
             if x < ox || y < oy || x >= ox + input.w || y >= oy + input.h {
@@ -460,7 +469,8 @@ impl Model {
             input.src.1 as f32 / input.h as f32,
         );
         let side = SIDE as f32;
-        let mut found: Vec<(f32, Rect)> = Vec::new();
+        let back = |u: f32, v: f32| ((u - ox as f32) * sx, (v - oy as f32) * sy);
+        let mut found: Vec<(f32, Face)> = Vec::new();
         for (i, &(ax, ay)) in self.anchors.iter().enumerate() {
             let score = 1.0 / (1.0 + (-scores[[0, i, 0]].clamp(-100.0, 100.0)).exp());
             if score < MIN_SCORE {
@@ -468,20 +478,34 @@ impl Model {
             }
             let (cx, cy) = (boxes[[0, i, 0]] + ax * side, boxes[[0, i, 1]] + ay * side);
             let (w, h) = (boxes[[0, i, 2]], boxes[[0, i, 3]]);
+            let (x, y) = back(cx - w / 2.0, cy - h / 2.0);
+            // After the box come the eyes, the nose tip and the mouth, each an offset from the anchor.
+            let point = |k: usize| {
+                back(
+                    boxes[[0, i, 4 + 2 * k]] + ax * side,
+                    boxes[[0, i, 5 + 2 * k]] + ay * side,
+                )
+            };
             found.push((
                 score,
-                Rect {
-                    x: (cx - w / 2.0 - ox as f32) * sx,
-                    y: (cy - h / 2.0 - oy as f32) * sy,
-                    w: w * sx,
-                    h: h * sy,
+                Face {
+                    rect: Rect {
+                        x,
+                        y,
+                        w: w * sx,
+                        h: h * sy,
+                    },
+                    points: [point(0), point(1), point(2), point(3)],
                 },
             ));
         }
         found.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut faces: Vec<Rect> = Vec::new();
+        let mut faces: Vec<Face> = Vec::new();
         for (_, face) in found {
-            if faces.iter().all(|kept| kept.overlap(&face) < SAME_FACE) {
+            if faces
+                .iter()
+                .all(|kept| kept.rect.overlap(&face.rect) < SAME_FACE)
+            {
                 faces.push(face);
             }
         }

@@ -298,6 +298,8 @@ pub struct Shared {
     state_dir: OnceLock<PathBuf>,
     framing: AtomicBool,
     name_tag: Mutex<NameTag>,
+    /// The face the name tag goes over, when one is remembered.
+    pub owner: crate::nametag::Owner,
 }
 
 impl Shared {
@@ -313,6 +315,7 @@ impl Shared {
             need_key: AtomicBool::new(false),
             framing: AtomicBool::new(false),
             name_tag: Mutex::new(NameTag::default()),
+            owner: crate::nametag::Owner::default(),
             frame: Mutex::new(None),
             state: Mutex::new(State::default()),
             state_dir: OnceLock::new(),

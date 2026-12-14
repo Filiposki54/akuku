@@ -1968,6 +1968,9 @@ struct TagView {
     /// The nick being typed, while the field has the keyboard.
     editing: Option<String>,
     on: bool,
+    /// Whether a face is remembered, and the faces collected while learning one.
+    owner: bool,
+    learning: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1981,9 +1984,11 @@ enum CameraAction {
     Slide(u64, &'static str, f32, f32),
     /// The auto-framing switch, which the computer does itself.
     Framing,
-    /// The nick field and the name tag switch.
+    /// The nick field, the name tag switch, and remembering or forgetting the owner's face.
     TagEdit,
     TagOnOff,
+    TagLearn,
+    TagForget,
 }
 
 /// The small line icons on the header buttons and the panel's close button.
@@ -2587,26 +2592,32 @@ impl Live {
         buttons.0.push((r, action));
     }
 
-    /// The name tag tab: the nick field, the switch, and who sees the sign.
+    /// The name tag tab: the nick field, the switch, whose face gets the sign, and who sees it.
     fn tag_rows(&self, c: &mut Canvas, area: &Rect, scale: f32, buttons: &mut Buttons) {
         let f = draw::fonts();
         let t = self.text;
         let ink = self.colors.panel_text.title;
         let (x, w, right) = (area.x, area.w, area.right());
-        let height = (area.h / 3.0).min(60.0 * scale);
+        let height = (area.h / 4.0).min(60.0 * scale);
         let unit = (height * 0.8).min(35.0 * scale);
         let size = (unit * 0.46).min(14.0 * scale);
         let tag = &self.tag;
-        for row in 0..2 {
+        for row in 0..3 {
             let y = area.y + row as f32 * height;
             let mid = y + height * 0.5;
             if row > 0 {
                 c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
             }
-            let label = [t.tag_nick, t.tag_show][row];
+            let label = [t.tag_nick, t.tag_show, t.tag_face][row];
             let label = draw::ellipsize(&f.bold, size, label, w - 184.0 * scale);
             c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), &label);
             let field = Rect::new(right - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit);
+            if row == 2 {
+                let from = x + draw::measure(&f.bold, size, &label) + 12.0 * scale;
+                let room = Rect::new(from, field.y, right - from, field.h);
+                self.owner_row(c, room, mid, size, buttons);
+                continue;
+            }
             if row == 1 {
                 let value = if tag.on { t.val_on } else { t.val_off };
                 self.switch(c, field, tag.on, value, CameraAction::TagOnOff, buttons);
@@ -2638,15 +2649,69 @@ impl Live {
             buttons.0.push((field, CameraAction::TagEdit));
         }
         let small = size * 0.9;
-        let note = draw::ellipsize(&f.regular, small, t.tag_note, w);
+        for (i, line) in draw::wrap(&f.regular, small, t.tag_note, w)
+            .iter()
+            .take(2)
+            .enumerate()
+        {
+            c.text(
+                &f.regular,
+                small,
+                x,
+                area.y + 3.0 * height + small * (1.4 + 1.4 * i as f32),
+                self.colors.panel_text.muted,
+                line,
+            );
+        }
+    }
+
+    /// Whose face gets the sign, in `field` right of the row's label: the largest with "Remember me",
+    /// the owner's with "Forget me", or how far learning got.
+    fn owner_row(&self, c: &mut Canvas, field: Rect, mid: f32, size: f32, buttons: &mut Buttons) {
+        let f = draw::fonts();
+        let t = self.text;
+        let (status, action) = match (self.tag.learning, self.tag.owner) {
+            (Some(n), _) => (
+                format!("{} {n}/{}", t.tag_face_learning, crate::nametag::SAMPLES),
+                None,
+            ),
+            (None, true) => (t.tag_face_known.to_owned(), Some(CameraAction::TagForget)),
+            (None, false) => (t.tag_face_any.to_owned(), Some(CameraAction::TagLearn)),
+        };
+        let Some(action) = action else {
+            let text = draw::ellipsize(&f.bold, size, &status, field.w);
+            let tw = draw::measure(&f.bold, size, &text);
+            let muted = self.colors.panel_text.muted;
+            c.text(
+                &f.bold,
+                size,
+                field.right() - tw,
+                mid + size * 0.34,
+                muted,
+                &text,
+            );
+            return;
+        };
+        let label = if action == CameraAction::TagForget {
+            t.tag_forget
+        } else {
+            t.tag_learn
+        };
+        // The status left of the button, the button as wide as its label.
+        let bw = (draw::measure(&f.bold, size, label) + field.h).min(field.w * 0.6);
+        let small = size * 0.9;
+        let text = draw::ellipsize(&f.bold, small, &status, field.w - bw - 6.0);
+        let tw = draw::measure(&f.bold, small, &text);
         c.text(
-            &f.regular,
+            &f.bold,
             small,
-            x,
-            area.y + 2.0 * height + small * 1.4,
+            field.right() - bw - 6.0 - tw,
+            mid + small * 0.34,
             self.colors.panel_text.muted,
-            &note,
+            &text,
         );
+        let button = Rect::new(field.right() - bw, field.y, bw, field.h);
+        self.button(c, buttons, button, label, action, false);
     }
 
     const BAA: &'static str = "ばあ!";
@@ -3498,6 +3563,8 @@ impl App {
                     nick: tag.nick,
                     editing: self.nick_edit.clone(),
                     on: tag.on,
+                    owner: s.owner.known(),
+                    learning: s.owner.learning(),
                 }
             },
         }
@@ -4122,6 +4189,15 @@ impl ApplicationHandler<UserEvent> for App {
                             CameraAction::TagOnOff => {
                                 let tag = self.shared.name_tag();
                                 self.shared.set_name_tag(NameTag::new(!tag.on, &tag.nick));
+                                if tag.on {
+                                    self.shared.owner.stop_learning();
+                                }
+                            }
+                            CameraAction::TagLearn => self.shared.owner.learn(),
+                            CameraAction::TagForget => {
+                                if let Err(e) = self.shared.owner.forget() {
+                                    eprintln!("Name tag: could not forget the face: {e}");
+                                }
                             }
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
                             CameraAction::Close => self.panel_open = false,
@@ -4691,6 +4767,8 @@ mod tests {
             ("live-image-framing", 960, 540, false),
             ("live-tag", 960, 540, false),
             ("live-tag-edit", 960, 540, false),
+            ("live-tag-owner", 960, 540, false),
+            ("live-tag-learning", 960, 540, false),
         ] {
             live.panel_open = matches!(name, "live-controls" | "live-image" | "live-image-framing")
                 || name.starts_with("live-tag");
@@ -4701,6 +4779,8 @@ mod tests {
                     nick: "Mikołaj".into(),
                     editing: (name == "live-tag-edit").then(|| "Mikoł".into()),
                     on: true,
+                    owner: name == "live-tag-owner",
+                    learning: (name == "live-tag-learning").then_some(3),
                 };
             }
             if name.starts_with("live-image") {

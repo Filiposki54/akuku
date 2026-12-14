@@ -9,6 +9,7 @@ mod audio;
 mod cameras;
 mod crypto;
 mod draw;
+mod face;
 mod fast;
 mod framing;
 mod i18n;
@@ -224,6 +225,7 @@ fn main() {
     shared.set_orient(setup::read_orient(&setup.state_dir).unwrap_or_default());
     shared.set_framing(setup::read_framing(&setup.state_dir));
     shared.set_name_tag(setup::read_name_tag(&setup.state_dir));
+    shared.owner.load(&setup.state_dir);
     handle_signals(shared.clone());
     audio::init();
 

@@ -4,10 +4,24 @@
 //! The faces come from auto-framing's face finder (`framing.rs`), which runs while either feature
 //! is on. The sign eases after the largest face, through the crop when auto-framing zooms in,
 //! never covers the face, and fades out when nobody is there.
+//!
+//! With a remembered face ("Remember me"), the sign goes only over the face that matches it, and
+//! never over anyone else: `Recognizer` embeds the faces on its own thread (`face.rs`). The face
+//! stays in the state directory and "Forget me" deletes it.
 
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::framing::{Faces, Rect};
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::frame::Video;
+
+use crate::face::{DIM, Embedder, Embedding, Points, Rgb};
+use crate::framing::{Face, Faces, Rect};
+use crate::output::Scaler;
 
 /// The longest nick, in characters.
 pub const MAX_NICK: usize = 24;
@@ -55,6 +69,362 @@ impl NameTag {
 
     pub fn encode(&self) -> String {
         format!("{}\n{}\n", if self.on { "on" } else { "off" }, self.nick)
+    }
+}
+
+/// Cosine similarity from which a face is the owner's. Measured on public-domain portraits: same
+/// person p5 0.62, different people max 0.30.
+const MATCH: f32 = 0.45;
+/// Faces averaged into the remembered face.
+pub const SAMPLES: u8 = 8;
+/// One face is taken this often while learning, and learning gives up after `LEARN_FOR`.
+const SAMPLE_EVERY: Duration = Duration::from_millis(250);
+const LEARN_FOR: Duration = Duration::from_secs(15);
+/// The faces are embedded again this often, in case someone else took the owner's place. Without
+/// an answer for three times as long, the owner counts as gone.
+const RECHECK: Duration = Duration::from_millis(500);
+/// At most this many faces, the largest, are embedded at a time.
+const MOST_FACES: usize = 4;
+/// Width of the picture copy faces are embedded from.
+const EMBED_WIDTH: u32 = 640;
+
+/// The remembered face, shared between the window and the output thread.
+#[derive(Default)]
+pub struct Owner {
+    state: Mutex<OwnerState>,
+    dir: OnceLock<PathBuf>,
+}
+
+#[derive(Default)]
+struct OwnerState {
+    face: Option<Embedding>,
+    learning: Option<Learning>,
+}
+
+struct Learning {
+    samples: Vec<Embedding>,
+    since: Instant,
+}
+
+impl Owner {
+    const FILE: &str = "owner-face";
+
+    pub fn load(&self, dir: &Path) {
+        let _ = self.dir.set(dir.to_path_buf());
+        self.state.lock().unwrap().face = fs::read(dir.join(Self::FILE))
+            .ok()
+            .and_then(|b| Self::decode(&b));
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Embedding> {
+        if bytes.len() != DIM * 4 {
+            return None;
+        }
+        let mut e = [0.0; DIM];
+        for (v, c) in e.iter_mut().zip(bytes.as_chunks::<4>().0) {
+            *v = f32::from_le_bytes(*c);
+        }
+        Some(e)
+    }
+
+    pub fn known(&self) -> bool {
+        self.state.lock().unwrap().face.is_some()
+    }
+
+    fn face(&self) -> Option<Embedding> {
+        self.state.lock().unwrap().face
+    }
+
+    /// Faces collected so far while learning, or None when not learning. Learning gives up after
+    /// `LEARN_FOR`.
+    pub fn learning(&self) -> Option<u8> {
+        let mut s = self.state.lock().unwrap();
+        if s.learning
+            .as_ref()
+            .is_some_and(|l| l.since.elapsed() >= LEARN_FOR)
+        {
+            s.learning = None;
+        }
+        s.learning.as_ref().map(|l| l.samples.len() as u8)
+    }
+
+    /// Starts collecting the owner's face from the next pictures with one face in them.
+    pub fn learn(&self) {
+        self.state.lock().unwrap().learning = Some(Learning {
+            samples: Vec::new(),
+            since: Instant::now(),
+        });
+    }
+
+    pub fn stop_learning(&self) {
+        self.state.lock().unwrap().learning = None;
+    }
+
+    /// Adds one look at the face; with `SAMPLES` of them, their mean is remembered and saved.
+    fn add(&self, sample: Embedding) {
+        let mean = {
+            let mut s = self.state.lock().unwrap();
+            let Some(learning) = s.learning.as_mut() else {
+                return;
+            };
+            learning.samples.push(sample);
+            if learning.samples.len() < usize::from(SAMPLES) {
+                return;
+            }
+            let mut mean = [0.0; DIM];
+            for e in &learning.samples {
+                mean.iter_mut().zip(e).for_each(|(m, v)| *m += v);
+            }
+            let mean = Embedder::normalized(mean);
+            s.face = Some(mean);
+            s.learning = None;
+            mean
+        };
+        if let Some(dir) = self.dir.get() {
+            let bytes: Vec<u8> = mean.iter().flat_map(|v| v.to_le_bytes()).collect();
+            if let Err(e) = crate::setup::write_private_file(dir, Self::FILE, &bytes) {
+                eprintln!("Name tag: could not save the remembered face: {e}");
+            }
+        }
+        println!("Name tag: face remembered");
+    }
+
+    /// Deletes the remembered face, from disk and then from memory. When the file cannot be
+    /// deleted the face stays remembered, so the window never says it is gone while it is not.
+    pub fn forget(&self) -> io::Result<()> {
+        if let Some(dir) = self.dir.get() {
+            match fs::remove_file(dir.join(Self::FILE)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        let mut s = self.state.lock().unwrap();
+        s.face = None;
+        s.learning = None;
+        println!("Name tag: face forgotten");
+        Ok(())
+    }
+}
+
+/// Which face gets the sign.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Whose {
+    /// The largest face: no face is remembered.
+    Largest,
+    /// The owner's face in the latest find, or None when it is not in the picture.
+    Owner(Option<Rect>),
+}
+
+/// A picture and its faces for the embedding thread, and its answer.
+#[derive(Default)]
+struct Desk {
+    job: Option<(Video, Vec<Face>)>,
+    answer: Option<(Vec<Face>, Vec<Embedding>)>,
+    busy: bool,
+    stop: bool,
+}
+
+#[derive(Default)]
+struct Mailbox {
+    desk: Mutex<Desk>,
+    wake: Condvar,
+}
+
+/// The embedding thread. Dropping it stops the thread, which frees the model.
+struct Worker {
+    mailbox: Arc<Mailbox>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    fn start() -> Worker {
+        let mailbox = Arc::new(Mailbox::default());
+        let theirs = mailbox.clone();
+        let thread = thread::Builder::new()
+            .name("owner-face".into())
+            .spawn(move || Self::run(&theirs))
+            .map_err(|e| eprintln!("Name tag: could not start the face check: {e}"))
+            .ok();
+        Worker { mailbox, thread }
+    }
+
+    fn run(mailbox: &Mailbox) {
+        let embedder = match Embedder::load() {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("Name tag: the face model did not load: {e}");
+                return;
+            }
+        };
+        let mut scaler = Scaler::default();
+        loop {
+            let (picture, faces) = {
+                let desk = mailbox.desk.lock().unwrap();
+                let mut desk = mailbox
+                    .wake
+                    .wait_while(desk, |d| d.job.is_none() && !d.stop)
+                    .unwrap();
+                if desk.stop {
+                    return;
+                }
+                desk.busy = true;
+                desk.job.take().unwrap()
+            };
+            let embedded = Self::shrink(&mut scaler, &picture).and_then(|(rgb, k)| {
+                let points: Vec<Points> = faces
+                    .iter()
+                    .map(|f| f.points.map(|(x, y)| (x * k, y * k)))
+                    .collect();
+                embedder
+                    .embed(&rgb, &points)
+                    .inspect_err(|e| eprintln!("Name tag: the face check failed: {e}"))
+                    .ok()
+            });
+            let mut desk = mailbox.desk.lock().unwrap();
+            desk.busy = false;
+            desk.answer = embedded.map(|e| (faces, e));
+        }
+    }
+
+    /// The picture shrunk to `EMBED_WIDTH` wide as packed RGB, and the scale it was shrunk by.
+    fn shrink(scaler: &mut Scaler, frame: &Video) -> Option<(Rgb, f32)> {
+        let w = (EMBED_WIDTH.min(frame.width()) & !1).max(2);
+        let h = ((u64::from(frame.height()) * u64::from(w) / u64::from(frame.width())) as u32 & !1)
+            .max(2);
+        let (scaled, _) = scaler.run(frame, Pixel::RGB24, w, h).ok()?;
+        let (stride, data) = (scaled.stride(0), scaled.data(0));
+        let (w, h) = (w as usize, h as usize);
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            rgb.extend_from_slice(&data[y * stride..][..w * 3]);
+        }
+        Some((Rgb { w, h, data: rgb }, w as f32 / frame.width() as f32))
+    }
+
+    fn idle(&self) -> bool {
+        let desk = self.mailbox.desk.lock().unwrap();
+        desk.job.is_none() && !desk.busy
+    }
+
+    fn give(&self, picture: Video, faces: Vec<Face>) {
+        self.mailbox.desk.lock().unwrap().job = Some((picture, faces));
+        self.mailbox.wake.notify_one();
+    }
+
+    fn take(&self) -> Option<(Vec<Face>, Vec<Embedding>)> {
+        self.mailbox.desk.lock().unwrap().answer.take()
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.mailbox
+            .desk
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop = true;
+        self.mailbox.wake.notify_one();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The output thread's side of the owner's face: sends faces to be embedded now and then, and in
+/// between follows the owner's face from find to find.
+#[derive(Default)]
+pub struct Recognizer {
+    worker: Option<Worker>,
+    /// The owner's face in the last find, and when an embedding last said so.
+    owner: Option<(Rect, Instant)>,
+    /// When the last find was followed, and when faces were last sent.
+    seen: Option<Instant>,
+    sent: Option<Instant>,
+}
+
+impl Recognizer {
+    /// Whose face gets the sign in `frame`, given the faces the finder last saw. `active` is
+    /// whether the sign is shown or a face is being learned; without either, the thread stops.
+    pub fn pick(
+        &mut self,
+        owner: &Owner,
+        active: bool,
+        faces: Option<&Faces>,
+        frame: &Video,
+        now: Instant,
+    ) -> Whose {
+        let learning = owner.learning().is_some();
+        let face = owner.face();
+        if !active || (face.is_none() && !learning) {
+            *self = Recognizer::default();
+            return Whose::Largest;
+        }
+        let worker = self.worker.get_or_insert_with(Worker::start);
+        if let Some((sent, embedded)) = worker.take() {
+            if learning {
+                // Only a picture with one face in it, so nobody else gets averaged in.
+                if let ([_], [e]) = (sent.as_slice(), embedded.as_slice()) {
+                    owner.add(*e);
+                }
+            } else if let Some(face) = face {
+                self.owner = Self::best(&sent, &embedded, &face).map(|r| (r, now));
+            }
+        }
+        let src = (frame.width(), frame.height());
+        if let Some(faces) = faces.filter(|f| f.src == src)
+            && self.seen.is_none_or(|t| faces.at > t)
+        {
+            self.seen = Some(faces.at);
+            self.owner = self
+                .owner
+                .and_then(|(r, at)| Self::follow(&r, &faces.found).map(|r| (r, at)));
+            let (due, every) = if learning {
+                (faces.found.len() == 1, SAMPLE_EVERY)
+            } else {
+                (!faces.found.is_empty(), RECHECK)
+            };
+            if due && worker.idle() && self.sent.is_none_or(|t| now.duration_since(t) >= every) {
+                let mut largest = faces.found.clone();
+                largest.sort_by(|a, b| (b.rect.w * b.rect.h).total_cmp(&(a.rect.w * a.rect.h)));
+                largest.truncate(MOST_FACES);
+                worker.give(frame.clone(), largest);
+                self.sent = Some(now);
+            }
+        }
+        if learning {
+            return Whose::Largest;
+        }
+        self.owner = self
+            .owner
+            .filter(|(_, at)| now.duration_since(*at) <= RECHECK * 3);
+        Whose::Owner(self.owner.map(|(r, _)| r))
+    }
+
+    /// The face most like the owner's, if any is like it enough.
+    fn best(faces: &[Face], embedded: &[Embedding], owner: &Embedding) -> Option<Rect> {
+        faces
+            .iter()
+            .zip(embedded)
+            .map(|(f, e)| (f.rect, Embedder::similarity(owner, e)))
+            .filter(|&(_, likeness)| likeness >= MATCH)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(r, _)| r)
+    }
+
+    /// The face in a new find that is the same as `was`: close in place and size, so someone
+    /// leaning into the owner's place does not take the sign before the next check.
+    fn follow(was: &Rect, found: &[Face]) -> Option<Rect> {
+        found
+            .iter()
+            .map(|f| f.rect)
+            .filter(|r| r.overlap(was) > 0.3 && (0.8..1.25).contains(&(r.w / was.w)))
+            .max_by(|a, b| a.overlap(was).total_cmp(&b.overlap(was)))
+    }
+
+    /// Forgets where the owner was, as for a new phone.
+    pub fn restart(&mut self) {
+        self.owner = None;
+        self.seen = None;
     }
 }
 
@@ -403,9 +773,16 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    /// Moves the sign one frame on, towards the largest face the finder last saw in this picture
-    /// of `src` pixels.
-    pub fn step(&mut self, tag: &NameTag, faces: Option<&Faces>, src: (u32, u32), now: Instant) {
+    /// Moves the sign one frame on, towards the face the finder last saw in this picture of `src`
+    /// pixels: the largest, or the owner's.
+    pub fn step(
+        &mut self,
+        tag: &NameTag,
+        faces: Option<&Faces>,
+        whose: Whose,
+        src: (u32, u32),
+        now: Instant,
+    ) {
         if !tag.shown() {
             if !self.nick.is_empty() {
                 println!("Name tag: off");
@@ -426,12 +803,16 @@ impl Overlay {
         }
         if let Some(faces) = faces.filter(|f| f.src == src)
             && self.last.is_none_or(|(_, at)| faces.at > at)
-            && let Some(face) = faces
-                .found
-                .iter()
-                .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+            && let Some(face) = match whose {
+                Whose::Largest => faces
+                    .found
+                    .iter()
+                    .map(|f| f.rect)
+                    .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h))),
+                Whose::Owner(face) => face,
+            }
         {
-            self.last = Some((Spot::of(face, src), faces.at));
+            self.last = Some((Spot::of(&face, src), faces.at));
         }
         let seen = self
             .last
@@ -628,6 +1009,93 @@ mod tests {
 
     const SRC: (u32, u32) = (1920, 1080);
 
+    /// A found face with this box; the eyes, nose and mouth do not matter to the sign.
+    fn face_at(rect: Rect) -> Face {
+        Face {
+            rect,
+            points: [(0.0, 0.0); 4],
+        }
+    }
+
+    /// A unit embedding pointing mostly along `axis`.
+    fn embedding(axis: usize) -> Embedding {
+        let mut e = [0.01; DIM];
+        e[axis] = 1.0;
+        Embedder::normalized(e)
+    }
+
+    #[test]
+    fn owner_face_is_learned_from_samples_saved_and_forgotten() {
+        let dir = std::env::temp_dir().join(format!("akuku-owner-test-{}", std::process::id()));
+        let owner = Owner::default();
+        owner.load(&dir);
+        // A look at a face outside learning is not kept.
+        owner.add(embedding(0));
+        assert!(!owner.known());
+        owner.learn();
+        for n in 0..SAMPLES {
+            assert_eq!(owner.learning(), Some(n));
+            owner.add(embedding(0));
+        }
+        assert!(owner.known() && owner.learning().is_none());
+        let file = dir.join(Owner::FILE);
+        assert_eq!(fs::read(&file).unwrap().len(), DIM * 4);
+        let again = Owner::default();
+        again.load(&dir);
+        let like = Embedder::similarity(&again.face().unwrap(), &embedding(0));
+        assert!(like > 0.99, "the saved face reads back: {like}");
+        owner.forget().unwrap();
+        assert!(!file.exists() && !owner.known());
+        // A face file that cannot be removed: the window must keep saying it is remembered.
+        owner.learn();
+        (0..SAMPLES).for_each(|_| owner.add(embedding(0)));
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(owner.forget().is_err());
+        assert!(owner.known());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sign_goes_only_over_the_owner_and_follows_them_between_checks() {
+        let rect = |x: f32, side: f32| Rect {
+            x,
+            y: 300.0,
+            w: side,
+            h: side,
+        };
+        let (me, stranger) = (face_at(rect(1200.0, 150.0)), face_at(rect(200.0, 400.0)));
+        let faces = [stranger, me];
+        // The owner is the face like the remembered one, though smaller than the stranger.
+        let found = Recognizer::best(&faces, &[embedding(1), embedding(0)], &embedding(0));
+        assert_eq!(found, Some(me.rect));
+        // Nobody like it: no face gets the sign.
+        let none = Recognizer::best(&faces, &[embedding(1), embedding(2)], &embedding(0));
+        assert_eq!(none, None);
+        // Between checks the owner is followed to the same face, moved a little...
+        let moved = face_at(rect(1230.0, 155.0));
+        assert_eq!(
+            Recognizer::follow(&me.rect, &[stranger, moved]),
+            Some(moved.rect)
+        );
+        // ...but not to a face of another size leaning into the same place.
+        let leaning = face_at(rect(1180.0, 260.0));
+        assert_eq!(Recognizer::follow(&me.rect, &[leaning]), None);
+        // With the owner not in the picture the sign stays away, even over a large face.
+        let tag = NameTag::new(true, "Ala");
+        let mut o = Overlay::default();
+        let now = Instant::now();
+        let seen = Faces {
+            found: vec![stranger],
+            src: SRC,
+            at: now,
+        };
+        o.step(&tag, Some(&seen), Whose::Owner(None), SRC, now);
+        assert_eq!((o.pos, o.alpha), (None, 0.0));
+        o.step(&tag, Some(&seen), Whose::Owner(Some(me.rect)), SRC, now);
+        assert_eq!(o.pos.map(|p| p.x), Some(1275.0 / 1920.0));
+    }
+
     #[test]
     fn name_tag_keeps_a_clean_nick_and_reads_back() {
         let tag = NameTag::new(true, "  Mi\u{7}kołaj✨ ");
@@ -677,16 +1145,16 @@ mod tests {
             h: side,
         };
         let faces = |ms: u64, found: Vec<Rect>| Faces {
-            found,
+            found: found.into_iter().map(face_at).collect(),
             src: SRC,
             at: at(ms),
         };
         let seen = faces(0, vec![face(100.0, 100.0), face(1200.0, 300.0)]);
-        o.step(&tag, Some(&seen), SRC, at(0));
+        o.step(&tag, Some(&seen), Whose::Largest, SRC, at(0));
         assert_eq!(o.pos.map(|p| p.x), Some(1350.0 / 1920.0), "the larger face");
         // A find with nobody in it does not hide the sign at once...
         let missed = faces(125, Vec::new());
-        o.step(&tag, Some(&missed), SRC, at(400));
+        o.step(&tag, Some(&missed), Whose::Largest, SRC, at(400));
         assert!(o.alpha > 0.0);
         // ...but after the hold it fades. Faces from a picture of another size do not count.
         let other = Faces {
@@ -694,17 +1162,24 @@ mod tests {
             ..faces(900, vec![face(500.0, 200.0)])
         };
         for ms in [800, 1000, 1200, 1400] {
-            o.step(&tag, Some(&other), SRC, at(ms));
+            o.step(&tag, Some(&other), Whose::Largest, SRC, at(ms));
         }
         assert_eq!((o.alpha, o.pos), (0.0, None));
         // Off hides it straight away.
         o.step(
             &tag,
             Some(&faces(1500, vec![face(500.0, 200.0)])),
+            Whose::Largest,
             SRC,
             at(1500),
         );
-        o.step(&NameTag::new(false, "Ala"), None, SRC, at(1533));
+        o.step(
+            &NameTag::new(false, "Ala"),
+            None,
+            Whose::Largest,
+            SRC,
+            at(1533),
+        );
         assert_eq!((o.alpha, o.pos), (0.0, None));
     }
 
@@ -804,21 +1279,22 @@ mod tests {
         let mut o = Overlay::default();
         let now = Instant::now();
         let faces = Faces {
-            found: vec![Rect {
+            found: vec![face_at(Rect {
                 x: 800.0,
                 y: 400.0,
                 w: 200.0,
                 h: 200.0,
-            }],
+            })],
             src: SRC,
             at: now,
         };
-        o.step(&tag, Some(&faces), SRC, now);
+        o.step(&tag, Some(&faces), Whose::Largest, SRC, now);
         assert!(o.pos.is_some());
         // The phone turned: the old face is not drawn on the new picture, even within the hold.
         o.step(
             &tag,
             Some(&faces),
+            Whose::Largest,
             (1080, 1920),
             now + Duration::from_millis(33),
         );

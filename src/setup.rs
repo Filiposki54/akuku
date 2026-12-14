@@ -327,6 +327,12 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Writes one file of the state directory, readable only by the user.
+pub fn write_private_file(dir: &Path, name: &str, data: &[u8]) -> io::Result<()> {
+    private_dir(dir)?;
+    write_private(&dir.join(name), data)
+}
+
 pub struct PairingCode;
 
 impl PairingCode {
