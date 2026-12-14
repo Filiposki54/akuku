@@ -803,13 +803,36 @@ pub struct Overlay {
     turn: u8,
 }
 
-/// Where in an output buffer the picture went, as `fit_rect` returns it.
-#[derive(Clone, Copy)]
+/// Where the picture went in an output buffer. Under an auto-framing crop only part of it is
+/// shown, and the whole picture reaches past the part of the buffer it covers.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
+    /// The whole picture's left, top, width and height in the buffer.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// The part of the buffer the picture covers, as `fit_rect` returns it.
     pub ox: usize,
     pub oy: usize,
     pub tw: usize,
     pub th: usize,
+}
+
+impl Placement {
+    /// The whole picture in the `(ox, oy, tw, th)` part of the buffer.
+    pub fn whole((ox, oy, tw, th): (usize, usize, usize, usize)) -> Placement {
+        Placement {
+            x: ox as f32,
+            y: oy as f32,
+            w: tw as f32,
+            h: th as f32,
+            ox,
+            oy,
+            tw,
+            th,
+        }
+    }
 }
 
 impl Overlay {
@@ -909,7 +932,11 @@ impl Overlay {
             }
         };
         let (ox, oy, tw, th) = (at.ox as f32, at.oy as f32, at.tw as f32, at.th as f32);
-        let (cx, cy, size) = (ox + pos.x * tw, oy + pos.y * th, pos.size * th);
+        let (cx, cy, size) = (at.x + pos.x * at.w, at.y + pos.y * at.h, pos.size * at.h);
+        // A face the crop leaves out gets no sign at the edge of the picture.
+        if !(ox..ox + tw).contains(&cx) || !(oy..oy + th).contains(&cy) {
+            return None;
+        }
         // From the face's edge on the side of the top of the head to the picture's edge, and how
         // much picture there is across.
         let (room, across) = match self.turn {
@@ -1048,18 +1075,22 @@ mod tests {
 
     /// The sign's corner and size for one face, as the first frame after it appears.
     fn placed(x: f32, y: f32, size: f32, angle: f32) -> Option<(usize, usize, usize, usize)> {
+        placed_at(Placement::whole((0, 0, 1920, 1080)), x, y, size, angle)
+    }
+
+    fn placed_at(
+        at: Placement,
+        x: f32,
+        y: f32,
+        size: f32,
+        angle: f32,
+    ) -> Option<(usize, usize, usize, usize)> {
         let mut o = Overlay {
             nick: "Ala".into(),
             ..Overlay::default()
         };
         o.follow(Instant::now(), Some(Spot { x, y, size, angle }));
         o.alpha = 1.0;
-        let at = Placement {
-            ox: 0,
-            oy: 0,
-            tw: 1920,
-            th: 1080,
-        };
         let (cx, cy) = o.corner(1080, at)?;
         let s = o.sprite.as_ref().unwrap();
         Some((cx, cy, s.w, s.h))
@@ -1101,6 +1132,26 @@ mod tests {
             o.follow(t0 + Duration::from_millis(33 * i as u64), Some(spot));
             assert_eq!(o.turn, turn, "at {angle} degrees");
         }
+    }
+
+    #[test]
+    fn sign_follows_the_face_under_an_auto_framing_crop() {
+        // A 2x crop of the middle of a 1080p picture fills the 1080p output.
+        let crop = Placement {
+            x: -960.0,
+            y: -540.0,
+            w: 3840.0,
+            h: 2160.0,
+            ..Placement::whole((0, 0, 1920, 1080))
+        };
+        // A face a little left of the middle is twice as far from the middle in the output, and
+        // twice as big: its top edge at y 540 - 0.15 * 2160 / 2 = 378.
+        let (x, y, w, h) = placed_at(crop, 0.4, 0.5, 0.15, 0.0).unwrap();
+        let centre = x + w / 2;
+        assert!(centre.abs_diff(960 - 384) <= 1, "centre x {centre}");
+        assert!(y + h <= 378, "above the face, got y {y} h {h}");
+        // A face the crop leaves out gets no sign at the edge of the output.
+        assert_eq!(placed_at(crop, 0.1, 0.5, 0.15, 0.0), None);
     }
 
     #[test]

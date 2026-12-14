@@ -137,17 +137,19 @@ scenarios() {
     node "$HERE/scenarios.mjs" $CDP "$RUN" "$0" "$BIN" "$ROOT"
 }
 
-# Auto-framing: Akuku restarts with the switch on, and a fresh browser streams a face that walks from
-# the left to the right of the picture and then leaves (face-video.mjs). framing.mjs follows Akuku's log.
+# Auto-framing: Akuku restarts with the switch on and the name tag "Test" on, and a fresh browser
+# streams a face that walks from the left to the right of the picture and then leaves
+# (face-video.mjs). framing.mjs follows Akuku's log; AKUKU_TAG_TIMING=pos logs where the tag is drawn.
 framing() {
-  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY ]] && return 0
+  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY && ! auto-framing-name-tag =~ $AKUKU_VERIFY_ONLY ]] && return 0
   doctor >/dev/null || exit 1
   node "$HERE/face-video.mjs" "$HERE/face.pgm" "$RUN/face.y4m" || fail "[auto-framing] could not write the face video"
   reap chrome; rm -rf "$RUN/chrome"
   stop >/dev/null || exit 1
   printf 'on\n' > "$RUN/state/akuku/framing"
+  printf 'on\nTest\n' > "$RUN/state/akuku/name-tag"
   local from; from=$(wc -l < "$RUN/akuku.log")
-  start >/dev/null || exit 1
+  AKUKU_TAG_TIMING=pos start >/dev/null || exit 1
   for _ in $(seq 50); do cdp_busy || break; sleep 0.1; done
   AKUKU_VERIFY_CAMERA_FILE=$RUN/face.y4m open_chrome "http://$WEB_HOST:${WEB_PORTS[0]}/cam/index.html$(cat "$RUN/fragment")"
   node "$HERE/framing.mjs" $CDP "$RUN" "$(cat "$RUN/chrome.pid")" "$from"
@@ -270,6 +272,9 @@ framing-dead-zone-wide ;; cargo:dead_zone_ignores_small_moves_and_takes_big_ones
 framing-no-easing ;; cargo:easing_moves_smoothly_and_settles_on_the_aim ;; src/framing.rs: let k = 1.0 - (-dt.max(0.0) / EASE).exp(); ==> let k = 1.0;
 framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; src/output.rs: x * src.plane_width(p) as usize / sw, ==> 0,
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
+framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: if let Some(at) = placed { ==> if let Some(at) = placed.filter(|_| view.is_none()) {
+framing-name-tag-whole ;; cargo:framing_view_tells_the_name_tag_where_the_whole_picture_went ;; src/output.rs: placed = Self::uncropped(part, at, sw, sh); ==> placed = Placement::whole(at);
+name-tag-past-crop ;; cargo:sign_follows_the_face_under_an_auto_framing_crop ;; src/nametag.rs: if !(ox..ox + tw).contains(&cx) || !(oy..oy + th).contains(&cy) { ==> if false {
 LIST
 )
 
