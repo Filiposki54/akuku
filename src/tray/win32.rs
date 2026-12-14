@@ -20,9 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use crate::i18n::LangChoice;
+use crate::i18n::{LangChoice, Text};
 use crate::setup;
-use crate::window::windows_theme::WindowsTheme;
+use crate::window::theme::ThemeChoice;
 
 use super::{Command, Icon, Sender, TITLE, Tone};
 
@@ -230,13 +230,13 @@ impl Tray {
         text.encode_utf16().chain([0]).collect()
     }
 
-    unsafe fn add_themes(menu: HMENU, theme_label: &str) {
+    unsafe fn add_themes(menu: HMENU, text: &Text) {
         let Ok(themes) = (unsafe { CreatePopupMenu() }) else {
             return;
         };
-        let saved = WindowsTheme::from_id(&crate::setup::saved_theme());
-        for (index, choice) in WindowsTheme::CHOICES.iter().enumerate() {
-            let label = Self::wide(choice.label);
+        let saved = ThemeChoice::from_id(&crate::setup::saved_theme());
+        for (index, choice) in ThemeChoice::ALL.iter().enumerate() {
+            let label = Self::wide(choice.label(text));
             let flags = if *choice == saved {
                 MF_STRING | MF_CHECKED
             } else {
@@ -246,7 +246,7 @@ impl Tray {
                 unsafe { AppendMenuW(themes, flags, MENU_THEME + index, PCWSTR(label.as_ptr())) };
         }
         // On success the parent menu owns the submenu.
-        let theme_title = Self::wide(theme_label);
+        let theme_title = Self::wide(text.tray_theme);
         if unsafe {
             AppendMenuW(
                 menu,
@@ -298,7 +298,7 @@ impl Tray {
                 let _ = AppendMenuW(lang_menu, flags, MENU_LANG_BASE + i, PCWSTR(label.as_ptr()));
             }
             let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
-            Self::add_themes(menu, t.tray_theme);
+            Self::add_themes(menu, t);
             let _ = AppendMenuW(
                 menu,
                 MF_POPUP,
@@ -328,7 +328,7 @@ impl Tray {
                 .get(id - MENU_LANG_BASE)
                 .copied()
                 .map(Command::Language),
-            MENU_THEME.. => WindowsTheme::CHOICES
+            MENU_THEME.. => ThemeChoice::ALL
                 .get(chosen - MENU_THEME)
                 .copied()
                 .map(Command::Theme),

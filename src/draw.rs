@@ -92,6 +92,28 @@ impl Canvas<'_> {
         self.round_rect(cx - r, cy - r, 2.0 * r, 2.0 * r, r, paint);
     }
 
+    /// The light/dark symbol: a ring of width `stroke` with its left half filled.
+    pub fn contrast(&mut self, cx: f32, cy: f32, r: f32, stroke: f32, (color, alpha): Paint) {
+        let (x0, y0) = (
+            (cx - r).floor().max(0.0) as i32,
+            (cy - r).floor().max(0.0) as i32,
+        );
+        let (x1, y1) = (
+            (cx + r).ceil().min(self.w as f32) as i32,
+            (cy + r).ceil().min(self.h as f32) as i32,
+        );
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let (dx, dy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
+                let dist = (dx * dx + dy * dy).sqrt();
+                let disc = (0.5 - (dist - r)).clamp(0.0, 1.0);
+                let ring = (0.5 + dist - (r - stroke)).clamp(0.0, 1.0);
+                let left = (0.5 - dx).clamp(0.0, 1.0);
+                self.blend(px, py, color, disc * ring.max(left) * alpha);
+            }
+        }
+    }
+
     pub fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, (color, alpha): Paint) {
         let (rx, ry) = (rx.max(0.5), ry.max(0.5));
         let (x0, y0) = (

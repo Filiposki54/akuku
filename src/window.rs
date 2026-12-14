@@ -46,10 +46,8 @@ const PILL: u32 = 0x0c_0d_11;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod omarchy;
-#[cfg(any(windows, test))]
-pub(crate) mod windows_theme;
-#[cfg(windows)]
-use windows_theme::WindowsTheme;
+pub(crate) mod theme;
+use theme::ThemeChoice;
 
 #[derive(Clone, Copy, PartialEq)]
 struct TextColors {
@@ -78,6 +76,14 @@ impl TextColors {
             faint: (foreground, 0.75),
         }
     }
+}
+
+/// The button at the right end of the header that switches to the next theme. It names the theme
+/// in use, so a click that lands on a look the system already had still shows it did something.
+#[derive(Clone, Debug, Default)]
+struct ThemeButton {
+    name: String,
+    hover: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -410,8 +416,12 @@ impl Mini {
 }
 
 struct App {
-    #[cfg(windows)]
-    theme: WindowsTheme,
+    /// The saved theme: a `ThemeChoice` id, or on Omarchy one of its choices.
+    theme: String,
+    /// Where the theme button is now, while the header shows.
+    theme_rect: Option<Rect>,
+    theme_hover: bool,
+    theme_pressed: bool,
     lang: LangChoice,
     text: &'static Text,
     palette: Option<Palette>,
@@ -466,8 +476,8 @@ pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
     #[cfg(target_os = "linux")]
     {
         app.omarchy = omarchy::Omarchy::detect();
-        app.palette = app.omarchy.as_ref().and_then(omarchy::Omarchy::palette);
     }
+    app.apply_theme();
     event_loop.run_app(&mut app).expect("window error");
 }
 
@@ -650,7 +660,24 @@ impl Shell {
         )
     }
 
-    fn header(&self, c: &mut Canvas, colors: Palette, status: &str) {
+    const THEME_ICON: f32 = 15.0;
+
+    /// Where the theme button goes, or `None` when it would run into the logo.
+    fn theme_button(&self, button: &ThemeButton) -> Option<Rect> {
+        let s = self.scale;
+        let f = draw::fonts();
+        let size = 13.0 * s;
+        let width = draw::measure(&f.bold, size, &button.name) + Self::THEME_ICON * s + 32.0 * s;
+        let height = 30.0 * s;
+        // A long theme name must not run into the logo.
+        let logo =
+            24.0 * s + 38.0 * s + draw::measure_spaced(&f.extra_bold, 25.0 * s, "Akuku", -0.8 * s);
+        let x = self.width - 16.0 * s - width;
+        (x >= logo + 24.0 * s)
+            .then(|| Rect::new(x, (Self::HEADER * s - height) / 2.0, width, height))
+    }
+
+    fn header(&self, c: &mut Canvas, colors: Palette, status: &str, theme: &ThemeButton) {
         let s = self.scale;
         let f = draw::fonts();
         let mid = Self::HEADER * s * 0.5;
@@ -677,7 +704,35 @@ impl Shell {
             );
         }
         let size = 13.0 * s;
-        let left = self.width - margin - draw::measure(&f.regular, size, status);
+        let mut right = self.width - margin;
+        if let Some(r) = self.theme_button(theme) {
+            right = r.x - 20.0 * s;
+            c.round_rect(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                r.h * 0.3,
+                (colors.foreground, if theme.hover { 0.16 } else { 0.08 }),
+            );
+            let icon = Self::THEME_ICON * s;
+            c.contrast(
+                r.x + 12.0 * s + icon / 2.0,
+                r.y + r.h / 2.0,
+                icon / 2.0,
+                1.6 * s,
+                (colors.foreground, 1.0),
+            );
+            c.text(
+                &f.bold,
+                size,
+                r.x + 20.0 * s + icon,
+                r.y + r.h * 0.5 + size * 0.36,
+                (colors.foreground, 1.0),
+                &theme.name,
+            );
+        }
+        let left = right - draw::measure(&f.regular, size, status);
         if left > x + logo + 30.0 * s {
             c.circle(left - 13.0 * s, mid, 3.8 * s, (colors.accent, 1.0));
             c.text(
@@ -705,8 +760,8 @@ impl Shell {
         }
     }
 
-    fn draw(&self, c: &mut Canvas, colors: Palette, status: &str) {
-        self.header(c, colors, status);
+    fn draw(&self, c: &mut Canvas, colors: Palette, status: &str, theme: &ThemeButton) {
+        self.header(c, colors, status, theme);
         if self.wide() {
             c.round_rect(
                 self.width - self.sidebar,
@@ -755,6 +810,7 @@ impl Shell {
             } else {
                 t.status_waiting_for_phone
             },
+            &idle.theme,
         );
         let footer = 64.0 * unit;
         let mut area = Rect::new(0.0, self.top, w, h - self.top - footer);
@@ -1721,6 +1777,7 @@ struct Idle {
     device: Option<String>,
     /// The two lines under the code card, when the code is what the screen asks for.
     scan: Option<(&'static str, &'static str)>,
+    theme: ThemeButton,
 }
 
 impl Idle {
@@ -1738,6 +1795,7 @@ impl Idle {
             chip: None,
             device: None,
             scan: None,
+            theme: ThemeButton::default(),
         }
     }
 
@@ -1922,6 +1980,7 @@ struct Live {
     colors: Palette,
     headline: &'static str,
     rows: Vec<(&'static str, String)>,
+    theme: ThemeButton,
 }
 
 impl Live {
@@ -2436,7 +2495,8 @@ impl Live {
     /// Everything the sidebar shows, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{} {} {} {:?} {:?} {:?} {:?}",
+            "{:?} {} {} {} {:?} {:?} {:?} {:?}",
+            self.theme,
             self.panel_open,
             self.ready,
             self.headline,
@@ -2531,10 +2591,10 @@ impl Chrome {
         };
         let mut buttons = Buttons::default();
         if live.panel_open {
-            shell.draw(&mut canvas, live.colors, &live.connection);
+            shell.draw(&mut canvas, live.colors, &live.connection, &live.theme);
             live.controls(&mut canvas, &shell.panel(), scale, &mut buttons);
         } else {
-            shell.header(&mut canvas, live.colors, &live.connection);
+            shell.header(&mut canvas, live.colors, &live.connection, &live.theme);
             live.footer(&mut canvas, scale, &mut buttons);
         }
         Chrome {
@@ -2724,8 +2784,10 @@ impl App {
         let lang = setup::saved_lang();
         let text = lang.resolve().text();
         App {
-            #[cfg(windows)]
-            theme: WindowsTheme::from_id(&crate::setup::saved_theme()),
+            theme: setup::saved_theme(),
+            theme_rect: None,
+            theme_hover: false,
+            theme_pressed: false,
             lang,
             text,
             palette: None,
@@ -2875,12 +2937,8 @@ impl App {
         );
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer");
-        #[cfg(windows)]
-        {
-            window.set_theme(self.theme.mode);
-            self.palette = self.theme.palette();
-        }
         self.window = Some((window, surface));
+        self.apply_theme();
         self.visible = true;
         // The title is set again for the new window.
         self.title.clear();
@@ -2914,18 +2972,7 @@ impl App {
                 }
             }
             #[cfg(windows)]
-            Step::Theme(theme) => {
-                if let Err(error) = crate::setup::save_theme(theme.id) {
-                    eprintln!("Could not save theme: {error}");
-                    return;
-                }
-                self.theme = theme;
-                self.palette = theme.palette();
-                if let Some((window, _)) = &self.window {
-                    window.set_theme(theme.mode);
-                }
-                self.refresh();
-            }
+            Step::Theme(theme) => self.set_theme(theme.id().into()),
             Step::ResetPairing => self.reset_pairing(event_loop),
             Step::Update => self.handle_tray_update(event_loop),
             Step::Language(choice) => self.set_lang(choice),
@@ -2952,6 +2999,60 @@ impl App {
             }
             Err(e) => eprintln!("Could not reset pairing: {e}"),
         }
+    }
+
+    fn theme_button(&self) -> ThemeButton {
+        ThemeButton {
+            name: self.theme_name(),
+            hover: self.theme_hover,
+        }
+    }
+
+    fn theme_name(&self) -> String {
+        #[cfg(target_os = "linux")]
+        if self.omarchy.is_some() {
+            return omarchy::Omarchy::label(&self.theme, self.text);
+        }
+        ThemeChoice::from_id(&self.theme).label(self.text).into()
+    }
+
+    /// Takes the saved theme's palette, and tells the window frame on systems that draw it.
+    fn apply_theme(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(themes) = &self.omarchy {
+            self.palette = themes.resolve(&self.theme);
+            return;
+        }
+        let choice = ThemeChoice::from_id(&self.theme);
+        self.palette = choice.palette();
+        // Linux frames are the compositor's, and X11 reads no choice as a request for dark.
+        #[cfg(not(target_os = "linux"))]
+        if let Some((window, _)) = &self.window {
+            window.set_theme(choice.mode());
+        }
+    }
+
+    fn set_theme(&mut self, id: String) {
+        if let Err(error) = setup::save_theme(&id) {
+            eprintln!("Could not save theme: {error}");
+            return;
+        }
+        self.theme = id;
+        self.apply_theme();
+        if let Some(tray) = &self.tray {
+            tray.theme_changed();
+        }
+        self.refresh();
+    }
+
+    /// What the theme button does: the next theme in the same order as the tray lists them.
+    fn next_theme(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(themes) = &self.omarchy {
+            let next = themes.next(&self.theme);
+            return self.set_theme(next);
+        }
+        self.set_theme(ThemeChoice::from_id(&self.theme).next().id().into());
     }
 
     fn set_lang(&mut self, choice: LangChoice) {
@@ -3023,6 +3124,7 @@ impl App {
         let mut idle = Idle::new();
         idle.text = t;
         idle.colors = self.colors();
+        idle.theme = self.theme_button();
         match (&fast, s.link(), s.usb()) {
             (Fast::Starting | Fast::On, _, _) => idle.title = t.idle_starting_usb.into(),
             (Fast::Failed(e), Link::Usb | Link::Wifi | Link::Cable, _) => {
@@ -3174,6 +3276,7 @@ impl App {
             rows,
             colors: self.colors(),
             headline,
+            theme: self.theme_button(),
         }
     }
 
@@ -3231,6 +3334,7 @@ impl App {
         let live = frame.is_some().then(|| self.live());
         let technical = live.as_ref().map(|_| self.technical_line());
         let hovered = self.banner_hover;
+        let theme = self.theme_button();
         let Some((window, surface)) = self.window.as_mut() else {
             return;
         };
@@ -3256,6 +3360,11 @@ impl App {
         let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
         let hide_chrome = self.mini.hides_live_chrome(&shell, fullscreen);
         self.camera_visible = false;
+        self.theme_rect = if hide_chrome && frame.is_some() {
+            None
+        } else {
+            shell.theme_button(&theme)
+        };
         let next_banner = match (&frame, &live, &technical) {
             // Full screen, mini mode, or a window too narrow for a sidebar: the picture takes
             // everything it can and the pills fade away once the mouse and the keys rest.
@@ -3344,14 +3453,22 @@ impl App {
         self.chrome.as_ref()?.buttons.hit(x, y)
     }
 
+    fn theme_hit(&self) -> bool {
+        self.cursor
+            .zip(self.theme_rect)
+            .is_some_and(|((x, y), r)| r.contains(x, y))
+    }
+
     fn sync_banner_cursor(&mut self) {
         let camera = self.camera_hit();
         let hit = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
-        if hit != self.banner_hover || camera != self.camera_hover {
+        let theme = self.theme_hit();
+        if hit != self.banner_hover || camera != self.camera_hover || theme != self.theme_hover {
             self.camera_hover = camera;
             self.banner_hover = hit;
+            self.theme_hover = theme;
             if let Some((window, _)) = &self.window {
-                window.set_cursor(if hit.is_some() || self.camera_hover.is_some() {
+                window.set_cursor(if hit.is_some() || self.camera_hover.is_some() || theme {
                     CursorIcon::Pointer
                 } else {
                     CursorIcon::Default
@@ -3546,6 +3663,7 @@ fn draw_idle(
         } else {
             idle.text.status_connecting
         },
+        &idle.theme,
     );
     let preview = shell.preview();
     let banner_layout = banner
@@ -3632,9 +3750,12 @@ impl ApplicationHandler<UserEvent> for App {
             // Frame events can indefinitely postpone ResumeTimeReached during a call.
             if Instant::now() >= self.next_palette_check {
                 self.next_palette_check = next;
-                let palette = themes.palette();
-                if self.palette != palette {
+                // The tray saves the theme picked there, and Omarchy can switch its own.
+                let saved = setup::saved_theme();
+                let palette = themes.resolve(&saved);
+                if self.palette != palette || self.theme != saved {
                     self.palette = palette;
+                    self.theme = saved;
                     self.refresh();
                 }
             }
@@ -3660,10 +3781,10 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::ThemeChanged(_) => {
                 #[cfg(windows)]
-                if self.theme.mode.is_some()
+                if let Some(mode) = ThemeChoice::from_id(&self.theme).mode()
                     && let Some((window, _)) = &self.window
                 {
-                    window.set_theme(self.theme.mode);
+                    window.set_theme(Some(mode));
                 }
                 self.refresh();
             }
@@ -3688,6 +3809,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.cursor = None;
                 self.camera_pressed = None;
                 self.banner_pressed = None;
+                self.theme_pressed = false;
                 self.sync_banner_cursor();
             }
             WindowEvent::MouseInput {
@@ -3701,6 +3823,7 @@ impl ApplicationHandler<UserEvent> for App {
                         self.refresh();
                     }
                     self.banner_pressed = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
+                    self.theme_pressed = self.theme_hit();
                 }
                 ElementState::Released => {
                     let drag = self.slider_drag();
@@ -3720,6 +3843,9 @@ impl ApplicationHandler<UserEvent> for App {
                             }
                         }
                         self.refresh();
+                    }
+                    if std::mem::take(&mut self.theme_pressed) && self.theme_hit() {
+                        self.next_theme();
                     }
                     let pressed = self.banner_pressed.take();
                     let released = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
@@ -4128,7 +4254,8 @@ mod tests {
             app.palette = Some(omarchy::Omarchy::read(path.as_ref()).expect("theme palette"));
         }
         if let Ok(id) = std::env::var("AKUKU_SCREENSHOT_WINDOWS_THEME") {
-            app.palette = windows_theme::WindowsTheme::from_id(&id).palette();
+            app.palette = ThemeChoice::from_id(&id).palette();
+            app.theme = id;
         }
         let shot = |app: &App, banner: Option<&BannerView>, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
