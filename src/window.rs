@@ -4177,6 +4177,11 @@ impl ApplicationHandler<UserEvent> for App {
                         .take()
                         .filter(|a| drag.is_some() || Some(a) == self.camera_hit().as_ref())
                     {
+                        // Switching the sign off stops learning before any setting is saved, so no
+                        // face is learned meanwhile.
+                        if action == CameraAction::TagOnOff && self.shared.name_tag().on {
+                            self.shared.owner.stop_learning();
+                        }
                         if action != CameraAction::TagEdit {
                             self.finish_nick(true);
                         }

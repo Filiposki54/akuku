@@ -286,7 +286,7 @@ framing-zoom-unlimited ;; cargo:crop_follows_faces_within_zoom_limits_and_the_pi
 framing-dead-zone-wide ;; cargo:dead_zone_ignores_small_moves_and_takes_big_ones ;; src/framing.rs: (ax - bx).abs() <= DEAD_MOVE * self.w ==> (ax - bx).abs() <= self.w
 framing-no-easing ;; cargo:easing_moves_smoothly_and_settles_on_the_aim ;; src/framing.rs: let k = 1.0 - (-dt.max(0.0) / EASE).exp(); ==> let k = 1.0;
 framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; src/output.rs: x * src.plane_width(p) as usize / sw, ==> 0,
-framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
+framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&rects, src, aspect); ==> let aim = Rect::full(src, aspect);
 name-tag-no-finder ;; name-tag ;; bin:src/framing.rs: let run = crop || faces; ==> let run = crop;
 name-tag-loose-nick ;; cargo:name_tag_keeps_a_clean_nick_and_reads_back ;; src/nametag.rs: NameTag::new(on.trim() == "on", ==> NameTag::new(!on.is_empty(),
 name-tag-smallest-face ;; cargo:sign_goes_over_the_largest_face_and_holds_through_a_missed_find ;; src/nametag.rs: .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h))) ==> .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
@@ -300,6 +300,7 @@ name-tag-one-look ;; cargo:owner_face_is_learned_from_samples_saved_and_forgotte
 name-tag-two-people ;; cargo:learning_never_averages_two_people_and_a_bad_file_keeps_the_sign_off ;; src/nametag.rs: && Embedder::similarity(&Self::mean(&learning.samples), &sample) < MATCH ==> && false
 name-tag-partial-nobody ;; cargo:a_check_says_nobody_only_when_it_saw_every_face_of_this_phone ;; src/nametag.rs: None if check.complete => { ==> None if true => {
 name-tag-eyes-swapped ;; cargo:found_eyes_nose_and_mouth_let_the_embedder_know_a_face_anywhere ;; src/framing.rs: points: [point(0), point(1), point(2), point(3)], ==> points: [point(1), point(0), point(2), point(3)],
+name-tag-lens-by-size ;; cargo:name_tag_starts_over_for_another_camera_not_another_size ;; src/output.rs: .filter(|word| !word.contains('×')) ==> .filter(|_| true)
 name-tag-anyone-is-owner ;; cargo:sign_goes_only_over_the_owner_and_follows_them_between_checks ;; src/nametag.rs: .filter(|&(_, likeness)| likeness >= MATCH) ==> .filter(|&(_, likeness)| likeness >= -1.0)
 LIST
 )

@@ -778,6 +778,20 @@ impl VideoOut {
         }
     }
 
+    /// Which of the phone's cameras the picture comes from, as it names it without the picture size,
+    /// codec or frame rate, which change on the same camera: "back camera" of
+    /// "back camera 1920×1080 · H.264".
+    fn lens(shared: &Shared) -> Option<String> {
+        let info = shared.camera()?;
+        let name = info.split(" · ").next().unwrap_or_default();
+        Some(
+            name.split(' ')
+                .filter(|word| !word.contains('×'))
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    }
+
     /// Draws the name tag over the picture just rendered, in both outputs.
     fn name_tag(&mut self, shared: &Shared, tag: &NameTag, frame: &Video) {
         let src = (frame.width(), frame.height());
@@ -938,7 +952,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             }) => {
                 // The phone names its camera, so switching between its front and back cameras in
                 // the browser counts too.
-                let source = (stream, orient, shared.camera());
+                let source = (stream, orient, VideoOut::lens(&shared));
                 if out
                     .source
                     .replace(source.clone())
@@ -1028,6 +1042,23 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_tag_starts_over_for_another_camera_not_another_size() {
+        let shared = Shared::new("tok".into(), None);
+        let lens = |info: &str| {
+            shared.set_camera(Some(info.into()));
+            VideoOut::lens(&shared)
+        };
+        let back = lens("back camera 1920×1080 · H.264");
+        assert_eq!(back.as_deref(), Some("back camera"));
+        assert_eq!(lens("back camera 1280×720 · JPEG"), back);
+        assert_ne!(lens("front camera 1280×720 · JPEG"), back);
+        assert_eq!(
+            lens("Camera 2 · 60 fps over USB").as_deref(),
+            Some("Camera 2")
+        );
+    }
 
     fn plane_set(f: &mut Video, p: usize, x: usize, y: usize, v: u8) {
         let s = f.stride(p);
