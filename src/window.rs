@@ -1730,6 +1730,7 @@ enum CameraAction {
     Toggle,
     Tab(CameraTab),
     Adjust(u64, String),
+    Slide(u64, &'static str, f32, f32),
 }
 
 #[derive(Default)]
@@ -1751,6 +1752,7 @@ struct Live {
     tab: CameraTab,
     controls: (u64, String),
     hover: Option<CameraAction>,
+    drag: Option<(&'static str, u16)>,
     ready: bool,
     connection: String,
     colors: Palette,
@@ -1886,6 +1888,22 @@ impl Live {
         }
     }
 
+    // @key is the position in ten-thousandths of the track's range.
+    // Older pages send only the display value and keep the step buttons.
+    fn slider_position(&self, key: &str) -> Option<u16> {
+        if !matches!(key, "zoom" | "exposureCompensation" | "brightness") {
+            return None;
+        }
+        self.controls.1.split(';').find_map(|part| {
+            let (name, value) = part.strip_prefix('@')?.split_once('=')?;
+            (name == key)
+                .then_some(value)?
+                .parse()
+                .ok()
+                .filter(|p| *p <= 10000)
+        })
+    }
+
     fn controls(&self, c: &mut Canvas, panel: &Rect, scale: f32, buttons: &mut Buttons) {
         let f = draw::fonts();
         let t = self.text;
@@ -1996,6 +2014,58 @@ impl Live {
             }
             c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), label);
             let right = x + w;
+            if editable && let Some(pos) = self.slider_position(key) {
+                let left = x + 96.0 * scale;
+                let width = 72.0 * scale;
+                let action = CameraAction::Slide(self.controls.0, key, left, width);
+                let drag = self.drag.filter(|(k, _)| *k == key);
+                let thumb = left + width * f32::from(drag.map_or(pos, |(_, p)| p)) / 10000.0;
+                let radius = if drag.is_some() || self.hover.as_ref() == Some(&action) {
+                    0.52
+                } else {
+                    0.41
+                } * size;
+                c.round_rect(
+                    left,
+                    mid - scale * 2.0,
+                    width,
+                    scale * 4.0,
+                    scale * 2.0,
+                    (ink, 0.2),
+                );
+                c.round_rect(
+                    left,
+                    mid - scale * 2.0,
+                    thumb - left,
+                    scale * 4.0,
+                    scale * 2.0,
+                    (ink, 0.75),
+                );
+                c.circle(thumb, mid, radius, (ink, 1.0));
+                buttons.0.push((
+                    Rect::new(left - size / 2.0, mid - unit / 2.0, width + size, unit),
+                    action,
+                ));
+                let text = draw::ellipsize(&f.bold, size, value, 44.0 * scale);
+                c.text(
+                    &f.bold,
+                    size,
+                    left + width + 10.0 * scale,
+                    mid + size * 0.34,
+                    (ink, 1.0),
+                    &text,
+                );
+                self.button(
+                    c,
+                    buttons,
+                    Rect::new(right - 66.0 * scale, mid - unit / 2.0, 66.0 * scale, unit),
+                    t.ctl_reset,
+                    CameraAction::Adjust(self.controls.0, format!("adjust:{key}:reset")),
+                    false,
+                );
+                y += height;
+                continue;
+            }
             let single = matches!(key, "pause" | "mic");
             if editable {
                 if single {
@@ -2133,8 +2203,14 @@ impl Live {
     /// Everything the sidebar shows, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{} {} {} {:?} {:?} {:?}",
-            self.panel_open, self.ready, self.headline, self.tab, self.controls, self.hover
+            "{} {} {} {:?} {:?} {:?} {:?}",
+            self.panel_open,
+            self.ready,
+            self.headline,
+            self.tab,
+            self.controls,
+            self.hover,
+            self.drag
         );
         for (label, value) in &self.rows {
             key.push('\u{1}');
@@ -2813,6 +2889,7 @@ impl App {
             controls: s.controls(),
             tab: self.tab,
             hover: self.camera_hover.clone(),
+            drag: self.slider_drag(),
             connection,
             ready,
             rows,
@@ -2962,6 +3039,27 @@ impl App {
         let _ = buffer.present();
         self.banner = next_banner;
         self.sync_banner_cursor();
+    }
+
+    // Preview locally during capture, enqueue just one command on release.
+    fn slider_drag(&self) -> Option<(&'static str, u16)> {
+        let pressed = self.camera_pressed.as_ref()?;
+        let CameraAction::Slide(_, key, left, width) = pressed else {
+            return None;
+        };
+        if !self.camera_visible
+            || !self
+                .chrome
+                .as_ref()?
+                .buttons
+                .0
+                .iter()
+                .any(|(_, a)| a == pressed)
+        {
+            return None;
+        }
+        let fraction = ((self.cursor?.0 - left) / width).clamp(0.0, 1.0);
+        Some((key, (fraction * 10000.0).round() as u16))
     }
 
     fn camera_hit(&self) -> Option<CameraAction> {
@@ -3299,6 +3397,11 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x as f32, position.y as f32));
                 self.sync_banner_cursor();
+                if matches!(self.camera_pressed, Some(CameraAction::Slide(..)))
+                    && let Some((window, _)) = &self.window
+                {
+                    window.request_redraw();
+                }
                 if self.activity.elapsed() > Duration::from_millis(250) {
                     self.activity = Instant::now();
                     self.refresh();
@@ -3317,18 +3420,27 @@ impl ApplicationHandler<UserEvent> for App {
             } => match state {
                 ElementState::Pressed => {
                     self.camera_pressed = self.camera_hit();
+                    if self.slider_drag().is_some() {
+                        self.refresh();
+                    }
                     self.banner_pressed = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
                 }
                 ElementState::Released => {
+                    let drag = self.slider_drag();
                     if let Some(action) = self
                         .camera_pressed
                         .take()
-                        .filter(|a| Some(a) == self.camera_hit().as_ref())
+                        .filter(|a| drag.is_some() || Some(a) == self.camera_hit().as_ref())
                     {
                         match action {
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
                             CameraAction::Tab(tab) => self.tab = tab,
                             CameraAction::Adjust(id, command) => self.shared.adjust(id, command),
+                            CameraAction::Slide(id, key, ..) => {
+                                if let Some((_, pos)) = drag {
+                                    self.shared.adjust(id, format!("adjust:{key}:{pos}"));
+                                }
+                            }
                         }
                         self.refresh();
                     }
@@ -3683,8 +3795,13 @@ mod tests {
             ("live-full", 960, 540, true),
             ("live-short", 760, 300, false),
             ("live-narrow", 480, 360, true),
+            ("live-image", 960, 540, false),
         ] {
-            live.panel_open = name == "live-controls";
+            live.panel_open = matches!(name, "live-controls" | "live-image");
+            if name == "live-image" {
+                live.tab = CameraTab::Image;
+                live.controls.1 = "rotate=0°;flip=Off;zoom=2.0×;exposureCompensation=+0.5;brightness=+12;focusMode=Auto;@zoom=2500;@exposureCompensation=6250;@brightness=8000".into();
+            }
             let mut buf = vec![INK; w * h];
             if full {
                 Blit::fill(

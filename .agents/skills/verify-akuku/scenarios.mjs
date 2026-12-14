@@ -120,6 +120,48 @@ await check('desktop-controls', async () => {
   return [initial.includes('rotate=0°') && rotated.includes('rotate=90°') && restored.includes('rotate=0°'),
     'phone reports rotation before and after desktop adjustments'];
 });
+await check('desktop-sliders', async () => {
+  await main.computerSays('controls?');
+  // Chromium's fake camera lacks some ranges. Supply only the track boundary,
+  // then drive the page's message handler, constraint queue and readback.
+  const problem = await main.tab.eval(`(async () => {
+    const settings = {zoom:2, exposureCompensation:0.5, brightness:12, focusMode:'continuous'};
+    const caps = {zoom:{min:1,max:5,step:0.25}, exposureCompensation:{min:-2,max:2,step:0.5},
+      brightness:{min:-20,max:20,step:1}, focusMode:['continuous','manual']};
+    const track = {getCapabilities:() => caps, getSettings:() => ({...settings}),
+      applyConstraints:async c => Object.assign(settings, c.advanced[0])};
+    const adjust = async (key, dir) => {
+      await ws.onmessage({data:'adjust:' + key + ':' + dir});
+      await Promise.resolve();
+    };
+    try {
+      cameraTools(track);
+      desktopControls();
+      if (new TextEncoder().encode(lastControls).length > 512) return 'controls too long';
+      for (const [key, pos, value] of [['zoom',2500,4], ['exposureCompensation',6250,1], ['brightness',8000,10]]) {
+        const start = settings[key];
+        if (!lastControls.includes('@' + key + '=' + pos)) return key + ' position';
+        await adjust(key, '7400');
+        if (settings[key] !== value) return key + ' step';
+        await adjust(key, 'reset');
+        if (settings[key] !== start || !lastControls.includes('@' + key + '=' + pos)) return key + ' reset';
+      }
+      await adjust('zoom', '10001');
+      await adjust('focusMode', '5000');
+      if (settings.zoom !== 2 || settings.focusMode !== 'continuous') return 'invalid adjustment';
+      await adjust('zoom', '+');
+      if (settings.zoom !== 2.25) return 'legacy step';
+      caps.zoom.max = caps.zoom.min;
+      cameraTools(track);
+      desktopControls();
+      return lastControls.includes('zoom=') ? 'fixed range' : '';
+    } finally {
+      cameraTools(stream.getVideoTracks()[0]);
+      desktopControls();
+    }
+  })()`);
+  return [!problem, problem || 'three stepped ranges, initial values restored and legacy buttons work'];
+});
 await check('framing', async () => {
   await main.click('#settingsBtn');
   await main.click('#thirds');
