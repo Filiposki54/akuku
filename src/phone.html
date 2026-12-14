@@ -77,7 +77,7 @@ body[data-state=ok] #sub{text-align:center;overflow-wrap:anywhere}
 body[data-state=ok] #pills,body[data-state=ok] .chip{display:flex;position:absolute;align-items:center;gap:8px;
   font:12px/1.25 var(--mono);max-width:calc(100% - 24px);z-index:1}
 #pills{top:max(15px,env(safe-area-inset-top));left:14px;right:14px;justify-content:space-between}
-.pill,.chip{display:flex;align-items:center;gap:7px;background:#111313df;color:white;padding:8px 11px;border-radius:9px}
+.pill{display:flex}.pill,.chip{align-items:center;gap:7px;background:#111313df;color:white;padding:8px 11px;border-radius:9px}
 #brandPill svg{width:18px;height:18px;stroke:none}
 #brandPill .jp{color:white;font-size:14px}
 #livePill{font-weight:bold;letter-spacing:.08em}
@@ -373,16 +373,17 @@ function currentLens() {
 
 function updateControls() {
   showProfile();
+  const online = ws?.readyState === 1;
   const fastMode = fast === 'on' || fast === 'starting';
   const fastSixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
   const sixty = fastSixty || (cable && cableSixty && !fastMode);
   $('#m30').setAttribute('aria-pressed', !sixty);
   $('#m60').setAttribute('aria-pressed', sixty);
-  $('#m60').disabled = !sixty && !cable && !(usbReady && mainLens()?.sixty);
+  $('#m60').disabled = !online || (!sixty && !cable && !(usbReady && mainLens()?.sixty));
   $('#m60').title = cable ? '' : !usbReady ? 'Needs a USB cable and USB debugging'
     : mainLens()?.sixty ? '' : lenses === BROWSER_LENSES ? 'The phone cameras are still loading' : 'This phone does not offer 60 fps';
   for (const b of [$('#r720'), $('#r1080')]) {
-    b.disabled = fastSixty;
+    b.disabled = !online || fastSixty;
     b.title = fastSixty ? '60 fps mode always captures 1080p' : '';
   }
   const list = $('#lens'), current = currentLens();
@@ -400,11 +401,13 @@ function updateControls() {
   }
   for (const b of list.children) {
     b.setAttribute('aria-checked', b.dataset.id === current?.id);
-    b.disabled = !usbReady && lenses.find(l => l.id === b.dataset.id)?.kind === 'u';
+    b.disabled = !online || (!usbReady && lenses.find(l => l.id === b.dataset.id)?.kind === 'u');
   }
   $('#lensName').textContent = current?.label || '';
+  $('#m30').disabled = !online;
+  for (const id of ['mic', 'lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online;
   const uhd = lenses.some(l => l.uhd);
-  $('#r2160').disabled = !cable && !(usbReady && uhd);
+  $('#r2160').disabled = !online || (!cable && !(usbReady && uhd));
   // 4K and the 60 fps mode do not go together: choosing 4K there switches to 30 fps, so the button says so.
   const thirtyAt4k = fastSixty && !$('#r2160').disabled;
   $('#r2160 small').textContent = thirtyAt4k ? '30 fps' : 'USB';
@@ -1171,6 +1174,7 @@ function connect() {
     if (ws !== sock) return;
     opened = true; needKey = true; sock.heard = performance.now();
     if (stream) status('Live on your computer', 'ok');
+    updateControls();
     sendInfo();
     sendText('mic:' + (micWanted ? 1 : 0));
     sendAngle();
@@ -1252,7 +1256,7 @@ function connect() {
   sock.onclose = e => {
     if (ws !== sock) return;
     ws = null;
-    stopCamera(); stopMic(); setPaused(false);
+    stopCamera(); stopMic(); setPaused(false); $('#dim').hidden = true;
     fast = 'unknown';
     direct = null;
     updateControls();

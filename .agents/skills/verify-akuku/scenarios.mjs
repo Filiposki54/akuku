@@ -355,19 +355,65 @@ await check('no-token', async () => {
 
 // --- the computer goes away and comes back
 await check('stale-live', async () => {
+  // Offline must not look connected: an offline mic tap used to store mic=1 and start the fake
+  // microphone after reconnect, and a dim screen used to hide the connection message.
+  await main.click('#settingsBtn');
+  await main.click('#dimBtn');
+  const dimmed = await main.shown('#dim');
   akuku('stop');
   const t0 = Date.now();
-  // Filip's phone kept "Live on your computer" and "computer: N fps" for 5-10 s after Akuku died.
   const s = await main.until((x) => x.status && x.status !== 'Live on your computer' && !/computer:/.test(x.stats), 10_000, 100);
   const ms = Date.now() - t0;
+  const off = await main.tab.eval(`({
+    dim: !document.querySelector('#dim').hidden,
+    stats: getComputedStyle(document.querySelector('#stats')).display !== 'none',
+    lens: getComputedStyle(document.querySelector('#lensChip')).display !== 'none',
+    controls: ['mic','lensBtn','pause','dimBtn','r720','r1080','m30','m60','r2160']
+      .filter(id => document.querySelector('#' + id)).every(id => document.querySelector('#' + id).disabled),
+    settings: document.querySelector('#settingsBtn').disabled,
+  })`);
+  const before = await main.tab.eval(`({stored: localStorage.getItem('mic'),
+    pressed: document.querySelector('#mic').getAttribute('aria-pressed')})`);
+  await main.click('#mic');
+  await main.click('#dimBtn');
+  const tapped = await main.tab.eval(`({stored: localStorage.getItem('mic'),
+    pressed: document.querySelector('#mic').getAttribute('aria-pressed'), dim: !document.querySelector('#dim').hidden})`);
+  // The sheet was open when the session dropped: it stays usable for language, Forget and history,
+  // but the camera choices in it must not look available.
+  const hasLensTab = await main.tab.eval(`!!document.querySelector('#tabLens')`);
+  if (hasLensTab) await main.click('#tabLens');
+  const sheet = await main.tab.eval(`({open: !document.querySelector('#sheet').hidden,
+    forget: document.querySelector('#forget')?.disabled ?? false,
+    lang: document.querySelector('#langSeg button')?.disabled ?? false,
+    lenses: [...(document.querySelector('#lens')?.children ?? [])].every(b => b.disabled)})`);
+  await main.click('#done');
   await snap(main, 'lost');
-  return [ms <= 4_500 && s.status !== 'Live on your computer' && !s.track,
-    `left the live state after ${ms} ms (limit 4500): "${s.status}" ${s.stats}, camera off: ${!s.track}`];
+  const ok = ms <= 4_500 && s.status !== 'Live on your computer' && !s.track && dimmed && !off.dim
+    && !off.stats && !off.lens && off.controls && !off.settings && before.stored === tapped.stored
+    && before.pressed === tapped.pressed && !tapped.dim && sheet.open && !sheet.forget && !sheet.lang && sheet.lenses;
+  return [ok, `left live after ${ms} ms: "${s.status}", camera off: ${!s.track}, dim before: ${dimmed}, `
+    + `dim/stats/lens hidden: ${!off.dim}/${!off.stats}/${!off.lens}, controls disabled: ${off.controls}, `
+    + `settings/local options kept: ${!off.settings}/${!sheet.forget}/${!sheet.lang}, lens choices disabled: ${sheet.lenses}, `
+    + `offline mic tap kept "${tapped.stored}" (was "${before.stored}"), dim reopened: ${tapped.dim}`];
 });
 await check('reconnect', async () => {
   akuku('start');
   const s = await main.until((x) => x.live, 25_000);
-  return [s.live, s.live ? `the same page is live again, computer ${s.fps} fps` : `not live: "${s.status}"`];
+  const back = await main.tab.eval(`({
+    controls: ['mic','lensBtn','pause','dimBtn','r720','r1080','m30'].every(id => !document.querySelector('#' + id).disabled),
+    mic: document.querySelector('#mic').getAttribute('aria-pressed'),
+    stored: localStorage.getItem('mic'),
+  })`);
+  // An offline tap must not have turned the microphone on: micWanted true used to open the fake mic.
+  let capture = await main.tab.eval(`({wanted: micWanted, stream: !!micStream})`);
+  const end = Date.now() + 6_000;
+  while (capture.wanted && !capture.stream && Date.now() < end) {
+    await sleep(200);
+    capture = await main.tab.eval(`({wanted: micWanted, stream: !!micStream})`);
+  }
+  return [s.live && back.controls && back.mic === 'false' && back.stored !== '1' && !capture.stream,
+    s.live ? `the same page is live again, computer ${s.fps} fps; controls restored: ${back.controls}, `
+      + `mic stayed off (stored "${back.stored}"), microphone capturing: ${capture.stream}` : `not live: "${s.status}"`];
 });
 
 // The page opens while Akuku is not running: it says so, and connects once Akuku starts.
