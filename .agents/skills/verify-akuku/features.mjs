@@ -1,7 +1,8 @@
 // Checks features.json against the code and against verify's result.txt files.
 //   node features.mjs                      every feature has a check, and every cargo test and CI job it names exists
 //   node features.mjs result.txt [...]     also: every e2e check passed (not failed, not skipped) in each result file,
-//                                          and none is unlisted
+//                                          and none is unlisted. A "desktop" feature's checks may skip in a later
+//                                          file (an older Akuku), never in the first (this commit's Akuku).
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,12 +36,13 @@ class Check {
     return new RegExp(`^  ${job}:`, 'm').test(readFileSync(path, 'utf8')) ? null : `no job ${job} in ${workflow}.yml`;
   }
 
-  static e2e(id) {
+  static e2e(id, desktop) {
     e2e.add(id);
-    for (const r of results) {
+    for (const [i, r] of results.entries()) {
       const esc = id.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
       if (new RegExp(`^FAIL: \\[${esc}\\]`, 'm').test(r.text)) return `${id} failed in ${r.file}`;
       const skip = r.text.match(new RegExp(`^SKIP: \\[${esc}\\] (.*)$`, 'm'));
+      if (skip && desktop && i > 0) continue;
       if (skip) return `${id} was skipped in ${r.file} (${skip[1]}); a skipped check does not count as a pass`;
       if (!new RegExp(`^PASS: \\[${esc}\\]`, 'm').test(r.text)) return `${id} did not run in ${r.file}`;
     }
@@ -59,7 +61,7 @@ for (const f of features) {
   for (const c of f.checks) {
     const [kind, ...rest] = c.split('/');
     const spec = rest.join('/');
-    const err = kind === 'cargo' ? Check.cargo(spec) : kind === 'job' ? Check.job(spec) : kind === 'e2e' ? Check.e2e(spec)
+    const err = kind === 'cargo' ? Check.cargo(spec) : kind === 'job' ? Check.job(spec) : kind === 'e2e' ? Check.e2e(spec, f.desktop === true)
       : `unknown check kind "${kind}"`;
     if (err) errors.push(`${f.id}: ${err}`);
   }

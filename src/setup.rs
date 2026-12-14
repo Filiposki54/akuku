@@ -559,6 +559,15 @@ pub fn write_orient(dir: &Path, orient: Orientation) {
     );
 }
 
+pub fn read_framing(dir: &Path) -> bool {
+    fs::read_to_string(dir.join("framing")).is_ok_and(|text| text.trim() == "on")
+}
+
+pub fn write_framing(dir: &Path, on: bool) {
+    let _ = private_dir(dir);
+    let _ = write_private(&dir.join("framing"), if on { b"on\n" } else { b"off\n" });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

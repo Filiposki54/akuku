@@ -11,6 +11,7 @@ mod crypto;
 mod draw;
 mod face;
 mod fast;
+mod framing;
 mod i18n;
 mod iphone;
 mod nametag;
@@ -222,6 +223,7 @@ fn main() {
     );
     shared.set_state_dir(setup.state_dir.clone());
     shared.set_orient(setup::read_orient(&setup.state_dir).unwrap_or_default());
+    shared.set_framing(setup::read_framing(&setup.state_dir));
     shared.tag.load(&setup.state_dir);
     handle_signals(shared.clone());
     audio::init();

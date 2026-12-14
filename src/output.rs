@@ -7,6 +7,7 @@ use ffmpeg::frame::Video;
 use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
 
+use crate::framing::{Framing, Rect};
 use crate::nametag::{self, Overlay, Placement};
 use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
 use crate::sink::Sink;
@@ -181,7 +182,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     }
 }
 
-fn fit_rect(sw: usize, sh: usize, dw: usize, dh: usize) -> (usize, usize, usize, usize) {
+pub(crate) fn fit_rect(sw: usize, sh: usize, dw: usize, dh: usize) -> (usize, usize, usize, usize) {
     let (tw, th) = if sw * dh > sh * dw {
         (dw, (sh * dw / sw).max(1))
     } else {
@@ -200,13 +201,13 @@ fn fit_rect(sw: usize, sh: usize, dw: usize, dh: usize) -> (usize, usize, usize,
 type ScaleKey = (Pixel, u32, u32, u32, u32);
 
 #[derive(Default)]
-pub struct Scaler {
+pub(crate) struct Scaler {
     ctx: Option<(scaling::Context, ScaleKey)>,
     scaled: Option<Video>,
 }
 
 impl Scaler {
-    pub fn run(
+    pub(crate) fn run(
         &mut self,
         source: &Video,
         dst_fmt: Pixel,
@@ -484,11 +485,17 @@ struct YuyvOut<'a> {
     buf: &'a mut [u8],
 }
 
+type Area = (usize, usize, usize, usize);
+
 #[derive(Default)]
 struct Renderer {
     bgrz: Scaler,
     yuyv: Scaler,
     mixed: Option<Video>,
+    /// The auto-framing crop of the picture, reused while its size stays.
+    cropped: Option<Video>,
+    /// Where the picture went in the outputs last time, so the bars around it are cleared when it moves.
+    placed: Option<Area>,
 }
 
 impl Renderer {
@@ -529,37 +536,122 @@ impl Renderer {
         true
     }
 
+    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs. Both
+    /// outputs have the same size.
     fn render(
         &mut self,
         frame: &Video,
         blend: Option<&Video>,
+        view: Option<Rect>,
         bgrz: Option<&mut Frame>,
         yuyv: Option<YuyvOut<'_>>,
     ) -> Result<(), ffmpeg::Error> {
+        let Some((dw, dh)) = bgrz
+            .as_ref()
+            .map(|f| (f.width as usize, f.height as usize))
+            .or(yuyv.as_ref().map(|y| (y.width as usize, y.height as usize)))
+        else {
+            return Ok(());
+        };
         let mixed = blend.is_some_and(|prev| self.mix(frame, prev));
-        let source = if mixed {
+        let mut source = if mixed {
             self.mixed.as_ref().unwrap()
         } else {
             frame
         };
+        let (sw, sh) = (source.width() as usize, source.height() as usize);
+        let mut at = fit_rect(sw, sh, dw, dh);
+        if let Some(view) = view {
+            let (part, place) = Self::place(view, sw, sh, dw, dh);
+            if part == (0, 0, sw, sh) {
+                at = place;
+            } else if let Some(cropped) = Self::crop(source, part, &mut self.cropped) {
+                (source, at) = (cropped, place);
+            }
+        }
+        // Bars need clearing only where the picture does not cover the whole output.
+        let moved = self.placed.replace(at) != Some(at) && at != (0, 0, dw, dh);
         if let Some(out) = bgrz {
-            Self::render_bgrz(&mut self.bgrz, source, out)?;
+            Self::render_bgrz(&mut self.bgrz, source, out, at, moved)?;
         }
         if let Some(out) = yuyv {
-            Self::render_yuyv(&mut self.yuyv, source, out)?;
+            Self::render_yuyv(&mut self.yuyv, source, out, at, moved)?;
         }
         Ok(())
+    }
+
+    /// Lays a view of an `sw x sh` picture into a `dw x dh` output: the part of the picture inside
+    /// the view, with an even origin and size so 4:2:0 chroma stays aligned, and the output area it
+    /// fills, with an even x and width for YUYV. Where the view reaches past the picture, the output
+    /// keeps its black bars.
+    fn place(view: Rect, sw: usize, sh: usize, dw: usize, dh: usize) -> (Area, Area) {
+        // The length comes from the visible part of the view, not from its rounded ends, so a crop
+        // panning at a constant zoom keeps its size and its scalers.
+        let axis = |at: f32, size: f32, side: usize| {
+            let start = (at.max(0.0) as usize).min(side.saturating_sub(2)) & !1;
+            let len = ((at + size).min(side as f32) - at.max(0.0))
+                .round()
+                .max(0.0) as usize;
+            (start, (len & !1).clamp(2.min(side), side - start))
+        };
+        let (x, w) = axis(view.x, view.w, sw);
+        let (y, h) = axis(view.y, view.h, sh);
+        let (kx, ky) = (dw as f32 / view.w, dh as f32 / view.h);
+        let ox = (((x as f32 - view.x) * kx).max(0.0) as usize).min(dw.saturating_sub(2)) & !1;
+        let oy = (((y as f32 - view.y) * ky).max(0.0) as usize).min(dh.saturating_sub(1));
+        let tw = ((((w as f32 * kx).round() as usize).min(dw - ox)) & !1).max(2.min(dw));
+        let th = ((h as f32 * ky).round() as usize).clamp(1.min(dh), dh - oy);
+        ((x, y, w, h), (ox, oy, tw, th))
+    }
+
+    /// Copies the `(x, y, w, h)` part of a planar picture into `into`, or gives None for a format
+    /// whose planes are not one byte per sample, which is then shown whole.
+    fn crop<'a>(src: &Video, (x, y, w, h): Area, into: &'a mut Option<Video>) -> Option<&'a Video> {
+        if !matches!(
+            src.format(),
+            Pixel::YUV420P
+                | Pixel::YUVJ420P
+                | Pixel::YUV422P
+                | Pixel::YUVJ422P
+                | Pixel::YUV444P
+                | Pixel::YUVJ444P
+                | Pixel::GRAY8
+        ) {
+            return None;
+        }
+        if into.as_ref().is_none_or(|v| {
+            v.format() != src.format() || v.width() as usize != w || v.height() as usize != h
+        }) {
+            *into = Some(Video::new(src.format(), w as u32, h as u32));
+        }
+        let dst = into.as_mut()?;
+        let (sw, sh) = (src.width() as usize, src.height() as usize);
+        for p in 0..src.planes() {
+            let (px, py) = (
+                x * src.plane_width(p) as usize / sw,
+                y * src.plane_height(p) as usize / sh,
+            );
+            let (pw, ph) = (dst.plane_width(p) as usize, dst.plane_height(p) as usize);
+            let (ss, ds) = (src.stride(p), dst.stride(p));
+            let from = src.data(p);
+            let to = dst.data_mut(p);
+            for row in 0..ph {
+                to[row * ds..][..pw].copy_from_slice(&from[(py + row) * ss + px..][..pw]);
+            }
+        }
+        Some(dst)
     }
 
     fn render_bgrz(
         scaler: &mut Scaler,
         source: &Video,
         out: &mut Frame,
+        (ox, oy, tw, th): Area,
+        moved: bool,
     ) -> Result<(), ffmpeg::Error> {
-        let (dw, dh) = (out.width as usize, out.height as usize);
-        let (ox, oy, tw, th) = fit_rect(source.width() as usize, source.height() as usize, dw, dh);
+        let dw = out.width as usize;
         let (scaled, resized) = scaler.run(source, Pixel::BGRZ, tw as u32, th as u32)?;
-        if resized {
+        if resized || moved {
             out.pixels.fill(0);
         }
         let stride = scaled.stride(0);
@@ -591,14 +683,15 @@ impl Renderer {
         scaler: &mut Scaler,
         source: &Video,
         out: YuyvOut<'_>,
+        (ox, oy, tw, th): Area,
+        moved: bool,
     ) -> Result<(), ffmpeg::Error> {
         let (dw, dh) = (out.width as usize, out.height as usize);
         if dw < 2 || dh == 0 || out.buf.len() < dw * dh * 2 {
             return Ok(());
         }
-        let (ox, oy, tw, th) = fit_rect(source.width() as usize, source.height() as usize, dw, dh);
         let (scaled, resized) = scaler.run(source, Pixel::YUYV422, tw as u32, th as u32)?;
-        if resized {
+        if resized || moved {
             crate::sink::fill_yuyv(out.buf, BLACK_YUYV);
         }
         let stride = scaled.stride(0);
@@ -623,6 +716,7 @@ struct VideoOut {
     cover: Cover,
     paused: bool,
     cover_at: Instant,
+    framing: Framing,
     tag: Overlay,
 }
 
@@ -646,6 +740,7 @@ impl VideoOut {
             cover: Cover::new(width, height),
             paused: false,
             cover_at: Instant::now(),
+            framing: Framing::new(),
             tag: Overlay::default(),
         }
     }
@@ -692,6 +787,7 @@ impl VideoOut {
         }
         self.sink.fill_idle();
         self.renderer = Renderer::default();
+        self.framing.restart();
     }
 
     /// Whether a video source is currently active (a connected phone or an unpaused USB camera).
@@ -785,6 +881,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sink.poll(&shared, notify_ref);
         out.sync_size(&shared);
 
+        out.framing.sync(shared.framing());
+
         // The phone only asks: the brake is here, and the cover goes out instead of the picture.
         let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
 
@@ -808,12 +906,20 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                         height: out.height,
                         buf,
                     });
-                    match out
-                        .renderer
-                        .render(&decoded, blend.as_ref(), out.frame.as_mut(), yuyv)
-                    {
+                    let view = out.framing.view(&decoded, (out.width, out.height));
+                    match out.renderer.render(
+                        &decoded,
+                        blend.as_ref(),
+                        view,
+                        out.frame.as_mut(),
+                        yuyv,
+                    ) {
                         Ok(()) => {
-                            out.name_tag(&shared, &decoded);
+                            // This experiment places the sign on the whole picture only; under
+                            // an auto-framing crop it would land in the wrong place.
+                            if view.is_none() {
+                                out.name_tag(&shared, &decoded);
+                            }
                             true
                         }
                         Err(e) => {
@@ -1026,6 +1132,7 @@ mod tests {
                     &src,
                     None,
                     None,
+                    None,
                     Some(YuyvOut {
                         width: dw,
                         height: dh,
@@ -1052,6 +1159,7 @@ mod tests {
         renderer
             .render(
                 &src,
+                None,
                 None,
                 None,
                 Some(YuyvOut {
@@ -1083,6 +1191,7 @@ mod tests {
                 &yuv,
                 None,
                 None,
+                None,
                 Some(YuyvOut {
                     width: dw,
                     height: dh,
@@ -1101,6 +1210,52 @@ mod tests {
     }
 
     #[test]
+    fn framing_view_crops_the_picture_into_the_outputs() {
+        // A 32x16 picture with a dark left half and a bright right half, into a 16x8 output.
+        let mut src = Video::new(Pixel::YUV420P, 32, 16);
+        let stride = src.stride(0);
+        for y in 0..16 {
+            for x in 0..32 {
+                src.data_mut(0)[y * stride + x] = if x < 16 { 40 } else { 200 };
+            }
+        }
+        src.data_mut(1).fill(128);
+        src.data_mut(2).fill(128);
+        let luma = |view: Rect| {
+            let mut yuyv = vec![0u8; 16 * 8 * 2];
+            let out = YuyvOut {
+                width: 16,
+                height: 8,
+                buf: &mut yuyv,
+            };
+            Renderer::default()
+                .render(&src, None, Some(view), None, Some(out))
+                .unwrap();
+            yuyv.iter().step_by(2).copied().collect::<Vec<u8>>()
+        };
+        let view = |x: f32, y: f32, w: f32| Rect {
+            x,
+            y,
+            w,
+            h: w / 2.0,
+        };
+        // The whole picture keeps both halves.
+        let whole = luma(view(0.0, 0.0, 32.0));
+        assert!(
+            whole[4 * 16 + 2] < 60 && whole[4 * 16 + 13] > 180,
+            "{whole:?}"
+        );
+        // The right half, twice enlarged, fills the output with the bright side.
+        let right = luma(view(16.0, 4.0, 16.0));
+        assert!(right.iter().all(|&y| y > 180), "{right:?}");
+        // A view reaching past the right edge shows the picture, then black where there is none.
+        let past = luma(view(24.0, 4.0, 16.0));
+        let row = &past[4 * 16..5 * 16];
+        assert!(row[..8].iter().all(|&y| y > 180), "{row:?}");
+        assert!(row[8..].iter().all(|&y| y == BLACK_YUYV[0]), "{row:?}");
+    }
+
+    #[test]
     fn idle_yuyv_matches_idle_color() {
         let mut renderer = Renderer::default();
         let rgb = [
@@ -1113,6 +1268,7 @@ mod tests {
         renderer
             .render(
                 &src,
+                None,
                 None,
                 None,
                 Some(YuyvOut {

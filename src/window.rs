@@ -474,6 +474,7 @@ pub fn event_loop() -> EventLoop<UserEvent> {
 pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
     let proxy = event_loop.create_proxy();
     let tray = Tray::start(proxy.clone());
+    tray.set_framing(shared.framing());
     let mut app = App::new(shared, Some(tray), Some(proxy));
     #[cfg(target_os = "linux")]
     {
@@ -1979,6 +1980,8 @@ enum CameraAction {
     Tab(CameraTab),
     Adjust(u64, String),
     Slide(u64, &'static str, f32, f32),
+    /// The auto-framing switch, which the computer does itself.
+    Framing,
     TagEdit,
     TagOnOff,
     TagLearn,
@@ -2064,6 +2067,7 @@ struct Live {
     panel_open: bool,
     tab: CameraTab,
     controls: (u64, String),
+    framing: bool,
     hover: Option<CameraAction>,
     drag: Option<(&'static str, u16)>,
     ready: bool,
@@ -2296,6 +2300,7 @@ impl Live {
             );
             return;
         }
+        let mut top = top;
         if self.controls.1.is_empty() {
             c.text(
                 &f.bold,
@@ -2305,7 +2310,11 @@ impl Live {
                 (ink, 1.0),
                 t.reload_phone_page,
             );
-            return;
+            // Auto-framing is the computer's own, so its switch stays without the phone's controls.
+            if self.tab != CameraTab::Image {
+                return;
+            }
+            top += 44.0 * s;
         }
         let rows: &[(&str, &str)] = match self.tab {
             CameraTab::Stream => &[
@@ -2334,8 +2343,8 @@ impl Live {
                     .any(|entry| entry.starts_with(key))
             })
             .count()
-            .max(1);
-        let height = ((panel.bottom() - top) / visible as f32).min(60.0 * scale);
+            + usize::from(self.tab == CameraTab::Image);
+        let height = ((panel.bottom() - top) / visible.max(1) as f32).min(60.0 * scale);
         for &(key, label) in rows {
             let Some(entry) = self
                 .controls
@@ -2437,10 +2446,11 @@ impl Live {
                 } else if focus {
                     // One switch, not two arrows: the page treats both directions of
                     // `adjust:focusMode` as the same toggle, so only `+` is sent.
-                    self.focus_switch(
+                    self.switch(
                         c,
                         Rect::new(right - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit),
-                        value,
+                        value == "Locked",
+                        &t.control_value("focusMode", value, true),
                         CameraAction::Adjust(self.controls.0, format!("adjust:{key}:+")),
                         buttons,
                     );
@@ -2497,21 +2507,42 @@ impl Live {
             }
             y += height;
         }
+        if self.tab == CameraTab::Image {
+            // Auto-framing runs on the computer, so its row does not wait for the phone's controls.
+            let mid = y + height * 0.5;
+            let unit = (height * 0.8).min(35.0 * scale);
+            let size = (unit * 0.46).min(14.0 * scale);
+            if y > top {
+                c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
+            }
+            let label = draw::ellipsize(&f.bold, size, t.ctl_auto_framing, w - 184.0 * scale);
+            c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), &label);
+            let value = if self.framing { t.val_on } else { t.val_off };
+            self.switch(
+                c,
+                Rect::new(x + w - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit),
+                self.framing,
+                value,
+                CameraAction::Framing,
+                buttons,
+            );
+        }
     }
 
-    /// The focus row is a single switch. Its label is the state the phone last confirmed, and
-    /// clicking it only asks the phone to toggle; the picture in the row changes when the page
-    /// answers with `controls:`. Both old arrows sent the same toggle, so one never did anything.
-    fn focus_switch(
+    /// A row's single switch, such as focus lock or auto-framing, labelled with its state. The focus
+    /// switch shows the state the phone last confirmed: clicking it only asks the phone to toggle,
+    /// and the row changes when the page answers with `controls:`. Both old arrows sent the same
+    /// toggle, so one never did anything.
+    fn switch(
         &self,
         c: &mut Canvas,
         r: Rect,
-        value: &str,
+        locked: bool,
+        display: &str,
         action: CameraAction,
         buttons: &mut Buttons,
     ) {
         let ink = self.colors.panel_text.title;
-        let locked = value == "Locked";
         let hover = self.hover.as_ref() == Some(&action);
         c.round_rect(
             r.x,
@@ -2546,8 +2577,7 @@ impl Live {
         let font = &draw::fonts().bold;
         let size = r.h * 0.4;
         let room = (x - r.x - r.h * 0.5).max(0.0);
-        let display = self.text.control_value("focusMode", value, true);
-        let label = draw::ellipsize(font, size, &display, room);
+        let label = draw::ellipsize(font, size, display, room);
         c.text(
             font,
             size,
@@ -2617,8 +2647,8 @@ impl Live {
                 1 => self.switch(
                     c,
                     field,
-                    if tag.on { t.tag_on } else { t.tag_off },
                     tag.on,
+                    if tag.on { t.tag_on } else { t.tag_off },
                     CameraAction::TagOnOff,
                     buttons,
                 ),
@@ -2676,57 +2706,6 @@ impl Live {
         );
     }
 
-    /// An on/off switch with its state as the label, like the focus row.
-    fn switch(
-        &self,
-        c: &mut Canvas,
-        r: Rect,
-        label: &str,
-        on: bool,
-        action: CameraAction,
-        buttons: &mut Buttons,
-    ) {
-        let ink = self.colors.panel_text.title;
-        let hover = self.hover.as_ref() == Some(&action);
-        c.round_rect(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            r.h * 0.28,
-            (ink, if hover { 0.14 } else { 0.07 }),
-        );
-        let track = r.h * 0.6;
-        let width = track * 1.8;
-        let x = r.right() - r.h * 0.36 - width;
-        let y = r.y + (r.h - track) / 2.0;
-        let fill = if on {
-            (self.colors.accent, 1.0)
-        } else {
-            (ink, 0.18)
-        };
-        c.round_rect(x, y, width, track, track / 2.0, fill);
-        let knob = track / 2.0 - r.h * 0.08;
-        let center = if on { width - track / 2.0 } else { track / 2.0 };
-        c.circle(
-            x + center,
-            y + track / 2.0,
-            knob,
-            (if on { self.colors.accent_text } else { ink }, 1.0),
-        );
-        let font = &draw::fonts().bold;
-        let size = r.h * 0.4;
-        c.text(
-            font,
-            size,
-            r.x + r.h * 0.36,
-            r.y + r.h * 0.5 + size * 0.34,
-            (ink, 1.0),
-            label,
-        );
-        buttons.0.push((r, action));
-    }
-
     const BAA: &'static str = "ばあ!";
 
     /// The window with the picture in it: the cached chrome, the picture fitted into the preview
@@ -2776,7 +2755,7 @@ impl Live {
     /// Everything the header and the sidebar show, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{:?} {} {} {} {} {:?} {:?} {:?} {:?} {:?}",
+            "{:?} {} {} {} {} {:?} {:?} {} {:?} {:?} {:?}",
             self.theme,
             self.panel_open,
             self.ready,
@@ -2784,6 +2763,7 @@ impl Live {
             self.connection,
             self.tab,
             self.controls,
+            self.framing,
             self.hover,
             self.drag,
             self.tag
@@ -3258,6 +3238,7 @@ impl App {
             Step::ResetPairing => self.reset_pairing(event_loop),
             Step::Update => self.handle_tray_update(event_loop),
             Step::Language(choice) => self.set_lang(choice),
+            Step::Framing(on) => self.set_framing(on),
             Step::Exit => {
                 if self.shared.request_shutdown() {
                     event_loop.exit();
@@ -3281,6 +3262,14 @@ impl App {
             }
             Err(e) => eprintln!("Could not reset pairing: {e}"),
         }
+    }
+
+    fn set_framing(&mut self, on: bool) {
+        self.shared.set_framing(on);
+        if let Some(tray) = &self.tray {
+            tray.set_framing(on);
+        }
+        self.refresh();
     }
 
     fn theme_button(&self) -> ThemeButton {
@@ -3550,6 +3539,7 @@ impl App {
             text: t,
             panel_open: self.panel_open,
             controls: s.controls(),
+            framing: s.framing(),
             tab: self.tab,
             hover: self.camera_hover.clone(),
             drag: self.slider_drag(),
@@ -4198,6 +4188,7 @@ impl ApplicationHandler<UserEvent> for App {
                             }
                             CameraAction::Tab(tab) => self.tab = tab,
                             CameraAction::Adjust(id, command) => self.shared.adjust(id, command),
+                            CameraAction::Framing => self.set_framing(!self.shared.framing()),
                             CameraAction::Slide(id, key, ..) => {
                                 if let Some((_, pos)) = drag {
                                     self.shared.adjust(id, format!("adjust:{key}:{pos}"));
@@ -4752,12 +4743,14 @@ mod tests {
             ("live-short", 760, 300, false),
             ("live-narrow", 480, 360, true),
             ("live-image", 960, 540, false),
+            ("live-image-framing", 960, 540, false),
             ("live-tag", 960, 540, false),
             ("live-tag-edit", 960, 540, false),
             ("live-tag-owner", 960, 540, false),
         ] {
-            live.panel_open =
-                matches!(name, "live-controls" | "live-image") || name.starts_with("live-tag");
+            live.panel_open = matches!(name, "live-controls" | "live-image" | "live-image-framing")
+                || name.starts_with("live-tag");
+            live.framing = name == "live-image-framing";
             if name.starts_with("live-tag") {
                 live.tab = CameraTab::Tag;
                 live.tag = TagView {
@@ -4768,7 +4761,7 @@ mod tests {
                     learning: None,
                 };
             }
-            if name == "live-image" {
+            if name.starts_with("live-image") {
                 live.tab = CameraTab::Image;
                 live.controls.1 = "rotate=0°;flip=Off;zoom=2.0×;exposureCompensation=+0.5;brightness=+12;focusMode=Auto;@zoom=2500;@exposureCompensation=6250;@brightness=8000".into();
             }

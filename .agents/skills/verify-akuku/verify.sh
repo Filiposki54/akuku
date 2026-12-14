@@ -137,6 +137,22 @@ scenarios() {
     node "$HERE/scenarios.mjs" $CDP "$RUN" "$0" "$BIN" "$ROOT"
 }
 
+# Auto-framing: Akuku restarts with the switch on, and a fresh browser streams a face that walks from
+# the left to the right of the picture and then leaves (face-video.mjs). framing.mjs follows Akuku's log.
+framing() {
+  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY ]] && return 0
+  doctor >/dev/null || exit 1
+  node "$HERE/face-video.mjs" "$HERE/face.pgm" "$RUN/face.y4m" || fail "[auto-framing] could not write the face video"
+  reap chrome; rm -rf "$RUN/chrome"
+  stop >/dev/null || exit 1
+  printf 'on\n' > "$RUN/state/akuku/framing"
+  local from; from=$(wc -l < "$RUN/akuku.log")
+  start >/dev/null || exit 1
+  for _ in $(seq 50); do cdp_busy || break; sleep 0.1; done
+  AKUKU_VERIFY_CAMERA_FILE=$RUN/face.y4m open_chrome "http://$WEB_HOST:${WEB_PORTS[0]}/cam/index.html$(cat "$RUN/fragment")"
+  node "$HERE/framing.mjs" $CDP "$RUN" "$(cat "$RUN/chrome.pid")" "$from"
+}
+
 window() {
   grep -q -- --no-window "$RUN/args" && { echo "SKIP: [window] launched with --no-window" | tee -a "$RUN/result.txt"; return; }
   command -v hyprctl >/dev/null && command -v grim >/dev/null || { echo "SKIP: [window] needs hyprctl and grim" | tee -a "$RUN/result.txt"; return; }
@@ -152,7 +168,7 @@ cleanup() {
     if alive "$p"; then reap "$p"; else rm -f "$RUN/$p.pid"; fi
   done
   for _ in $(seq 50); do cdp_busy || [[ -n $(listeners) ]] || break; sleep 0.1; done
-  rm -rf "$RUN/state" "$RUN/chrome" "$RUNS/current"
+  rm -rf "$RUN/state" "$RUN/chrome" "$RUN/face.y4m" "$RUNS/current"
   echo "evidence kept: $RUN"
   if cdp_busy || [[ -n $(listeners) ]]; then
     echo "cleanup: port $CDP or $PORT is still in use; the next run will refuse to start" >&2
@@ -164,7 +180,8 @@ cleanup() {
 # expects every listed check to go red. On the phone page, "@<commit>" serves the page from a commit
 # that had the bug and "find ==> replace" edits this commit's page once; a check marked "+" runs first
 # as setup and must pass. "cargo:<test>" lines edit one Rust file ("<file>: find ==> replace"), run that
-# test in a separate target dir and restore the file. Each check must pass unmutated first (baseline),
+# test in a separate target dir and restore the file. "bin:<file>: find ==> replace" builds a mutated
+# Akuku the same way and runs the listed E2E checks against it, for checks of the computer's own work. Each check must pass unmutated first (baseline),
 # so a red check is the mutation's doing. A mutation that leaves its checks green means a test that
 # cannot fail: fix it or delete it.
 MUTATIONS=$(cat <<'LIST'
@@ -247,6 +264,12 @@ update-wrong-checksum-file ;; cargo:verifies_sha256_and_rejects_mismatch_or_wron
 update-checksum-mismatch ;; cargo:verifies_sha256_and_rejects_mismatch_or_wrong_file ;; src/update.rs: if actual != expected { ==> if false && actual != expected {
 update-chunked-no-cap ;; cargo:decodes_chunked_and_enforces_length_and_size_cap ;; src/update.rs: if done.saturating_add(size) > max_bytes { ==> if false && done.saturating_add(size) > max_bytes {
 banner-button-unclickable ;; cargo:update_banner_button_hit_tests_and_triggers_action ;; src/window.rs: primary = Some((rect, action.clone())); ==> let _ = (&rect, action);
+framing-full-stretched ;; cargo:full_view_letterboxes_like_the_whole_picture ;; src/framing.rs: (sh * aspect, sh) ==> (sw, sh)
+framing-zoom-unlimited ;; cargo:crop_follows_faces_within_zoom_limits_and_the_picture ;; src/framing.rs: self.w.clamp(full.w / MAX_ZOOM, full.w) ==> self.w.min(full.w)
+framing-dead-zone-wide ;; cargo:dead_zone_ignores_small_moves_and_takes_big_ones ;; src/framing.rs: (ax - bx).abs() <= DEAD_MOVE * self.w ==> (ax - bx).abs() <= self.w
+framing-no-easing ;; cargo:easing_moves_smoothly_and_settles_on_the_aim ;; src/framing.rs: let k = 1.0 - (-dt.max(0.0) / EASE).exp(); ==> let k = 1.0;
+framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; src/output.rs: x * src.plane_width(p) as usize / sw, ==> 0,
+framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
 LIST
 )
 
@@ -254,6 +277,20 @@ LIST
 replace_once() {
   node -e 'const fs = require("fs"); const [f, a, b] = process.argv.slice(1); const s = fs.readFileSync(f, "utf8");
     if (s.split(a).length !== 2) process.exit(1); fs.writeFileSync(f, s.replace(a, () => b));' "$1" "$2" "$3"
+}
+
+# Builds Akuku with one Rust edit into $target and restores the file, even on Ctrl-C.
+mutant_bin() {
+  local id=$1 file=${2%%: *} edit=${2#*: } out=$3 target=$4 s
+  local path=$ROOT/$file
+  git -C "$ROOT" diff --quiet -- "$file" || { echo "FAIL: [mutant/$id] $file has uncommitted changes; not touching it"; return 1; }
+  cp "$path" "$out/$id.orig"
+  trap 'cp "$out/$id.orig" "$path"' EXIT INT TERM
+  replace_once "$path" "${edit%% ==> *}" "${edit#* ==> }" \
+    || { cp "$out/$id.orig" "$path"; trap - EXIT INT TERM; echo "FAIL: [mutant/$id] $file no longer has: ${edit%% ==> *}"; return 1; }
+  CARGO_TARGET_DIR=$target cargo build --release --locked -q --manifest-path "$ROOT/Cargo.toml" > "$out/$id-build.log" 2>&1; s=$?
+  cp "$out/$id.orig" "$path"; trap - EXIT INT TERM
+  (( s == 0 )) || { echo "FAIL: [mutant/$id] the mutated Akuku does not build; see $id-build.log"; return 1; }
 }
 
 # One cargo test under one mutation of its Rust file; the file is restored even on Ctrl-C.
@@ -285,7 +322,7 @@ rust_mutant() {
 
 mutate() {
   [[ -x $BIN ]] || cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" -q || fail "cargo build"
-  local out line id expect src page site only c notrust survived=0 red green setup errored
+  local out line id expect src page site bin only c notrust survived=0 red green setup errored
   out=$RUNS/mutate-$(date +%Y%m%d-%H%M%S); mkdir -p "$out"
   rm -f "${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}/baseline-ok"
   while IFS= read -r line; do
@@ -304,7 +341,15 @@ mutate() {
     done
     page=$out/$id.html
     site=$ROOT/site/index.html
-    if [[ $id == dead-demo ]]; then
+    bin=$BIN
+    if [[ $src == bin:* ]]; then
+      # The same target dir as the cargo mutations, so the dependencies build once.
+      bin=${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}
+      mutant_bin "$id" "${src#bin:}" "$out" "$bin" | tee -a "$out/result.txt"
+      (( PIPESTATUS[0] )) && { survived=1; continue; }
+      bin=$bin/release/akuku
+      page=$PAGE
+    elif [[ $id == dead-demo ]]; then
       site=$out/site/index.html
       if ! cp -r "$ROOT/site" "$out/site" || ! replace_once "$site" "${src%% ==> *}" "${src#* ==> }"; then
         echo "FAIL: [mutant/$id] missing install demo action" | tee -a "$out/result.txt"
@@ -325,7 +370,7 @@ mutate() {
     # Pages from before the trust screen (#27) go straight to live.
     notrust=; grep -q requiresConfirmation "$page" || notrust=1
     AKUKU_VERIFY_SITE=$site AKUKU_VERIFY_PAGE=$page AKUKU_VERIFY_ONLY="^($only)" AKUKU_VERIFY_NO_TRUST=$notrust \
-      "$HERE/ci.sh" "$BIN" "$out/$id" > "$out/$id.log" 2>&1
+      "$HERE/ci.sh" "$bin" "$out/$id" > "$out/$id.log" 2>&1
     red=(); green=(); setup=(); errored=()
     for c in $expect; do
       # A setup check must still pass, so the checks after it ran on the state they expect.
@@ -352,13 +397,13 @@ mutate() {
 }
 
 case ${1:-} in
-  launch|doctor|phone|scenarios|start|stop|window|cleanup|mutate) "$1" ;;
+  launch|doctor|phone|scenarios|framing|start|stop|window|cleanup|mutate) "$1" ;;
   eval) node "$HERE/cdp.mjs" $CDP eval "$2" ;;
   shot) node "$HERE/cdp.mjs" $CDP shot "$RUN/$2" && echo "shot: $RUN/$2" ;;
   all)
     ("$0" launch) || { "$0" cleanup; exit 1; }
-    ("$0" phone) && ("$0" scenarios) && sleep 2 && ("$0" window); s=$?
+    ("$0" phone) && ("$0" scenarios) && ("$0" framing) && sleep 2 && ("$0" window); s=$?
     "$0" cleanup
     exit $s ;;
-  *) echo "usage: $0 launch|doctor|phone|scenarios|start|stop|window|eval JS|shot NAME|cleanup|all|mutate" >&2; exit 2 ;;
+  *) echo "usage: $0 launch|doctor|phone|scenarios|framing|start|stop|window|eval JS|shot NAME|cleanup|all|mutate" >&2; exit 2 ;;
 esac
