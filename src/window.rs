@@ -4188,10 +4188,11 @@ impl ApplicationHandler<UserEvent> for App {
                             }
                             CameraAction::TagOnOff => {
                                 let tag = self.shared.name_tag();
-                                self.shared.set_name_tag(NameTag::new(!tag.on, &tag.nick));
+                                // Before the setting is saved, so no face is learned meanwhile.
                                 if tag.on {
                                     self.shared.owner.stop_learning();
                                 }
+                                self.shared.set_name_tag(NameTag::new(!tag.on, &tag.nick));
                             }
                             CameraAction::TagLearn => self.shared.owner.learn(),
                             CameraAction::TagForget => {

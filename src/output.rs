@@ -26,6 +26,8 @@ struct Decoded {
     blend: Option<Video>,
     /// Counts the stream resets before this picture: a new phone, a reconnect or another lens.
     stream: u64,
+    /// The turn and mirroring applied to it.
+    orient: Orientation,
 }
 
 #[derive(Default)]
@@ -105,7 +107,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     let mut waiting_key = true;
     let mut errors = 0u32;
     let mut last_out = Instant::now();
-    let mut skipped: Option<Video> = None;
+    let mut skipped: Option<(Video, Orientation)> = None;
     let mut xform = Transformer::new();
     let mut stream = 0u64;
     loop {
@@ -120,11 +122,12 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 match decoded {
                     Ok(Some(frame)) => {
                         errors = 0;
-                        if let Some(frame) = turned(&mut xform, &shared, frame) {
+                        if let Some((frame, orient)) = turned(&mut xform, &shared, frame) {
                             slot.put(Decoded {
                                 frame,
                                 blend: None,
                                 stream,
+                                orient,
                             });
                         }
                     }
@@ -165,19 +168,22 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 match h264.as_mut().unwrap().decode(&data) {
                     Ok(Some(frame)) => {
                         errors = 0;
-                        let Some(frame) = turned(&mut xform, &shared, frame) else {
+                        let Some((frame, orient)) = turned(&mut xform, &shared, frame) else {
                             continue;
                         };
                         let now = Instant::now();
                         if now.duration_since(last_out) >= MIN_INTERVAL {
                             last_out = now;
+                            // A skipped picture turned another way does not blend in.
+                            let blend = skipped.take().filter(|(_, o)| *o == orient);
                             slot.put(Decoded {
                                 frame,
-                                blend: skipped.take(),
+                                blend: blend.map(|(v, _)| v),
                                 stream,
+                                orient,
                             });
                         } else {
-                            skipped = Some(frame);
+                            skipped = Some((frame, orient));
                         }
                     }
                     Ok(None) => {}
@@ -385,10 +391,12 @@ impl Transformer {
 }
 
 /// Turns `frame` per the shared orientation; None means the frame could not be turned.
-fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<Video> {
-    match xform.apply(shared.orient(), &frame) {
-        Ok(Some(turned)) => Some(turned),
-        Ok(None) => Some(frame),
+/// The picture turned as the user set, and the orientation it got.
+fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<(Video, Orientation)> {
+    let orient = shared.orient();
+    match xform.apply(orient, &frame) {
+        Ok(Some(turned)) => Some((turned, orient)),
+        Ok(None) => Some((frame, orient)),
         Err(e) => {
             eprintln!("Could not turn the picture: {e}");
             None
@@ -739,8 +747,8 @@ struct VideoOut {
     tag: Overlay,
     /// Tells the owner's face from others, while a face is remembered.
     owner: Recognizer,
-    /// The stream and orientation the faces are from.
-    source: Option<(u64, Orientation)>,
+    /// The stream, orientation and camera the faces are from.
+    source: Option<(u64, Orientation, Option<String>)>,
 }
 
 impl VideoOut {
@@ -926,9 +934,16 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                 frame: decoded,
                 blend,
                 stream,
+                orient,
             }) => {
-                let source = (stream, shared.orient());
-                if out.source.replace(source).is_some_and(|was| was != source) {
+                // The phone names its camera, so switching between its front and back cameras in
+                // the browser counts too.
+                let source = (stream, orient, shared.camera());
+                if out
+                    .source
+                    .replace(source.clone())
+                    .is_some_and(|was| was != source)
+                {
                     // Another phone, lens or mirroring: nothing seen in the last picture counts.
                     out.framing.restart();
                     out.tag.restart();
