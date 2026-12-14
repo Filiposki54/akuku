@@ -62,7 +62,16 @@ impl Item {
 
     fn theme_menu(&self) -> Option<MenuItem<Self>> {
         let themes = Omarchy::detect()?;
-        let choices = themes.choices();
+        let text = self.text();
+        // A single underscore would mark a menu mnemonic.
+        let choices: Vec<(String, String)> = themes
+            .ids()
+            .into_iter()
+            .map(|id| {
+                let label = Omarchy::label(&id, text).replace('_', "__");
+                (id, label)
+            })
+            .collect();
         let saved = setup::saved_theme();
         let selected = choices.iter().position(|(id, _)| id == &saved).unwrap_or(0);
         let group = RadioGroup {
@@ -268,6 +277,14 @@ impl Tray {
         s.lang = lang;
         if let Some(h) = s.handle.as_ref() {
             let _ = h.update(|item: &mut Item| item.lang = lang);
+        }
+    }
+
+    /// Rebuilds the menu, so the theme picked in the window is the one ticked.
+    pub fn theme_changed(&self) {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(h) = s.handle.as_ref() {
+            let _ = h.update(|_: &mut Item| {});
         }
     }
 }

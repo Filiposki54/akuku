@@ -44,7 +44,7 @@ pub enum Command {
     /// Checks for a newer release or installs the one already found.
     Update,
     #[cfg(windows)]
-    Theme(crate::window::windows_theme::WindowsTheme),
+    Theme(crate::window::theme::ThemeChoice),
     /// Switches the desktop display language.
     Language(LangChoice),
     Quit,
@@ -59,7 +59,7 @@ pub enum Step {
     ResetPairing,
     Update,
     #[cfg(windows)]
-    Theme(crate::window::windows_theme::WindowsTheme),
+    Theme(crate::window::theme::ThemeChoice),
     Language(LangChoice),
     Exit,
 }
@@ -168,6 +168,16 @@ impl Tray {
 
     #[cfg(not(any(target_os = "linux", windows)))]
     pub fn set_lang(&self, _: LangChoice) {}
+
+    /// Says the window switched the theme. The Windows menu is built when it opens, so only the
+    /// Linux one needs it.
+    #[cfg(target_os = "linux")]
+    pub fn theme_changed(&self) {
+        self.inner.theme_changed();
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn theme_changed(&self) {}
 }
 
 /// Which way round the mark reads, so it stays visible on the panel behind it.
