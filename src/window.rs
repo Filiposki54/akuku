@@ -1960,7 +1960,6 @@ impl Live {
                 ("exposureCompensation", t.ctl_exposure),
                 ("brightness", t.ctl_brightness),
                 ("focusMode", t.ctl_focus),
-                ("exposureMode", t.ctl_metering),
             ],
         };
         let mut y = top;

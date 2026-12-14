@@ -573,7 +573,7 @@ function cameraTools(track) {
     const p = Math.max(0, Math.min(1, (v - cap.min) / (cap.max - cap.min)));
     $('#rulerNeedle').style.left = `calc(12px + ${p * 100}% * 0.93)`;
   };
-  for (const [key, title] of Object.entries({zoom:'Zoom', exposureCompensation:'Exp ±', brightness:'Bright', focusMode:'Lock AF', exposureMode:'Lock AE'})) {
+  for (const [key, title] of Object.entries({zoom:'Zoom', exposureCompensation:'Exp ±', brightness:'Bright', focusMode:'Lock AF'})) {
     const cap = caps[key], mode = key.endsWith('Mode');
     if (initial[key] == null || !cap || (mode ? !cap.includes('manual') || !cap.includes('continuous') : !(cap.max > cap.min))) continue;
     if (mode) {
