@@ -234,14 +234,36 @@ pub struct Text {
     pub ctl_microphone: &'static str,
     pub ctl_rotation: &'static str,
     pub ctl_flip: &'static str,
+    pub ctl_reset: &'static str,
     pub ctl_zoom: &'static str,
     pub ctl_exposure: &'static str,
     pub ctl_brightness: &'static str,
     pub ctl_focus: &'static str,
-    pub ctl_metering: &'static str,
     pub action_mute: &'static str,
     pub action_pause: &'static str,
     pub action_resume: &'static str,
+    pub val_lens_main: &'static str,
+    pub val_lens_front: &'static str,
+    pub val_lens_default: &'static str,
+    pub val_lens_wide: &'static str,
+    pub val_lens_wide_macro: &'static str,
+    pub val_lens_macro: &'static str,
+    pub val_lens_auxiliary: &'static str,
+    pub val_lens_back: &'static str,
+    pub val_lens_tele: &'static str,
+    pub val_auto: &'static str,
+    pub val_live: &'static str,
+    pub val_paused: &'static str,
+    pub val_on: &'static str,
+    pub val_off: &'static str,
+    pub val_mirror: &'static str,
+    pub val_vertical: &'static str,
+    pub val_locked: &'static str,
+    pub val_mic_off_phone: &'static str,
+    pub info_front_camera: &'static str,
+    pub info_back_camera: &'static str,
+    pub info_high_speed_120: &'static str,
+    pub info_fps_over_usb: &'static str,
     pub live_keys_hint: &'static str,
     pub row_phone: &'static str,
     pub row_connection: &'static str,
@@ -345,6 +367,74 @@ impl Text {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn device_line_win(&self, name: &str) -> String {
         self.device_line_win.replace("{name}", name)
+    }
+
+    pub fn lens_label(&self, label: &str) -> String {
+        match label {
+            "Main" => self.val_lens_main.to_string(),
+            "Front" => self.val_lens_front.to_string(),
+            "Default" => self.val_lens_default.to_string(),
+            "Wide" => self.val_lens_wide.to_string(),
+            "Wide / macro" => self.val_lens_wide_macro.to_string(),
+            "Macro" => self.val_lens_macro.to_string(),
+            "Auxiliary" => self.val_lens_auxiliary.to_string(),
+            _ => {
+                for (prefix, translated) in [
+                    ("Front ", self.val_lens_front),
+                    ("Back ", self.val_lens_back),
+                    ("Tele ", self.val_lens_tele),
+                ] {
+                    if let Some(rest) = label.strip_prefix(prefix) {
+                        return format!("{translated} {rest}");
+                    }
+                }
+                label.to_string()
+            }
+        }
+    }
+
+    pub fn control_value(&self, key: &str, value: &str, editable: bool) -> String {
+        if key == "mic" && !editable {
+            return self.val_mic_off_phone.to_string();
+        }
+        if key == "lens" {
+            return self.lens_label(value);
+        }
+        match value {
+            "Auto" => self.val_auto.to_string(),
+            "Live" => self.val_live.to_string(),
+            "Paused" => self.val_paused.to_string(),
+            "On" => self.val_on.to_string(),
+            "Off" => self.val_off.to_string(),
+            "Mirror" => self.val_mirror.to_string(),
+            "Vertical" => self.val_vertical.to_string(),
+            "Locked" => self.val_locked.to_string(),
+            other => other.to_string(),
+        }
+    }
+
+    pub fn camera_info(&self, info: &str) -> String {
+        for (prefix, translated) in [
+            ("front camera ", self.info_front_camera),
+            ("back camera ", self.info_back_camera),
+        ] {
+            if let Some(rest) = info.strip_prefix(prefix) {
+                return format!("{translated} {rest}");
+            }
+        }
+        if let Some((label, tail)) = info.split_once(" · ") {
+            let head = self.lens_label(label);
+            if tail == "high-speed 120 fps" {
+                return format!("{head} · {}", self.info_high_speed_120);
+            }
+            if let Some(fps) = tail.strip_suffix(" fps over USB") {
+                return format!("{head} · {fps} {}", self.info_fps_over_usb);
+            }
+            if head != label {
+                return format!("{head} · {tail}");
+            }
+        }
+        info.to_string()
     }
 
     pub fn steps(&self) -> [(&'static str, &'static str); 3] {
@@ -460,14 +550,36 @@ impl Text {
             self.ctl_microphone,
             self.ctl_rotation,
             self.ctl_flip,
+            self.ctl_reset,
             self.ctl_zoom,
             self.ctl_exposure,
             self.ctl_brightness,
             self.ctl_focus,
-            self.ctl_metering,
             self.action_mute,
             self.action_pause,
             self.action_resume,
+            self.val_lens_main,
+            self.val_lens_front,
+            self.val_lens_default,
+            self.val_lens_wide,
+            self.val_lens_wide_macro,
+            self.val_lens_macro,
+            self.val_lens_auxiliary,
+            self.val_lens_back,
+            self.val_lens_tele,
+            self.val_auto,
+            self.val_live,
+            self.val_paused,
+            self.val_on,
+            self.val_off,
+            self.val_mirror,
+            self.val_vertical,
+            self.val_locked,
+            self.val_mic_off_phone,
+            self.info_front_camera,
+            self.info_back_camera,
+            self.info_high_speed_120,
+            self.info_fps_over_usb,
             self.live_keys_hint,
             self.row_phone,
             self.row_connection,
@@ -604,12 +716,34 @@ pub static EN: Text = Text {
     ctl_flip: "Flip",
     ctl_zoom: "Zoom",
     ctl_exposure: "Exposure",
+    ctl_reset: "Reset",
     ctl_brightness: "Brightness",
     ctl_focus: "Focus",
-    ctl_metering: "Metering",
     action_mute: "Mute",
     action_pause: "Pause",
     action_resume: "Resume",
+    val_lens_main: "Main",
+    val_lens_front: "Front",
+    val_lens_default: "Default",
+    val_lens_wide: "Wide",
+    val_lens_wide_macro: "Wide / macro",
+    val_lens_macro: "Macro",
+    val_lens_auxiliary: "Auxiliary",
+    val_lens_back: "Back",
+    val_lens_tele: "Tele",
+    val_auto: "Auto",
+    val_live: "Live",
+    val_paused: "Paused",
+    val_on: "On",
+    val_off: "Off",
+    val_mirror: "Mirror",
+    val_vertical: "Vertical",
+    val_locked: "Locked",
+    val_mic_off_phone: "Off · enable on phone",
+    info_front_camera: "front camera",
+    info_back_camera: "back camera",
+    info_high_speed_120: "high-speed 120 fps",
+    info_fps_over_usb: "fps over USB",
     live_keys_hint: "M mini   F full screen",
     row_phone: "Phone",
     row_connection: "Connection",
@@ -732,8 +866,8 @@ pub static PL: Text = Text {
 
     camera_button: "Kamera",
     close_button: "Zamknij",
-    tab_stream: "Obraz",
-    tab_image: "Kolor",
+    tab_stream: "Strumień",
+    tab_image: "Kadr",
     tab_info: "Info",
     reload_phone_page: "Odśwież stronę kamery w telefonie.",
     ctl_lens: "Obiektyw",
@@ -745,12 +879,34 @@ pub static PL: Text = Text {
     ctl_flip: "Odbicie",
     ctl_zoom: "Zoom",
     ctl_exposure: "Ekspozycja",
+    ctl_reset: "Reset",
     ctl_brightness: "Jasność",
     ctl_focus: "Ostrość",
-    ctl_metering: "Pomiar",
     action_mute: "Wycisz",
     action_pause: "Pauza",
     action_resume: "Wznów",
+    val_lens_main: "Główny",
+    val_lens_front: "Przedni",
+    val_lens_default: "Domyślny",
+    val_lens_wide: "Szeroki",
+    val_lens_wide_macro: "Szer. / makro",
+    val_lens_macro: "Makro",
+    val_lens_auxiliary: "Dodatkowy",
+    val_lens_back: "Tylny",
+    val_lens_tele: "Tele",
+    val_auto: "Auto",
+    val_live: "Na żywo",
+    val_paused: "Pauza",
+    val_on: "Wł.",
+    val_off: "Wył.",
+    val_mirror: "Lustro",
+    val_vertical: "Pionowe",
+    val_locked: "Blokada",
+    val_mic_off_phone: "Wył. · włącz w telefonie",
+    info_front_camera: "przednia kamera",
+    info_back_camera: "tylna kamera",
+    info_high_speed_120: "szybka 120 fps",
+    info_fps_over_usb: "fps przez USB",
     live_keys_hint: "M mini   F pełny ekran",
     row_phone: "Telefon",
     row_connection: "Połączenie",
@@ -874,7 +1030,7 @@ pub static ES: Text = Text {
     camera_button: "Cámara",
     close_button: "Cerrar",
     tab_stream: "Vídeo",
-    tab_image: "Imagen",
+    tab_image: "Encuadre",
     tab_info: "Info",
     reload_phone_page: "Recarga la página de cámara en tu teléfono.",
     ctl_lens: "Lente",
@@ -886,12 +1042,34 @@ pub static ES: Text = Text {
     ctl_flip: "Volteo",
     ctl_zoom: "Zoom",
     ctl_exposure: "Exposición",
+    ctl_reset: "Reiniciar",
     ctl_brightness: "Brillo",
     ctl_focus: "Enfoque",
-    ctl_metering: "Medición",
     action_mute: "Silenciar",
     action_pause: "Pausar",
     action_resume: "Reanudar",
+    val_lens_main: "Principal",
+    val_lens_front: "Frontal",
+    val_lens_default: "Estándar",
+    val_lens_wide: "Angular",
+    val_lens_wide_macro: "Ang. / macro",
+    val_lens_macro: "Macro",
+    val_lens_auxiliary: "Auxiliar",
+    val_lens_back: "Trasera",
+    val_lens_tele: "Tele",
+    val_auto: "Auto",
+    val_live: "En vivo",
+    val_paused: "En pausa",
+    val_on: "Activo",
+    val_off: "No",
+    val_mirror: "Espejo",
+    val_vertical: "Vertical",
+    val_locked: "Bloqueado",
+    val_mic_off_phone: "No · activa en teléfono",
+    info_front_camera: "cámara frontal",
+    info_back_camera: "cámara trasera",
+    info_high_speed_120: "alta vel. 120 fps",
+    info_fps_over_usb: "fps por USB",
     live_keys_hint: "M mini   F pantalla completa",
     row_phone: "Teléfono",
     row_connection: "Conexión",
@@ -1015,7 +1193,7 @@ pub static JA: Text = Text {
     camera_button: "カメラ",
     close_button: "閉じる",
     tab_stream: "配信",
-    tab_image: "映像",
+    tab_image: "画面",
     tab_info: "情報",
     reload_phone_page: "スマホのカメラページを再読み込みしてください。",
     ctl_lens: "レンズ",
@@ -1027,12 +1205,34 @@ pub static JA: Text = Text {
     ctl_flip: "反転",
     ctl_zoom: "ズーム",
     ctl_exposure: "露出",
+    ctl_reset: "リセット",
     ctl_brightness: "明るさ",
     ctl_focus: "フォーカス",
-    ctl_metering: "測光",
     action_mute: "ミュート",
     action_pause: "一時停止",
     action_resume: "再開",
+    val_lens_main: "メイン",
+    val_lens_front: "フロント",
+    val_lens_default: "デフォルト",
+    val_lens_wide: "ワイド",
+    val_lens_wide_macro: "ワイド / マクロ",
+    val_lens_macro: "マクロ",
+    val_lens_auxiliary: "別カメラ",
+    val_lens_back: "リア",
+    val_lens_tele: "テレ",
+    val_auto: "自動",
+    val_live: "配信中",
+    val_paused: "一時停止",
+    val_on: "オン",
+    val_off: "オフ",
+    val_mirror: "ミラー",
+    val_vertical: "反転",
+    val_locked: "ロック",
+    val_mic_off_phone: "オフ · スマホでオン",
+    info_front_camera: "フロントカメラ",
+    info_back_camera: "リアカメラ",
+    info_high_speed_120: "120 fps（USB）",
+    info_fps_over_usb: "fps（USB）",
     live_keys_hint: "M ミニ   F 全画面",
     row_phone: "スマホ",
     row_connection: "接続",

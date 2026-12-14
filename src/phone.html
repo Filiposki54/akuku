@@ -56,15 +56,15 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #notice:has(#trust:not([hidden])) #trustTitle{display:block}
 body:not([data-state=ok]):has(#notice button:not([hidden])) #bar{display:none}
 body:has(#trust:not([hidden])) .statusRow{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0}
-#bar{grid-area:bar;display:flex;align-items:center;gap:2px;padding:13px 10px 15px}
-.ctl{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;min-width:0;gap:6px;color:#dcdfdd;font-size:12px;font-weight:550}
-.ico{display:grid;place-items:center;width:44px;height:44px;border-radius:50%}
+#bar{grid-area:bar;display:flex;align-items:flex-start;gap:2px;padding:12px 2px 14px}
+.ctl{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;flex:1;min-width:0;gap:5px;color:#dcdfdd;font-size:clamp(10px,2.85vw,12px);line-height:1.2;letter-spacing:-.015em;font-weight:550;text-align:center}
+.ico{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;flex:none}
 .ctl:active .ico{background:#393b3b}
 #mic .off,#mic[aria-pressed=false] .on,#pause .off,#pause[aria-pressed=false] .on{display:none}
 #mic[aria-pressed=false] .off,#pause[aria-pressed=false] .off{display:block}
 #mic[aria-pressed=true],#settingsBtn[aria-pressed=true],#lensBtn[aria-pressed=true]{color:var(--yellow)}
 #settingsBtn[aria-pressed=true] .ico,#lensBtn[aria-pressed=true] .ico{background:#ffda3522}
-#pause .ico{background:var(--yellow);color:#151616;width:54px;height:54px;box-shadow:0 0 0 3px #151616,0 0 0 4px #ffda3577}
+#pause .ico{background:var(--yellow);color:#151616;box-shadow:0 0 0 3px #151616,0 0 0 4px #ffda3577}
 #pause[aria-pressed=true] .ico{background:#f6f5ee}
 #pause svg{stroke-width:3}
 #pills,.chip{display:none}
@@ -77,7 +77,7 @@ body[data-state=ok] #sub{text-align:center;overflow-wrap:anywhere}
 body[data-state=ok] #pills,body[data-state=ok] .chip{display:flex;position:absolute;align-items:center;gap:8px;
   font:12px/1.25 var(--mono);max-width:calc(100% - 24px);z-index:1}
 #pills{top:max(15px,env(safe-area-inset-top));left:14px;right:14px;justify-content:space-between}
-.pill,.chip{display:flex;align-items:center;gap:7px;background:#111313df;color:white;padding:8px 11px;border-radius:9px}
+.pill{display:flex}.pill,.chip{align-items:center;gap:7px;background:#111313df;color:white;padding:8px 11px;border-radius:9px}
 #brandPill svg{width:18px;height:18px;stroke:none}
 #brandPill .jp{color:white;font-size:14px}
 #livePill{font-weight:bold;letter-spacing:.08em}
@@ -93,13 +93,13 @@ body[data-state=ok] #fastInfo{inset:calc(max(15px,env(safe-area-inset-top)) + 42
 body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
 #slow{color:var(--yellow);display:block;text-decoration:underline;padding:12px 0;min-height:44px;margin:auto}
 @media (orientation:landscape){
- body[data-state=ok] #app{grid-template:"tile sheet bar" minmax(0,1fr) "top sheet bar" auto/minmax(0,1fr) auto 82px}
+ body[data-state=ok] #app{grid-template:"tile sheet bar" minmax(0,1fr) "top sheet bar" auto/minmax(0,1fr) auto 90px}
  body[data-state=ok] #sheet{max-height:none;height:100%;border-top:0;border-left:1px solid #ffffff1a}
- body[data-state=ok] #panel{width:min(320px,44vw);max-width:none;height:100%}
- body[data-state=ok] #bar{flex-direction:column;overflow:auto;padding:8px 0;gap:2px}
- body[data-state=ok] .ctl{min-height:54px;gap:1px}
+ body[data-state=ok] #panel{width:min(336px,46vw);max-width:none;height:100%}
+ body[data-state=ok] #bar{flex-direction:column;align-items:stretch;overflow:auto;padding:6px 4px;gap:2px}
+ body[data-state=ok] .ctl{min-height:52px;justify-content:center;font-size:11px;gap:2px}
  body[data-state=ok] .ico{width:38px;height:38px}
- body[data-state=ok] #pause .ico{width:40px;height:40px;box-shadow:none}
+ body[data-state=ok] #pause .ico{box-shadow:none}
  body[data-state=ok] .statusRow{padding:6px}
  body:not([data-state=ok]) .lockup{padding:0 20px 8px}
  body:not([data-state=ok]) .statusRow{padding:6px 20px}
@@ -109,7 +109,7 @@ body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
 }
 #hudReadout{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3;pointer-events:none;background:#111313d8;backdrop-filter:blur(12px);border:1px solid #ffda3555;color:var(--yellow);padding:8px 14px;border-radius:12px;font:700 18px/1 var(--mono);opacity:0;transition:opacity .12s}
 #hudReadout.show{opacity:1}
-#sheet{grid-area:sheet;min-width:0;max-height:min(44vh,340px);display:flex;justify-content:center;background:linear-gradient(180deg,#293132e6,#181a1bed);backdrop-filter:blur(18px);border-top:1px solid #ffffff1a;overflow:hidden;z-index:3}
+#sheet{grid-area:sheet;min-width:0;max-height:min(49vh,456px);display:flex;justify-content:center;background:linear-gradient(180deg,#293132eb,#181a1bf2);backdrop-filter:blur(18px);border-top:1px solid #ffffff1a;overflow:hidden;z-index:3}
 #panel{width:100%;max-width:520px;display:flex;flex-direction:column;min-height:0;color:var(--text)}
 #sheetTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
 .tabs{display:flex;flex:none;height:46px;border-bottom:1px solid #ffffff18;padding:0 6px}
@@ -118,7 +118,15 @@ body[data-state=ok] #tile:has(#fastInfo:not([hidden])){background:var(--ink)}
 .tab[aria-selected=true]::after{content:"";position:absolute;left:12px;right:12px;bottom:0;height:2.5px;border-radius:2px;background:var(--yellow)}
 #done{flex:none;width:44px;min-height:44px;display:grid;place-items:center;color:var(--muted);font-size:17px;border-radius:10px}
 #done:active{background:#ffffff14;color:var(--text)}
-.pane{flex:1;min-height:0;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:12px}
+.pane{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-bottom:16px;padding:10px 14px 16px;display:flex;flex-direction:column;gap:10px}
+.pane::-webkit-scrollbar,#bar::-webkit-scrollbar{width:5px}
+.pane::-webkit-scrollbar-track,#bar::-webkit-scrollbar-track{background:#ffffff14;border-radius:3px}
+.pane::-webkit-scrollbar-thumb,#bar::-webkit-scrollbar-thumb{background:#ffffff66;border-radius:3px}
+@supports (animation-timeline:scroll()){
+ .pane{padding-bottom:0}
+ .pane::after{content:"";position:sticky;bottom:0;flex:none;height:28px;margin:-22px -14px 0;pointer-events:none;background:linear-gradient(transparent,#151718f5);opacity:0;animation:fade linear both;animation-timeline:scroll(nearest)}
+ @keyframes fade{0%,88%{opacity:1}100%{opacity:0}}
+}
 #panel.scrubbing .dimOnScrub{opacity:.28;transition:opacity .12s}
 .group{display:flex;flex-direction:column;gap:6px}
 .group > span{font-size:12px;font-weight:600;color:var(--muted)}
@@ -171,7 +179,7 @@ button:disabled{opacity:.45;cursor:default}
       <svg class="brandmark" viewBox="0 0 1024 1024" role="img" aria-label="Akuku"><use href="#brandMark"/></svg>
       Akuku <span class="jp">アクク</span>
     </div>
-    <button id="slow" hidden data-i18n="slow">Low frame rate · Switch to 720p</button>
+    <button id="slow" hidden data-i18n>Low frame rate · Switch to 720p</button>
     <div class="statusRow">
       <div><div id="status" role="status">Connecting to the computer…</div><div id="sub" hidden></div></div>
     </div>
@@ -183,17 +191,17 @@ button:disabled{opacity:.45;cursor:default}
     <span id="lensChip" class="chip"><svg width="14" height="14" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg><span id="lensName">Main</span></span>
     <div id="fastInfo" class="card" hidden>
       <span class="icon"><svg width="26" height="26" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
-      <strong id="fastTitle" data-i18n="fastTitle">USB camera</strong>
+      <strong id="fastTitle" data-i18n>USB camera</strong>
       <p data-i18n="fastBody">The computer controls the camera over the cable. The preview is on the computer.</p>
-      <p id="fastDark" data-i18n="fastDark">In low light the picture is darker than at 30 fps.</p>
+      <p id="fastDark" data-i18n>In low light the picture is darker than at 30 fps.</p>
     </div>
     <div id="notice" class="card">
-      <strong id="intro" data-i18n="intro">Connect your camera.</strong>
-      <strong id="trustTitle" data-i18n="trustTitle">Trust this computer?</strong>
+      <strong id="intro" data-i18n>Connect your camera.</strong>
+      <strong id="trustTitle" data-i18n>Trust this computer?</strong>
       <p data-i18n="noticeBody">Your browser will ask for camera access. Video goes directly to your computer.</p>
-      <p id="startText" data-i18n="startText">The camera is off.</p>
-      <button id="start" class="primary" hidden data-i18n="startBtn">Turn camera on</button>
-      <strong id="takeoverText" data-i18n="takeoverText">Use this phone instead?</strong>
+      <p id="startText" data-i18n>The camera is off.</p>
+      <button id="start" class="primary" hidden data-i18n>Turn camera on</button>
+      <strong id="takeoverText" data-i18n>Use this phone instead?</strong>
       <button id="takeover" class="primary" hidden data-i18n="takeoverBtn">Use this phone</button>
       <p id="trustText"></p>
       <button id="trust" class="primary" hidden data-i18n="trustBtn">Trust and connect</button>
@@ -201,13 +209,13 @@ button:disabled{opacity:.45;cursor:default}
   </main>
   <div id="sheet" hidden>
     <section id="panel" role="dialog" aria-labelledby="sheetTitle">
-      <h2 id="sheetTitle" data-i18n="settings">Settings</h2>
+      <h2 id="sheetTitle">Settings</h2>
       <div class="tabs" role="tablist">
-        <button class="tab" id="tabCamera" role="tab" data-tab="camera" aria-selected="false" hidden data-i18n="tabCamera">Camera</button>
-        <button class="tab" id="tabFrame" role="tab" data-tab="frame" aria-selected="false" hidden data-i18n="tabFrame">Frame</button>
-        <button class="tab" id="tabStream" role="tab" data-tab="stream" aria-selected="true" data-i18n="tabStream">Stream</button>
-        <button class="tab" id="tabLens" role="tab" data-tab="lens" aria-selected="false" data-i18n="tabLens">Lens</button>
-        <button id="done" aria-label="Done">✕</button>
+        <button class="tab" id="tabCamera" role="tab" data-tab="camera" aria-selected="false" hidden data-i18n>Camera</button>
+        <button class="tab" id="tabFrame" role="tab" data-tab="frame" aria-selected="false" hidden data-i18n>Frame</button>
+        <button class="tab" id="tabStream" role="tab" data-tab="stream" aria-selected="true" data-i18n>Stream</button>
+        <button class="tab" id="tabLens" role="tab" data-tab="lens" aria-selected="false" data-i18n="lens">Lens</button>
+        <button id="done">✕</button>
       </div>
       <div class="pane" id="paneCamera" hidden>
         <div class="group settings" id="tools" hidden>
@@ -215,7 +223,7 @@ button:disabled{opacity:.45;cursor:default}
           <div id="rulerBox" hidden>
             <div id="rulerTicks"></div>
             <div id="rulerNeedle"></div>
-            <input id="ruler" type="range" aria-label="Adjust camera setting">
+            <input id="ruler" type="range">
           </div>
           <div class="toggleRow dimOnScrub">
             <label class="chipToggle"><input id="thirds" type="checkbox"><span data-i18n="grid">Grid</span></label>
@@ -226,7 +234,7 @@ button:disabled{opacity:.45;cursor:default}
       </div>
       <div class="pane" id="paneFrame" hidden>
         <div class="group settings orient" hidden><span data-i18n="rotation">Rotation</span>
-          <div class="seg" role="group" aria-label="Rotation">
+          <div class="seg" role="group">
             <button id="o0" aria-pressed="true">0°</button>
             <button id="o90" aria-pressed="false">90°</button>
             <button id="o180" aria-pressed="false">180°</button>
@@ -234,7 +242,7 @@ button:disabled{opacity:.45;cursor:default}
           </div>
         </div>
         <div class="group settings orient" hidden><span data-i18n="mirrorFlip">Mirror / flip</span>
-          <div class="seg" role="group" aria-label="Mirror / flip">
+          <div class="seg" role="group">
             <button id="fn" aria-pressed="true" data-i18n="off">Off</button>
             <button id="fm" aria-pressed="false" data-i18n="mirror">Mirror</button>
             <button id="fv" aria-pressed="false" data-i18n="flip">Flip</button>
@@ -243,23 +251,23 @@ button:disabled{opacity:.45;cursor:default}
       </div>
       <div class="pane" id="paneStream">
         <div class="group settings"><span data-i18n="quality">Quality</span>
-          <div class="seg" role="group" aria-label="Quality">
+          <div class="seg" role="group">
             <button id="r720" aria-pressed="true">720p</button>
-            <button id="auto" hidden data-i18n="auto">Auto</button>
+            <button id="auto" hidden data-i18n>Auto</button>
             <button id="r1080" aria-pressed="false">1080p</button>
             <button id="r2160" aria-pressed="false" disabled>4K <small>USB</small></button>
           </div>
-          <small id="profiles" hidden>Smooth · 720p &nbsp; / &nbsp; Detail · 1080p<br>Auto starts at 1080p and drops to 720p if frames slow down.</small>
+          <small id="profiles" hidden></small>
         </div>
         <div class="group settings"><span data-i18n="frameRate">Frame rate</span>
-          <div class="seg" role="group" aria-label="Frame rate">
+          <div class="seg" role="group">
             <button id="m30" aria-pressed="true">30 fps</button>
             <button id="m60" aria-pressed="false" disabled>60 fps <small>USB</small></button>
           </div>
         </div>
         <p class="note" data-i18n="usbNote">Options marked USB need a cable and USB debugging.</p>
         <div class="group"><span data-i18n="language">Language</span>
-          <div class="seg" role="group" aria-label="Language" id="langSeg">
+          <div class="seg" role="group" id="langSeg">
             <button type="button" data-lang="auto" aria-pressed="true" data-i18n="auto">Auto</button>
             <button type="button" data-lang="en" aria-pressed="false">EN</button>
             <button type="button" data-lang="pl" aria-pressed="false">PL</button>
@@ -267,10 +275,10 @@ button:disabled{opacity:.45;cursor:default}
             <button type="button" data-lang="ja" aria-pressed="false">JA</button>
           </div>
         </div>
-        <button id="forget" class="settings" hidden data-i18n="forget">Forget this computer</button>
+        <button id="forget" class="settings" hidden data-i18n>Forget this computer</button>
       </div>
       <div class="pane" id="paneLens" hidden>
-        <div class="group"><div id="lens" role="radiogroup" aria-label="Lens"></div></div>
+        <div class="group"><div id="lens" role="radiogroup"></div></div>
       </div>
     </section>
   </div>
@@ -293,34 +301,142 @@ button:disabled{opacity:.45;cursor:default}
 let automatic = false, slowSeconds = 0, busy = false;
 let W = 1280, H = 720;
 const $ = s => document.querySelector(s);
-const I18N={
-pl:{kickerCamera:'02    /    KAMERA',kickerTrust:'02    /    NOWY KOMPUTER',kickerTakeover:'02    /    ZMIEŃ TELEFON',slow:'Mało klatek · Przełącz na 720p',fastTitle:'Kamera USB',fastBody:'Komputer steruje kamerą przez kabel. Podgląd jest na komputerze.',fastDark:'W słabym świetle obraz jest ciemniejszy niż przy 30 kl./s.',intro:'Podłącz swoją kamerę.',trustTitle:'Zaufać temu komputerowi?',noticeBody:'Przeglądarka poprosi o dostęp do kamery. Obraz trafia bezpośrednio do komputera.',startText:'Kamera jest wyłączona.',startBtn:'Włącz kamerę',takeoverText:'Użyć tego telefonu?',takeoverBtn:'Użyj tego telefonu',trustBtn:'Zaufaj i połącz',settings:'Ustawienia',tabCamera:'Kamera',tabFrame:'Kadr',tabStream:'Obraz',tabLens:'Obiektyw',grid:'Siatka',rotation:'Obrót',mirrorFlip:'Odbicie / lustro',off:'Wył.',mirror:'Lustro',flip:'Obróć',quality:'Jakość',auto:'Auto',frameRate:'Klatki/s',profiles:'Płynny · 720p / Szczegóły · 1080p\nAuto startuje od 1080p i schodzi do 720p.',usbNote:'Opcje USB wymagają kabla i debugowania USB.',language:'Język',forget:'Zapomnij ten komputer',lens:'Obiektyw',dim:'Przyciemnij',dimTap:'Dotknij, aby pokazać podgląd',micOn:'Mikrofon wł.',micOff:'Mikrofon wył.',pause:'Pauza',resume:'Wznów',live:'NA ŻYWO',paused:'PAUZA',msg:{'Connecting to the computer…':'Łączenie z komputerem…','Live on your computer':'Na żywo na komputerze','Confirm new computer':'Potwierdź nowy komputer','Another connection took over.':'Inne połączenie przejęło kamerę.','The camera was turned off.':'Kamera została wyłączona.','No pairing code. Scan the QR code on your computer.':'Brak kodu parowania. Zeskanuj kod QR na komputerze.','Pairing was reset on the computer. Scan the new QR code there.':'Parowanie zresetowane. Zeskanuj nowy kod QR.','This link is broken. Scan the QR code on your computer again.':'Ten link jest uszkodzony. Zeskanuj kod QR ponownie.','This page needs a secure address. Open the full link from the QR code.':'Wymagany bezpieczny adres. Otwórz pełny link z QR.','Switching back to 30 fps…':'Powrót do 30 kl./s…','Switching back to the browser camera…':'Powrót do kamery z przeglądarki…','Turn the camera off in your call or OBS first, then change the quality.':'Wyłącz kamerę w rozmowie lub OBS, potem zmień jakość.','USB camera unavailable: ':'Kamera USB niedostępna: '}},
-es:{kickerCamera:'02    /    CÁMARA',kickerTrust:'02    /    NUEVO ORDENADOR',kickerTakeover:'02    /    CAMBIAR TELÉFONO',slow:'Pocos cuadros · Cambiar a 720p',fastTitle:'Cámara USB',fastBody:'El ordenador controla la cámara por cable. La vista previa está en el ordenador.',fastDark:'Con poca luz la imagen es más oscura que a 30 fps.',intro:'Conecta tu cámara.',trustTitle:'¿Confiar en este ordenador?',noticeBody:'El navegador pedirá acceso a la cámara. El vídeo va directo a tu ordenador.',startText:'La cámara está apagada.',startBtn:'Encender cámara',takeoverText:'¿Usar este teléfono?',takeoverBtn:'Usar este teléfono',trustBtn:'Confiar y conectar',settings:'Ajustes',tabCamera:'Cámara',tabFrame:'Encuadre',tabStream:'Vídeo',tabLens:'Lente',grid:'Cuadrícula',rotation:'Rotación',mirrorFlip:'Espejo / volteo',off:'No',mirror:'Espejo',flip:'Voltear',quality:'Calidad',auto:'Auto',frameRate:'Cuadros/s',profiles:'Fluido · 720p / Detalle · 1080p\nAuto empieza en 1080p y baja a 720p.',usbNote:'Las opciones USB requieren cable y depuración USB.',language:'Idioma',forget:'Olvidar este ordenador',lens:'Lente',dim:'Atenuar',dimTap:'Toca para ver la vista previa',micOn:'Micrófono',micOff:'Silenciado',pause:'Pausar',resume:'Reanudar',live:'EN VIVO',paused:'PAUSA',msg:{'Connecting to the computer…':'Conectando al ordenador…','Live on your computer':'En vivo en tu ordenador','Confirm new computer':'Confirma el nuevo ordenador','Another connection took over.':'Otra conexión tomó el control.','The camera was turned off.':'La cámara se apagó.','No pairing code. Scan the QR code on your computer.':'Sin código de vinculación. Escanea el QR.','Pairing was reset on the computer. Scan the new QR code there.':'Vinculación restablecida. Escanea el nuevo QR.','This link is broken. Scan the QR code on your computer again.':'Este enlace no funciona. Escanea el QR de nuevo.','This page needs a secure address. Open the full link from the QR code.':'Se requiere dirección segura. Abre el enlace del QR.','Switching back to 30 fps…':'Volviendo a 30 fps…','Switching back to the browser camera…':'Volviendo a la cámara del navegador…','Turn the camera off in your call or OBS first, then change the quality.':'Apaga primero la cámara en tu llamada u OBS.','USB camera unavailable: ':'Cámara USB no disponible: '}},
-ja:{kickerCamera:'02    /    カメラ',kickerTrust:'02    /    新しいパソコン',kickerTakeover:'02    /    スマホを切り替え',slow:'フレームレート低下 · 720pに切り替え',fastTitle:'USBカメラ',fastBody:'パソコンがケーブル経由でカメラを制御します。プレビューはパソコンに表示されます。',fastDark:'暗い場所では30 fps時より映像が暗くなります。',intro:'カメラを接続します。',trustTitle:'このパソコンを信頼しますか？',noticeBody:'ブラウザがカメラへのアクセスを求めます。映像はパソコンに直接送られます。',startText:'カメラはオフです。',startBtn:'カメラをオン',takeoverText:'このスマホを使いますか？',takeoverBtn:'このスマホを使う',trustBtn:'信頼して接続',settings:'設定',tabCamera:'カメラ',tabFrame:'画面',tabStream:'配信',tabLens:'レンズ',grid:'グリッド',rotation:'回転',mirrorFlip:'反転 / ミラー',off:'オフ',mirror:'ミラー',flip:'反転',quality:'画質',auto:'自動',frameRate:'FPS',profiles:'滑らか · 720p / 高精細 · 1080p\n自動は1080pで開始し、低下すると720pに下げます。',usbNote:'USB付きの項目にはケーブルとUSBデバッグが必要です。',language:'言語',forget:'このパソコンを削除',lens:'レンズ',dim:'暗くする',dimTap:'タップしてプレビューを表示',micOn:'マイクON',micOff:'マイクOFF',pause:'一時停止',resume:'再開',live:'LIVE',paused:'一時停止',msg:{'Connecting to the computer…':'パソコンに接続中…','Live on your computer':'パソコンに配信中','Confirm new computer':'新しいパソコンを確認','Another connection took over.':'別の接続が切り替わりました。','The camera was turned off.':'カメラがオフになりました。','No pairing code. Scan the QR code on your computer.':'ペアリングコードがありません。QRをスキャンしてください。','Pairing was reset on the computer. Scan the new QR code there.':'ペアリングがリセットされました。新しいQRをスキャンしてください。','This link is broken. Scan the QR code on your computer again.':'リンクが無効です。QRをもう一度スキャンしてください。','This page needs a secure address. Open the full link from the QR code.':'安全なアドレスが必要です。QRの完全なリンクを開いてください。','Switching back to 30 fps…':'30 fpsに戻しています…','Switching back to the browser camera…':'ブラウザカメラに戻しています…','Turn the camera off in your call or OBS first, then change the quality.':'先に通話アプリやOBSでカメラをオフにしてください。','USB camera unavailable: ':'USBカメラを利用できません: '}}
+const LI={pl:0,es:1,ja:2},T={
+slow:'Mało klatek · Przełącz na 720p|Pocos cuadros · Cambiar a 720p|低FPS · 720pに切替',
+fastTitle:'Kamera USB|Cámara USB|USBカメラ',
+fLive:'{0} działa na żywo|{0} en vivo|{0}配信中|{0} is live',
+fStart:'Uruchamianie: {0}…|Iniciando {0}…|{0}を起動中…|{0} is starting…',
+fastBody:'Komputer steruje kamerą po kablu. Podgląd na komputerze.|El ordenador controla la cámara por cable. Vista previa allí.|ケーブルでパソコン制御。プレビューはパソコン側。',
+fastDark:'W słabym świetle obraz jest ciemniejszy niż w 30 kl./s.|Con poca luz la imagen es más oscura que a 30 fps.|暗所では30 fpsより暗くなります。',
+intro:'Podłącz swoją kamerę.|Conecta tu cámara.|カメラを接続します。',
+trustTitle:'Zaufać temu komputerowi?|¿Confiar en este ordenador?|このパソコンを信頼しますか？',
+trustText:'Nowy komputer ({0}). Odcisk: {1}. Zaufaj tylko po zeskanowaniu QR.|Nuevo ordenador ({0}). Huella: {1}. Confía solo si escaneaste el QR.|新しいパソコン({0})。指紋:{1}。今スキャンした時のみ信頼。|New computer ({0}). Fingerprint: {1}. Only trust if you just scanned its QR code.',
+noticeBody:'Przeglądarka poprosi o kamerę. Obraz idzie wprost do komputera.|El navegador pedirá la cámara. El vídeo va directo al ordenador.|カメラ許可が必要。映像はパソコンへ直接送信。',
+startText:'Kamera jest wyłączona.|La cámara está apagada.|カメラはオフです。',
+start:'Włącz kamerę|Encender cámara|カメラをオン',
+takeoverText:'Użyć tego telefonu?|¿Usar este teléfono?|このスマホを使いますか？',
+takeoverBtn:'Użyj tego telefonu|Usar este teléfono|このスマホを使う',
+trustBtn:'Zaufaj i połącz|Confiar y conectar|信頼して接続',
+settings:'Ustawienia|Ajustes|設定',
+tabCamera:'Kamera|Cámara|カメラ',
+tabFrame:'Kadr|Encuadre|画面',
+tabStream:'Obraz|Vídeo|配信',
+done:'Gotowe|Listo|完了|Done',
+ruler:'Dostosuj ustawienie kamery|Ajustar control de cámara|カメラ設定を調整|Adjust camera setting',
+grid:'Siatka|Cuadrícula|グリッド',
+rotation:'Obrót|Rotación|回転',
+mirrorFlip:'Odbicie / lustro|Espejo / volteo|反転 / ミラー',
+off:'Wył.|No|オフ',
+mirror:'Lustro|Espejo|ミラー',
+flip:'Pionowo|Voltear|反転',
+quality:'Jakość|Calidad|画質',
+auto:'||自動',
+frameRate:'Klatki/s|Cuadros/s|FPS',
+profiles:'Płynny · 720p / Detale · 1080p\nAuto: 1080p, spadek do 720p.|Fluido · 720p / Detalle · 1080p\nAuto: 1080p, baja a 720p.|滑らか·720p / 高精細·1080p\n自動: 1080p→720p。|Smooth · 720p / Detail · 1080p\nAuto starts at 1080p and drops to 720p if slow.',
+usbNote:'Opcje USB wymagają kabla i debugowania USB.|Las opciones USB requieren cable y depuración USB.|USB項目はケーブルとUSBデバッグが必要。',
+language:'Język|Idioma|言語',
+forget:'Zapomnij ten komputer|Olvidar este ordenador|このパソコンを削除',
+forgetQ:'Zapomnieć komputer? Ponowne połączenie wymaga QR.|¿Olvidar ordenador? Escanea el QR para reconectar.|パソコンを削除？再接続にはQRが必要。|Forget this computer? To connect again, scan its QR code.',
+lens:'Obiektyw|Lente|レンズ',
+dim:'Przyciemnij|Atenuar|暗くする',
+dimTap:'Dotknij, aby pokazać podgląd|Toca para ver la vista previa|タップでプレビュー表示',
+micOn:'Mikrofon wł.|Micrófono|マイクON|Mic on',
+micOff:'Mikrofon wył.|Silenciado|マイクOFF|Mic off',
+pause:'Pauza|Pausar|一時停止|Pause',
+resume:'Wznów|Reanudar|再開|Resume',
+live:'NA ŻYWO|EN VIVO||LIVE',
+paused:'PAUZA|PAUSA|一時停止|PAUSED',
+cable:'Kabel USB|Cable USB|USBケーブル|USB cable',
+pc:'komputer|ordenador|パソコン|computer',
+zoom:'||ズーム|Zoom',
+exposureCompensation:'Eksp. ±|Exp. ±|露出 ±|Exp ±',
+brightness:'Jasność|Brillo|明るさ|Bright',
+focusMode:'Blokuj AF|Fijar AF|AF固定|Lock AF',
+tipLoad:'Wczytywanie aparatów…|Cargando cámaras…|カメラ読み込み中…|Cameras are still loading',
+tip60:'Tryb 60 fps działa w 1080p|60 fps siempre usa 1080p|60 fpsは常に1080p|60 fps always captures 1080p',
+tip4k30:'4K przełącza na 30 fps|4K cambia a 30 fps|4Kは30 fpsに切替|4K switches to 30 fps',
+noSup:'Brak obsługi {0}|Sin soporte de {0}|{0}非対応|Not supported: {0}',
+Main:'Główny|Principal|メイン',
+Front:'Przedni|Frontal|フロント',
+Back:'Tylny|Trasera|背面',
+Wide:'Szeroki|Gran angular|広角',
+'Wide / macro':'Szeroki / makro|Angular / macro|広角 / マクロ',
+Macro:'Makro||マクロ',
+Auxiliary:'Pomocniczy|Auxiliar|補助',
+Tele:'||望遠',
+camera:'KAMERA|CÁMARA|カメラ|CAMERA',
+trust:'NOWY KOMPUTER|NUEVO ORDENADOR|新しいパソコン|NEW COMPUTER',
+takeover:'ZMIEŃ TELEFON|CAMBIAR TELÉFONO|スマホを切り替え|SWITCH PHONE',
+},M={
+f60:'Tryb 60 fps|Modo 60 fps|60 fpsモード|60 fps mode',
+conn:'Łączenie z komputerem…|Conectando al ordenador…|パソコンに接続中…|Connecting to the computer…',
+live:'Na żywo na komputerze|En vivo en tu ordenador|パソコンに配信中|Live on your computer',
+confirm:'Potwierdź nowy komputer|Confirma el nuevo ordenador|新しいパソコンを確認|Confirm new computer',
+took:'Inne połączenie przejęło kamerę.|Otra conexión tomó el control.|別の接続に切替。|Another connection took over.',
+camOff:'Kamera została wyłączona.|La cámara se apagó.|カメラがオフ。|The camera was turned off.',
+noCode:'Brak kodu parowania. Zeskanuj QR na komputerze.|Sin código de vinculación. Escanea el QR.|ペアリングコードなし。QRをスキャン。|No pairing code. Scan the QR code on your computer.',
+reset:'Parowanie zresetowane. Zeskanuj nowy QR.|Vinculación restablecida. Escanea el nuevo QR.|ペアリングをリセット。新しいQRをスキャン。|Pairing was reset on the computer. Scan the new QR code there.',
+broken:'Link uszkodzony. Zeskanuj QR ponownie.|Enlace dañado. Escanea el QR de nuevo.|リンク無効。QRを再スキャン。|This link is broken.',
+secure:'Wymagany bezpieczny adres. Otwórz link z QR.|Requiere dirección segura. Abre el enlace del QR.|安全なアドレスが必要。QRリンクを開いて。|This page needs a secure address. Open the full link from the QR code.',
+to30:'Powrót do 30 kl./s…|Volviendo a 30 fps…|30 fpsに戻し中…|Switching back to 30 fps…',
+toWeb:'Powrót do kamery przeglądarki…|Volviendo a cámara del navegador…|ブラウザカメラに戻し中…|Switching back to the browser camera…',
+turnOff:'Wyłącz kamerę w rozmowie/OBS, potem zmień jakość.|Apaga la cámara en tu llamada u OBS primero.|先に通話やOBSでカメラをオフに。|Turn the camera off in your call or OBS first, then change the quality.',
+lost:'Utracono połączenie, ponowne łączenie…|Conexión perdida, reconectando…|接続切断、再接続中…|Connection lost, reconnecting…',
+unreach:'Brak połączenia z komputerem. Sprawdź Wi-Fi lub USB. Ponawiam…|Sin conexión al ordenador. Revisa el Wi-Fi o USB. Reintentando…|パソコンに接続不可。Wi-FiかUSBを確認。再試行中…|Can’t reach the computer. Check the same Wi-Fi or try USB. Retrying…',
+safari:'Zezwól na kamerę w Safari i ponów.|Permite la cámara en Safari y reintenta.|Safari設定でカメラを許可し再試行。|Open website settings in Safari, allow Camera and try again.',
+perm:'Zezwól na kamerę w przeglądarce i ponów.|Permite la cámara en el navegador y reintenta.|ブラウザ権限でカメラを許可し再試行。|Open site permissions in your browser, allow Camera and try again.',
+busy:'Brak obrazu. Zamknij inną kartę/aplikację i stuknij „Włącz kamerę”.|Sin imagen. Cierra otra pestaña/app y pulsa “Encender cámara”.|映像なし。他アプリを閉じて「カメラをオン」。|No picture from the camera. Close any other tab or app using it, then tap “Turn camera on”.',
+micTap:'Stuknij „Mikrofon wł.”, by włączyć dźwięk.|Pulsa “Micrófono” para activar el sonido.|「マイクON」で音声を有効化。|Tap “Mic on” to enable sound.',
+micPerm:'Zezwól stronie na mikrofon.|Permite el micrófono a esta página.|マイクを許可してください。|Allow this page to use the microphone.',
+inUse:'Kamera zajęta · bez zmiany jakości.|Cámara en uso · misma calidad.|カメラ使用中 · 画質を維持。|Camera in use · keeping the current quality.',
+noApply:'Nie można zmienić tego ustawienia.|No se pudo aplicar el ajuste.|設定を適用できませんでした。|Camera could not apply this setting.',
+usbErr:'Kamera USB niedostępna: |Cámara USB no disponible: |USBカメラ利用不可: |USB camera unavailable: ',
+camErr:'Błąd kamery: |Error de cámara: |カメラエラー: |Could not turn the camera on: ',
+micErr:'Błąd mikrofonu: |Error de micrófono: |マイクエラー: |Could not turn the microphone on: ',
 };
-const EN_BASE={kickerCamera:'02    /    CAMERA',kickerTrust:'02    /    NEW COMPUTER',kickerTakeover:'02    /    SWITCH PHONE',micOn:'Mic on',micOff:'Mic off',pause:'Pause',resume:'Resume',live:'LIVE',paused:'PAUSED',profiles:'Smooth · 720p   /   Detail · 1080p\nAuto starts at 1080p and drops to 720p if frames slow down.'};
-document.querySelectorAll('[data-i18n]').forEach(el=>{if(!(el.dataset.i18n in EN_BASE))EN_BASE[el.dataset.i18n]=el.textContent});
-let langChoice='auto',lastStatusRaw='Connecting to the computer…';
-try{langChoice=localStorage.getItem('akuku.lang')||'auto'}catch{}
-const detectLang=()=>{for(const r of(navigator.languages?.length?navigator.languages:[navigator.language||'en'])){const p=String(r||'').toLowerCase().split(/[-_]/)[0];if(p==='jp')return'ja';if(p==='en'||I18N[p])return p}return'en'};
-const activeLang=()=>(langChoice==='en'||I18N[langChoice])?langChoice:detectLang();
-const t=k=>(I18N[activeLang()]||EN_BASE)[k]??EN_BASE[k]??k;
-const tr=text=>{const d=I18N[activeLang()]?.msg;if(!d)return text;if(d[text])return d[text];for(const[p,v]of Object.entries(d))if(p.endsWith(': ')&&text.startsWith(p))return v+text.slice(p.length);return text};
+const $$=s=>document.querySelectorAll(s),EN={};
+$$('[data-i18n]').forEach(el=>EN[el.dataset.i18n||el.id]=el.textContent);
+let langPref='auto',curLang='en',li=3,trustInfo=null;
+try{langPref=localStorage.getItem('akuku.lang')||'auto'}catch{}
+const detectLang=()=>(navigator.languages||[navigator.language]).map(r=>`${r||''}`.toLowerCase().split(/[-_]/)[0].replace(/^jp$/,'ja')).find(p=>p==='en'||p in LI)||'en';
+const at=(s,i)=>s?.split('|')[i]||'',en=k=>at(M[k],3),t=k=>at(T[k],li)||at(T[k],3)||EN[k]||k;
+const fmt=(k,...a)=>a.reduce((s,v,i)=>s.replace(`{${i}}`,v),t(k));
+const setKey=(sel,raw=$(sel).dataset.key||'',val=tr(raw))=>{const el=$(sel);el.dataset.key=raw;el.textContent=val};
+const trLens=s=>!s?s:T[s]?t(s):s.replace(/^(Front|Back|Tele)(?= )/,p=>t(p));
+const tr=text=>{
+  if(li===3||!text)return text;
+  for(const s of Object.values(M)){
+    const r=s.split('|'),e=r[3];
+    if(text===e||(e.endsWith('.')&&text.startsWith(e)))return r[li]||text;
+    if(e.endsWith(': ')&&text.startsWith(e))return(r[li]||e)+text.slice(e.length);
+  }
+  if(text.endsWith(' is live'))return fmt('fLive',tr(text.slice(0,-8)));
+  if(text.endsWith(' is starting…'))return fmt('fStart',tr(text.slice(0,-13)));
+  if(text.startsWith('USB camera: '))return t('fastTitle')+': '+text.slice(12).split(' · ').map((p,i)=>i?p:trLens(p)).join(' · ');
+  return text;
+};
 function applyLang(choice){
-  langChoice=(choice==='auto'||choice==='en'||I18N[choice])?choice:'auto';
-  try{localStorage.setItem('akuku.lang',langChoice)}catch{}
-  const root=document.documentElement;
-  root.lang=activeLang();
-  for(const[v,k]of[['--kicker-camera','kickerCamera'],['--kicker-trust','kickerTrust'],['--kicker-takeover','kickerTakeover']])root.style.setProperty(v,JSON.stringify(t(k)));
-  document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=t(el.dataset.i18n)});
-  const pf=$('#profiles');
-  if(pf){const lines=t('profiles').split('\n');pf.replaceChildren(document.createTextNode(lines[0]),document.createElement('br'),document.createTextNode(lines[1]||''))}
-  document.querySelectorAll('#langSeg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lang===langChoice)));
-  if($('#status'))$('#status').textContent=tr(lastStatusRaw);
-  if(typeof paused==='boolean'){$('#pauseLabel').textContent=paused?t('resume'):t('pause');$('#livePillText').textContent=paused?t('paused'):t('live')}
-  if(typeof micWanted==='boolean')$('#micLabel').textContent=micWanted?t('micOn'):t('micOff');
+  langPref=(choice==='auto'||choice==='en'||choice in LI)?choice:'auto';
+  try{localStorage.setItem('akuku.lang',langPref)}catch{}
+  curLang=langPref==='auto'?detectLang():langPref;
+  li=LI[curLang]??3;
+  const r=document.documentElement;r.lang=curLang;
+  for(const k of['camera','trust','takeover'])r.style.setProperty('--kicker-'+k,JSON.stringify('02    /    '+t(k)));
+  $$('[data-i18n]').forEach(el=>{const v=t(el.dataset.i18n||el.id),n=el.nextElementSibling;el.textContent=v;if(n?.matches('[role=group]'))n.setAttribute('aria-label',v)});
+  for(const k of['done','ruler','lens'])$('#'+k).setAttribute('aria-label',t(k));
+  const[a,b]=t('profiles').split('\n');$('#profiles').replaceChildren(a,document.createElement('br'),b);
+  langBtns.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lang===langPref)));
+  setKey('#status',$('#status').dataset.key||en('conn'));
+  setKey('#feedback');
+  if(trustInfo)$('#trustText').textContent=fmt('trustText',...trustInfo);
+  const subKey=$('#sub').dataset.key;updateControls();
+  if(subKey&&!/^(USB|Wi-Fi)/.test(subKey))setKey('#sub',subKey);
+  $('#stats').textContent=($('#stats').dataset.key||'').replace('computer:',t('pc')+':');
+  setPaused(paused);updateMic();
+  $('#sheetTitle').textContent=t(activeTab==='lens'?'lens':'settings');
 }
-document.querySelectorAll('#langSeg button').forEach(b=>{b.onclick=()=>applyLang(b.dataset.lang)});
+const langBtns=$$('#langSeg button');
+langBtns.forEach(b=>{b.onclick=()=>applyLang(b.dataset.lang)});
 let token = new URLSearchParams(location.hash.slice(1)).get('t');
 const video = $('video');
 let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generation = 0;
@@ -337,12 +453,9 @@ let leavingFast = false;
 let micWanted = false, micStream = null, micCtx = null, micNode = null;
 let awaitingTrust = false, pendingTrust = null;
 try { facing = localStorage.getItem('facing') || facing; micWanted = localStorage.getItem('mic') === '1'; } catch {}
-applyLang(langChoice);
 
 function status(text, kind = '') {
-  lastStatusRaw = text;
-  $('#status').dataset.key = text;
-  $('#status').textContent = tr(text);
+  setKey('#status', text);
   document.body.dataset.state = kind;
   $('#sub').hidden = kind !== 'ok';
 }
@@ -350,7 +463,7 @@ function status(text, kind = '') {
 class Status {
   // A side warning (the microphone) must not hide that video is live.
   static aside(text) {
-    if (document.body.dataset.state === 'ok') $('#sub').textContent = text;
+    if (document.body.dataset.state === 'ok') setKey('#sub', text);
     else status(text, 'warn');
   }
 }
@@ -365,26 +478,27 @@ function currentLens() {
 
 function updateControls() {
   showProfile();
+  const online = ws?.readyState === 1;
   const fastMode = fast === 'on' || fast === 'starting';
   const fastSixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
   const sixty = fastSixty || (cable && cableSixty && !fastMode);
   $('#m30').setAttribute('aria-pressed', !sixty);
   $('#m60').setAttribute('aria-pressed', sixty);
-  $('#m60').disabled = !sixty && !cable && !(usbReady && mainLens()?.sixty);
-  $('#m60').title = cable ? '' : !usbReady ? 'Needs a USB cable and USB debugging'
-    : mainLens()?.sixty ? '' : lenses === BROWSER_LENSES ? 'The phone cameras are still loading' : 'This phone does not offer 60 fps';
+  $('#m60').disabled = !online || (!sixty && !cable && !(usbReady && mainLens()?.sixty));
+  $('#m60').title = cable ? '' : !usbReady ? t('usbNote')
+    : mainLens()?.sixty ? '' : lenses === BROWSER_LENSES ? t('tipLoad') : fmt('noSup', '60 fps');
   for (const b of [$('#r720'), $('#r1080')]) {
-    b.disabled = fastSixty;
-    b.title = fastSixty ? '60 fps mode always captures 1080p' : '';
+    b.disabled = !online || fastSixty;
+    b.title = fastSixty ? t('tip60') : '';
   }
   const list = $('#lens'), current = currentLens();
-  const options = lenses.map(l => l.id + ':' + l.label).join('|');
+  const options = curLang + '|' + lenses.map(l => l.id + ':' + l.label).join('|');
   if (list.dataset.options !== options) {
     list.replaceChildren(...lenses.map(l => {
       const b = document.createElement('button');
       b.setAttribute('role', 'radio');
       b.dataset.id = l.id;
-      b.append(l.label);
+      b.append(trLens(l.label));
       if (l.kind === 'u') { const tag = document.createElement('small'); tag.textContent = 'USB'; b.append(tag); }
       return b;
     }));
@@ -392,22 +506,23 @@ function updateControls() {
   }
   for (const b of list.children) {
     b.setAttribute('aria-checked', b.dataset.id === current?.id);
-    b.disabled = !usbReady && lenses.find(l => l.id === b.dataset.id)?.kind === 'u';
+    b.disabled = !online || (!usbReady && lenses.find(l => l.id === b.dataset.id)?.kind === 'u');
   }
-  $('#lensName').textContent = current?.label || '';
+  setKey('#lensName', current?.label || '', trLens(current?.label || ''));
+  $('#m30').disabled = !online;
+  for (const id of ['mic', 'lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online;
   const uhd = lenses.some(l => l.uhd);
-  $('#r2160').disabled = !cable && !(usbReady && uhd);
+  $('#r2160').disabled = !online || (!cable && !(usbReady && uhd));
   // 4K and the 60 fps mode do not go together: choosing 4K there switches to 30 fps, so the button says so.
   const thirtyAt4k = fastSixty && !$('#r2160').disabled;
   $('#r2160 small').textContent = thirtyAt4k ? '30 fps' : 'USB';
-  $('#r2160').title = thirtyAt4k ? 'Choosing 4K switches to 30 fps' : cable ? '' : !usbReady ? 'Needs a USB cable and USB debugging' : uhd ? '' : 'This phone does not offer 4K';
+  $('#r2160').title = thirtyAt4k ? t('tip4k30') : cable ? '' : !usbReady ? t('usbNote') : uhd ? '' : fmt('noSup', '4K');
   $('.note').hidden = cable;
   $('#fastInfo').hidden = !fastMode;
-  $('#fastTitle').textContent = sixty ? '60 fps mode'
-    : 'USB camera: ' + (current?.label || '') + (H === 2160 ? ' · 4K' : '');
+  setKey('#fastTitle', sixty ? '60 fps mode' : 'USB camera: ' + (current?.label || '') + (H === 2160 ? ' · 4K' : ''));
   $('#fastDark').hidden = !sixty;
-  const via = location.hostname === 'localhost' || cable ? 'USB cable' : 'Wi-Fi';
-  $('#sub').textContent = `${via} · ${fastSixty ? '1080p' : H === 2160 ? '4K' : H + 'p'} · ${sixty ? 60 : 30} fps`;
+  const sub = `${location.hostname === 'localhost' || cable ? 'USB cable' : 'Wi-Fi'} · ${fastSixty ? '1080p' : H === 2160 ? '4K' : H + 'p'} · ${sixty ? 60 : 30} fps`;
+  setKey('#sub', sub, sub.replace('USB cable', t('cable')));
 }
 
 function onLenses(text) {
@@ -434,7 +549,7 @@ function chooseLens(id) {
   facing = lens.kind === 'f' ? 'user' : 'environment';
   try { localStorage.setItem('facing', facing); } catch {}
   updateControls();
-  if (fastMode) { status('Switching back to the browser camera…'); leavingFast = true; sendText('mode:30'); }
+  if (fastMode) { status(en('toWeb')); leavingFast = true; sendText('mode:30'); }
   else startCamera();
 }
 
@@ -454,7 +569,7 @@ async function keepAwake() {
 }
 
 let stalls = 0;
-const BUSY = 'The camera gives no picture. Another tab or app may be using it: close it, then tap “Turn camera on”.';
+const BUSY = en('busy');
 
 function frameGrid() {
   const grid = $('#grid');
@@ -517,11 +632,14 @@ function desktopControls(command) {
   for (const [key, read] of hardware) items.set(key, read());
   if (command) {
     const [, key, dir] = command.split(':');
-    if (dir === '+' || dir === '-') items.get(key)?.change?.(dir === '+' ? 1 : -1);
+    const item = items.get(key);
+    if (dir === '+' || dir === '-') item?.change?.(dir === '+' ? 1 : -1);
+    else if (dir === 'reset' || /^(\d{1,4}|10000)$/.test(dir)) item?.set?.(dir);
     return;
   }
   const state = Array.from(items, ([key, item]) =>
-    key + (item.change ? '=' : '~') + String(item.value).replace(/[;=~]/g, ' ').slice(0, 24)).join(';');
+    key + (item.change ? '=' : '~') + String(item.value).replace(/[;=~]/g, ' ').slice(0, 24) +
+    (item.set ? ';@' + key + '=' + item.pos : '')).join(';');
   if (lastControls !== state) { sendText('controls:' + state); lastControls = state; }
 }
 
@@ -535,7 +653,7 @@ function cameraTools(track) {
   $('#ruler').oninput = null;
   $('#adjust').replaceChildren();
   $('#adjust').inert = false;
-  $('#feedback').textContent = '';
+  setKey('#feedback', '', '');
   frameGrid();
   if (!track && activeTab === 'camera' && !$('#sheet').hidden) selectTab('stream');
   if (!track?.getCapabilities) return;
@@ -554,8 +672,8 @@ function cameraTools(track) {
         const actual = track.getSettings()[key];
         if (mode ? actual !== next : !Number.isFinite(actual) || Math.abs(actual - next) > Math.max(1e-5, (cap.step || 0.02) / 2)) throw Error();
         values[key] = actual;
-        if (track.readyState === 'live') $('#feedback').textContent = '';
-      } catch { if (track.readyState === 'live') $('#feedback').textContent = 'Camera could not apply this setting.'; }
+        if (track.readyState === 'live') setKey('#feedback', '', '');
+      } catch { if (track.readyState === 'live') setKey('#feedback', en('noApply')); }
       finally { if (!pending.has(key)) onDone?.(); }
     }
     applying = false;
@@ -565,29 +683,39 @@ function cameraTools(track) {
     const p = Math.max(0, Math.min(1, (v - cap.min) / (cap.max - cap.min)));
     $('#rulerNeedle').style.left = `calc(12px + ${p * 100}% * 0.93)`;
   };
-  for (const [key, title] of Object.entries({zoom:'Zoom', exposureCompensation:'Exp ±', brightness:'Bright', focusMode:'Lock AF', exposureMode:'Lock AE'})) {
+  for (const key of ['zoom', 'exposureCompensation', 'brightness', 'focusMode']) {
     const cap = caps[key], mode = key.endsWith('Mode');
     if (initial[key] == null || !cap || (mode ? !cap.includes('manual') || !cap.includes('continuous') : !(cap.max > cap.min))) continue;
     if (mode) {
       const label = document.createElement('label'), input = document.createElement('input'), text = document.createElement('span');
-      label.className = 'chipToggle'; input.type = 'checkbox'; text.textContent = title;
+      label.className = 'chipToggle'; input.type = 'checkbox'; text.dataset.i18n = key; text.textContent = t(key);
       const sync = () => { input.checked = track.getSettings()[key] === 'manual'; };
       hardware.set(key, () => ({value: input.checked ? 'Locked' : 'Auto', change: () => input.click()}));
       sync(); label.append(input, text); $('#adjust').append(label);
       input.onchange = () => { pending.set(key, {next: input.checked ? 'manual' : 'continuous', mode: true, cap, onDone: () => input.isConnected && sync()}); flush(); };
     } else {
       const btn = document.createElement('button'), lbl = document.createElement('span'), val = document.createElement('span');
-      btn.className = 'paramBtn'; lbl.className = 'lbl'; lbl.textContent = title; val.className = 'val';
+      btn.className = 'paramBtn'; lbl.className = 'lbl'; lbl.dataset.i18n = key; lbl.textContent = t(key); val.className = 'val';
       btn.append(lbl, val); $('#paramRow').append(btn);
-      hardware.set(key, () => ({value: val.textContent, change: step => {
-        const cur = pending.get(key)?.next ?? track.getSettings()[key];
-        const unit = cap.step || (cap.max - cap.min) / 100;
-        const stride = Math.max(1, Math.round((cap.max - cap.min) / unit / 40));
-        const next = Math.min(cap.max, Math.max(cap.min, cur + step * unit * stride));
-        pending.set(key, {next, mode: false, cap, onDone: () => btn.isConnected && syncRange(item)});
+      const {min, max, step = 0} = cap, span = max - min, start = initial[key];
+      const apply = next => {
+        pending.set(key, {next, cap, onDone: () => btn.isConnected && syncRange(item)});
         flush();
-      }}));
-      const item = {key, cap, btn, val}; ranges.push(item); btn.onclick = () => selectRange(item);
+      };
+      hardware.set(key, () => {
+        const cur = track.getSettings()[key], unit = step || span / 100;
+        const change = d => apply(Math.min(max, Math.max(min, (pending.get(key)?.next ?? cur) +
+          d * unit * Math.max(1, Math.round(span / unit / 40)))));
+        const set = dir => {
+          if (dir === 'reset') return apply(start);
+          const offset = span * (dir / 10000);
+          apply(Math.min(max, min + (step ? Math.round(offset / step) * step : offset)));
+        };
+        return {value: val.textContent, change, pos: Math.round((cur - min) / span * 10000),
+          set: Number.isFinite(span) && [cur, start].every(v => Number.isFinite(v) && min <= v && v <= max) &&
+            Number.isFinite(step) && step >= 0 ? set : null};
+      });
+      const item = {key, cap, btn, val, apply}; ranges.push(item); btn.onclick = () => selectRange(item);
     }
   }
   let selected = ranges[0] || null;
@@ -611,8 +739,7 @@ function cameraTools(track) {
       $('#hudReadout').classList.add('show'); $('#panel').classList.add('scrubbing');
       clearTimeout(scrubHide);
       scrubHide = setTimeout(() => { $('#hudReadout').classList.remove('show'); $('#panel').classList.remove('scrubbing'); }, 450);
-      pending.set(item.key, {next, mode: false, cap: item.cap, onDone: () => item.btn.isConnected && syncRange(item)});
-      flush();
+      item.apply(next);
     };
   }
 }
@@ -629,7 +756,7 @@ async function startCamera() {
   if (!token || awaitingTrust || DirectSocket.broken || ws?.readyState !== 1) return;
   $('#start').hidden = true;
   if (!navigator.mediaDevices?.getUserMedia) {
-    status('This page needs a secure address. Open the full link from the QR code.', 'warn');
+    status(en('secure'), 'warn');
     return;
   }
   stopCamera();
@@ -648,12 +775,10 @@ async function startCamera() {
   } catch (e) {
     if (gen !== generation) return;
     const hints = {
-      NotAllowedError: /iPhone|iPad/.test(navigator.userAgent)
-        ? 'Open website settings in Safari, allow Camera and try again.'
-        : 'Open site permissions in your browser, allow Camera and try again.',
+      NotAllowedError: /iPhone|iPad/.test(navigator.userAgent) ? en('safari') : en('perm'),
       NotReadableError: BUSY,
     };
-    status(hints[e.name] || 'Could not turn the camera on: ' + e.message, 'warn');
+    status(hints[e.name] || en('camErr') + e.message, 'warn');
     $('#start').hidden = false;
     return;
   }
@@ -668,7 +793,7 @@ async function startCamera() {
     sendText(settings.height >= 900 ? 'res:1920x1080' : 'res:1280x720');
   }
   updateControls();
-  track.onended = () => { if (stream === s) { status('The camera was turned off.', 'warn'); $('#start').hidden = false; } };
+  track.onended = () => { if (stream === s) { status(en('camOff'), 'warn'); $('#start').hidden = false; } };
   if (track.getCapabilities?.().focusMode?.includes('continuous'))
     await track.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
   if (gen !== generation) return;
@@ -689,7 +814,7 @@ async function startCamera() {
   sendInfo();
   keepAwake();
   needKey = true;
-  if (ws?.readyState === 1) status('Live on your computer', 'ok');
+  if (ws?.readyState === 1) status(en('live'), 'ok');
   if ('MediaStreamTrackProcessor' in window) readFrames(track, gen);
   else videoFrames(gen);
 }
@@ -910,7 +1035,7 @@ async function syncMic() {
     await micCtx.resume().catch(() => {});
     if (micStream !== s) return;
     if (ws !== sock || ws?.readyState !== 1) { stopMic(); return; }
-    if (micCtx.state !== 'running') Status.aside('Tap “Mic on” to enable sound.');
+    if (micCtx.state !== 'running') Status.aside(en('micTap'));
   } catch (e) {
     if (ws !== sock || ws?.readyState !== 1 || (s && micStream && micStream !== s)) {
       s?.getTracks().forEach(t => t.stop());
@@ -919,8 +1044,7 @@ async function syncMic() {
     stopMic();
     micWanted = false; updateMic(); sendText('mic:0');
     try { localStorage.setItem('mic', '0'); } catch {}
-    Status.aside(e.name === 'NotAllowedError' ? 'Allow this page to use the microphone.'
-      : 'Could not turn the microphone on: ' + e.message);
+    Status.aside(e.name === 'NotAllowedError' ? en('micPerm') : en('micErr') + e.message);
   }
 }
 
@@ -977,11 +1101,11 @@ function onFast(state, error) {
   if (state !== 'on' && state !== 'starting') leavingFast = false;
   if (state === 'on' || state === 'starting') {
     stopCamera();
-    const what = $('#fastTitle').textContent;
+    const what = $('#fastTitle').dataset.key || 'USB camera';
     status(state === 'on' ? what + ' is live' : what + ' is starting…', state === 'on' ? 'ok' : '');
     return;
   }
-  if (error) status('USB camera unavailable: ' + error, 'warn');
+  if (error) status(en('usbErr') + error, 'warn');
   if (!stream || before === 'on' || before === 'starting') startCamera();
 }
 
@@ -1119,7 +1243,7 @@ class DirectSocket {
 function connect() {
   clearTimeout(retry);
   $('#takeover').hidden = true;
-  if (!token) { status('No pairing code. Scan the QR code on your computer.', 'warn'); return; }
+  if (!token) { status(en('noCode'), 'warn'); return; }
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams(location.hash.slice(1)), target = params.get('d');
   const parsedTarget = target ? DirectSocket.parseTarget(target) : null;
@@ -1136,9 +1260,10 @@ function connect() {
     pendingTrust = print;
     stopCamera();
     stopMic();
-    $('#trustText').textContent = `New computer (${parsedTarget.ip}). Fingerprint: ${DirectSocket.shortFingerprint(print)}. Only trust if you just scanned the QR code on your computer.`;
+    trustInfo = [parsedTarget.ip, DirectSocket.shortFingerprint(print)];
+    $('#trustText').textContent = fmt('trustText', ...trustInfo);
     $('#trust').hidden = false;
-    status('Confirm new computer', 'warn');
+    status(en('confirm'), 'warn');
     return;
   }
   const sock = ws = target ? new DirectSocket(target, print)
@@ -1150,7 +1275,8 @@ function connect() {
   sock.onopen = () => {
     if (ws !== sock) return;
     opened = true; needKey = true; sock.heard = performance.now();
-    if (stream) status('Live on your computer', 'ok');
+    if (stream) status(en('live'), 'ok');
+    updateControls();
     sendInfo();
     sendText('mic:' + (micWanted ? 1 : 0));
     sendAngle();
@@ -1182,7 +1308,7 @@ function connect() {
       for (const id of ['#takeover', '#dim', '#sheet']) $(id).hidden = true;
       syncBarButtons();
       updateControls();
-      status('Pairing was reset on the computer. Scan the new QR code there.', 'warn');
+      status(en('reset'), 'warn');
       return;
     }
     if (data.startsWith('usb:')) { usbReady = data === 'usb:1'; updateControls(); return; }
@@ -1216,13 +1342,13 @@ function connect() {
       $('#slow').hidden = true;
       showProfile();
       if (wasAuto) {
-        if (document.body.dataset.state === 'ok') Status.aside('Camera in use · keeping the current quality.');
+        if (document.body.dataset.state === 'ok') Status.aside(en('inUse'));
         return;
       }
-      const shown = $('#status').textContent;
+      const shown = $('#status').dataset.key;
       setTimeout(() => {
-        if (ws === sock && $('#status').textContent === shown)
-          status('Turn the camera off in your call or OBS first, then change the quality.', 'warn');
+        if (ws === sock && $('#status').dataset.key === shown)
+          status(en('turnOff'), 'warn');
       }, 1500);
       return;
     }
@@ -1232,18 +1358,17 @@ function connect() {
   sock.onclose = e => {
     if (ws !== sock) return;
     ws = null;
-    stopCamera(); stopMic(); setPaused(false);
+    stopCamera(); stopMic(); setPaused(false); $('#dim').hidden = true;
     fast = 'unknown';
     direct = null;
     updateControls();
     computerFps = 0;
     if (e.code === 4000) {
-      status('Another connection took over.', 'warn');
+      status(en('took'), 'warn');
       $('#takeover').hidden = false;
       return;
     }
-    status(opened ? 'Connection lost, reconnecting…'
-                  : 'Can\u2019t reach the computer. Check the same Wi-Fi or try USB. Retrying…', 'warn');
+    status(opened ? en('lost') : en('unreach'), 'warn');
     retry = setTimeout(connect, 1500);
   };
 }
@@ -1276,9 +1401,9 @@ $('#slow').onclick = () => profile(false, false);
 setInterval(() => {
   Watchdog.check(ws);
   const live = ws?.readyState === 1;
-  if (fast === 'on') $('#stats').textContent = live ? `computer: ${computerFps} fps` : '';
-  else $('#stats').textContent = live && stream
-    ? `${sentFrames} fps · ${(bytes * 8 / 1e6).toFixed(1)} Mb/s · computer: ${computerFps} fps` : '';
+  const st = fast === 'on' ? (live ? `computer: ${computerFps} fps` : '')
+    : live && stream ? `${sentFrames} fps · ${(bytes * 8 / 1e6).toFixed(1)} Mb/s · computer: ${computerFps} fps` : '';
+  setKey('#stats', st, st.replace('computer:', t('pc') + ':'));
   const monitor = live && !busy && document.body.dataset.state === 'ok' && !paused && !document.hidden && !$('#profiles').hidden && H === 1080 && computerFps > 0;
   if (!monitor) slowSeconds = 0;
   else if (computerFps < 18) slowSeconds++;
@@ -1289,13 +1414,13 @@ setInterval(() => {
 }, 1000);
 
 $('#start').onclick = startCamera;
-$('#takeover').onclick = () => { status('Connecting to the computer…'); connect(); };
+$('#takeover').onclick = () => { status(en('conn')); connect(); };
 $('#trust').onclick = () => {
   if (pendingTrust) DirectSocket.trust(pendingTrust);
-  pendingTrust = null;
+  pendingTrust = trustInfo = null;
   awaitingTrust = false;
   $('#trust').hidden = true;
-  status('Connecting to the computer…');
+  status(en('conn'));
   connect();
 };
 $('#m60').onclick = () => {
@@ -1310,7 +1435,7 @@ $('#m60').onclick = () => {
 $('#m30').onclick = () => {
   if (cableSixty && fast !== 'on' && fast !== 'starting') { cableSixty = false; updateControls(); startCamera(); return; }
   if (fast !== 'on' && fast !== 'starting') return;
-  status('Switching back to 30 fps…');
+  status(en('to30'));
   leavingFast = true;
   sendText('mode:30');
 };
@@ -1324,7 +1449,7 @@ function selectTab(name) {
     stream: ['#tabStream', '#paneStream'], lens: ['#tabLens', '#paneLens']};
   if (!map[name] || $(map[name][0]).hidden) name = 'stream';
   activeTab = name;
-  $('#sheetTitle').textContent = name === 'lens' ? 'Lens' : 'Settings';
+  $('#sheetTitle').textContent = t(name === 'lens' ? 'lens' : 'settings');
   for (const [k, [tab, pane]] of Object.entries(map)) {
     $(tab).setAttribute('aria-selected', k === name);
     $(pane).hidden = k !== name;
@@ -1366,7 +1491,7 @@ class Forget {
     direct = null;
     leavingFast = false;
     awaitingTrust = false;
-    pendingTrust = null;
+    pendingTrust = trustInfo = null;
     for (const id of ['#trust', '#start', '#forget']) $(id).hidden = true;
     updateControls();
     Forget.clearAddress();
@@ -1385,7 +1510,7 @@ class Forget {
 }
 $('#forget').hidden = !token;
 $('#forget').onclick = () => {
-  if (confirm('Forget this computer? To connect again, scan its QR code.')) Forget.computer();
+  if (confirm(t('forgetQ'))) Forget.computer();
 };
 $('#done').onclick = closeSheet;
 $('#lensBtn').onclick = () => openSheet('lens');
@@ -1432,8 +1557,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-updateControls();
-updateMic();
+applyLang(langPref);
 connect();
 </script>
 </html>

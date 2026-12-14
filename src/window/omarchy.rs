@@ -112,7 +112,7 @@ impl Omarchy {
             background,
             foreground,
             accent,
-            accent_text: super::INK,
+            accent_text: Self::accent_text(accent),
             soft: foreground,
             secondary: foreground,
             dot: (background, 0.23),
@@ -122,6 +122,35 @@ impl Omarchy {
             sidebar: color("dark_background").unwrap_or(background),
             panel_text: TextColors::themed(foreground),
         })
+    }
+
+    /// The label and icons on an accent-filled button: the brand ink or white, whichever reads
+    /// better on this theme's accent, because an accent can be as light as Akuku yellow or as dark
+    /// as a deep blue. The theme's own two colors are not enough here, since a pair that suits text
+    /// on the background can still leave an accent in the middle of both.
+    fn accent_text(accent: u32) -> u32 {
+        if Self::contrast(accent, super::WHITE) >= Self::contrast(accent, super::INK) {
+            super::WHITE
+        } else {
+            super::INK
+        }
+    }
+
+    /// The WCAG contrast ratio of two `0xrrggbb` colors, from 1 to 21.
+    fn contrast(a: u32, b: u32) -> f32 {
+        let luminance = |color: u32| {
+            let channel = |shift: u32| {
+                let value = ((color >> shift) & 0xff) as f32 / 255.0;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 }
 

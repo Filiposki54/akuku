@@ -120,6 +120,48 @@ await check('desktop-controls', async () => {
   return [initial.includes('rotate=0°') && rotated.includes('rotate=90°') && restored.includes('rotate=0°'),
     'phone reports rotation before and after desktop adjustments'];
 });
+await check('desktop-sliders', async () => {
+  await main.computerSays('controls?');
+  // Chromium's fake camera lacks some ranges. Supply only the track boundary,
+  // then drive the page's message handler, constraint queue and readback.
+  const problem = await main.tab.eval(`(async () => {
+    const settings = {zoom:2, exposureCompensation:0.5, brightness:12, focusMode:'continuous'};
+    const caps = {zoom:{min:1,max:5,step:0.25}, exposureCompensation:{min:-2,max:2,step:0.5},
+      brightness:{min:-20,max:20,step:1}, focusMode:['continuous','manual']};
+    const track = {getCapabilities:() => caps, getSettings:() => ({...settings}),
+      applyConstraints:async c => Object.assign(settings, c.advanced[0])};
+    const adjust = async (key, dir) => {
+      await ws.onmessage({data:'adjust:' + key + ':' + dir});
+      await Promise.resolve();
+    };
+    try {
+      cameraTools(track);
+      desktopControls();
+      if (new TextEncoder().encode(lastControls).length > 512) return 'controls too long';
+      for (const [key, pos, value] of [['zoom',2500,4], ['exposureCompensation',6250,1], ['brightness',8000,10]]) {
+        const start = settings[key];
+        if (!lastControls.includes('@' + key + '=' + pos)) return key + ' position';
+        await adjust(key, '7400');
+        if (settings[key] !== value) return key + ' step';
+        await adjust(key, 'reset');
+        if (settings[key] !== start || !lastControls.includes('@' + key + '=' + pos)) return key + ' reset';
+      }
+      await adjust('zoom', '10001');
+      await adjust('focusMode', '5000');
+      if (settings.zoom !== 2 || settings.focusMode !== 'continuous') return 'invalid adjustment';
+      await adjust('zoom', '+');
+      if (settings.zoom !== 2.25) return 'legacy step';
+      caps.zoom.max = caps.zoom.min;
+      cameraTools(track);
+      desktopControls();
+      return lastControls.includes('zoom=') ? 'fixed range' : '';
+    } finally {
+      cameraTools(stream.getVideoTracks()[0]);
+      desktopControls();
+    }
+  })()`);
+  return [!problem, problem || 'three stepped ranges, initial values restored and legacy buttons work'];
+});
 await check('framing', async () => {
   await main.click('#settingsBtn');
   await main.click('#thirds');
@@ -313,19 +355,65 @@ await check('no-token', async () => {
 
 // --- the computer goes away and comes back
 await check('stale-live', async () => {
+  // Offline must not look connected: an offline mic tap used to store mic=1 and start the fake
+  // microphone after reconnect, and a dim screen used to hide the connection message.
+  await main.click('#settingsBtn');
+  await main.click('#dimBtn');
+  const dimmed = await main.shown('#dim');
   akuku('stop');
   const t0 = Date.now();
-  // Filip's phone kept "Live on your computer" and "computer: N fps" for 5-10 s after Akuku died.
   const s = await main.until((x) => x.status && x.status !== 'Live on your computer' && !/computer:/.test(x.stats), 10_000, 100);
   const ms = Date.now() - t0;
+  const off = await main.tab.eval(`({
+    dim: !document.querySelector('#dim').hidden,
+    stats: getComputedStyle(document.querySelector('#stats')).display !== 'none',
+    lens: getComputedStyle(document.querySelector('#lensChip')).display !== 'none',
+    controls: ['mic','lensBtn','pause','dimBtn','r720','r1080','m30','m60','r2160']
+      .filter(id => document.querySelector('#' + id)).every(id => document.querySelector('#' + id).disabled),
+    settings: document.querySelector('#settingsBtn').disabled,
+  })`);
+  const before = await main.tab.eval(`({stored: localStorage.getItem('mic'),
+    pressed: document.querySelector('#mic').getAttribute('aria-pressed')})`);
+  await main.click('#mic');
+  await main.click('#dimBtn');
+  const tapped = await main.tab.eval(`({stored: localStorage.getItem('mic'),
+    pressed: document.querySelector('#mic').getAttribute('aria-pressed'), dim: !document.querySelector('#dim').hidden})`);
+  // The sheet was open when the session dropped: it stays usable for language, Forget and history,
+  // but the camera choices in it must not look available.
+  const hasLensTab = await main.tab.eval(`!!document.querySelector('#tabLens')`);
+  if (hasLensTab) await main.click('#tabLens');
+  const sheet = await main.tab.eval(`({open: !document.querySelector('#sheet').hidden,
+    forget: document.querySelector('#forget')?.disabled ?? false,
+    lang: document.querySelector('#langSeg button')?.disabled ?? false,
+    lenses: [...(document.querySelector('#lens')?.children ?? [])].every(b => b.disabled)})`);
+  await main.click('#done');
   await snap(main, 'lost');
-  return [ms <= 4_500 && s.status !== 'Live on your computer' && !s.track,
-    `left the live state after ${ms} ms (limit 4500): "${s.status}" ${s.stats}, camera off: ${!s.track}`];
+  const ok = ms <= 4_500 && s.status !== 'Live on your computer' && !s.track && dimmed && !off.dim
+    && !off.stats && !off.lens && off.controls && !off.settings && before.stored === tapped.stored
+    && before.pressed === tapped.pressed && !tapped.dim && sheet.open && !sheet.forget && !sheet.lang && sheet.lenses;
+  return [ok, `left live after ${ms} ms: "${s.status}", camera off: ${!s.track}, dim before: ${dimmed}, `
+    + `dim/stats/lens hidden: ${!off.dim}/${!off.stats}/${!off.lens}, controls disabled: ${off.controls}, `
+    + `settings/local options kept: ${!off.settings}/${!sheet.forget}/${!sheet.lang}, lens choices disabled: ${sheet.lenses}, `
+    + `offline mic tap kept "${tapped.stored}" (was "${before.stored}"), dim reopened: ${tapped.dim}`];
 });
 await check('reconnect', async () => {
   akuku('start');
   const s = await main.until((x) => x.live, 25_000);
-  return [s.live, s.live ? `the same page is live again, computer ${s.fps} fps` : `not live: "${s.status}"`];
+  const back = await main.tab.eval(`({
+    controls: ['mic','lensBtn','pause','dimBtn','r720','r1080','m30'].every(id => !document.querySelector('#' + id).disabled),
+    mic: document.querySelector('#mic').getAttribute('aria-pressed'),
+    stored: localStorage.getItem('mic'),
+  })`);
+  // An offline tap must not have turned the microphone on: micWanted true used to open the fake mic.
+  let capture = await main.tab.eval(`({wanted: micWanted, stream: !!micStream})`);
+  const end = Date.now() + 6_000;
+  while (capture.wanted && !capture.stream && Date.now() < end) {
+    await sleep(200);
+    capture = await main.tab.eval(`({wanted: micWanted, stream: !!micStream})`);
+  }
+  return [s.live && back.controls && back.mic === 'false' && back.stored !== '1' && !capture.stream,
+    s.live ? `the same page is live again, computer ${s.fps} fps; controls restored: ${back.controls}, `
+      + `mic stayed off (stored "${back.stored}"), microphone capturing: ${capture.stream}` : `not live: "${s.status}"`];
 });
 
 // The page opens while Akuku is not running: it says so, and connects once Akuku starts.

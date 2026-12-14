@@ -175,6 +175,10 @@ translated-page ;; notranslate ;; @a26945d
 stats-over-pills ;; layout/live ;; @068a312
 button-too-wide ;; +takeover layout/trust ;; </style> ==> #trust{min-width:420px}</style>
 stale-live ;; stale-live ;; @a9e202b
+offline-controls ;; stale-live ;; const online = ws?.readyState === 1; ==> const online = true;
+offline-dim ;; stale-live ;; stopCamera(); stopMic(); setPaused(false); $('#dim').hidden = true; ==> stopCamera(); stopMic(); setPaused(false);
+offline-chips ;; stale-live ;; .pill{display:flex}.pill,.chip{ ==> .pill,.chip{display:flex;
+offline-mic ;; stale-live ;; for (const id of ['mic', 'lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online; ==> for (const id of ['lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online;
 no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 1500); ==> retry = 0;
 no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
 broken-link-silent ;; broken-link ;; status('This link is broken. Scan the QR code on your computer again.', 'warn'); ==> status('Connecting…');
@@ -182,6 +186,7 @@ no-token-silent ;; no-token ;; if (!token) { ==> if (false) {
 dead-1080p ;; quality ;; $('#r1080').onclick = () => profile(false, true); ==> $('#r1080').onclick = () => {};
 dead-lens ;; lens-switch ;; if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id); ==> ;
 dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
+slider-reset ;; desktop-sliders ;; return apply(start); ==> return apply(min);
 no-adjust ;; desktop-controls ;; return desktopControls(data); ==> return;
 no-controls ;; cargo:controls_follow_active_phone ;; src/server.rs: out.extend(shared.take_commands(self.id)); ==> let _ = shared.take_commands(self.id);
 no-grid ;; framing ;; grid.hidden = !$('#thirds').checked ==> grid.hidden = true
@@ -189,7 +194,7 @@ dead-auto ;; profiles ;; $('#auto').onclick = () => profile(true, true); ==> $('
 dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};
 dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==> $('#o90').onclick = () => {};
 before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7
-mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.state === 'ok') $('#sub').textContent = text; ==> if (false) $('#sub').textContent = text;
+mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.state === 'ok') setKey('#sub', text); ==> if (false) setKey('#sub', text);
 jpeg-forever ;; contract/h264-after-restart ;; @c26016a
 forget-keeps-trust ;; forget ;; if (print) DirectSocket.untrust(print); ==> ;
 forget-keeps-code ;; forget ;; Forget.clearAddress(); ==> ;
@@ -199,7 +204,10 @@ qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:
 windows-theme-ignored ;; cargo:windows_theme_restores_overrides_and_falls_back_to_system ;; src/window/windows_theme.rs: choice.id == id ==> choice.id != id
 theme-pin-ignored ;; cargo:follows_changes_and_keeps_a_local_override ;; src/window/omarchy.rs: choice.strip_prefix("theme:") ==> choice.strip_prefix("ignored:")
 mini-ignored ;; cargo:preview_shortcuts_leave_other_keys_alone ;; src/window.rs: c.eq_ignore_ascii_case("m") ==> c.eq_ignore_ascii_case("x")
-f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => true, ==> Key::Named(NamedKey::F11) => false,
+mini-ignores-size ;; cargo:mini_mode_tracks_actual_window_size_and_async_resizes ;; src/window.rs: if Self::accepted(before, actual, scale) { ==> if true {
+f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => Some(!fullscreen), ==> Key::Named(NamedKey::F11) => None,
+mods-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: if Self::plain_letter(mods) && c.eq_ignore_ascii_case("f") ==> if c.eq_ignore_ascii_case("f")
+escape-enters ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::Escape) if fullscreen => Some(false), ==> Key::Named(NamedKey::Escape) => Some(!fullscreen),
 no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
 usb-60fps-flag ;; cargo:direct_updates_native_60fps ;; src/server.rs: (d.high_speed || d.fps >= 60) as u8 ==> d.high_speed as u8
 takeover-session ;; cargo:replaced_session_becomes_inactive ;; src/server.rs: !self.shared.is_active(self.id) ==> { let _ = self.id; false }
