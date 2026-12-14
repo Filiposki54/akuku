@@ -410,9 +410,9 @@ const tr=text=>{
     if(text===e||(e.endsWith('.')&&text.startsWith(e)))return r[li]||text;
     if(e.endsWith(': ')&&text.startsWith(e))return(r[li]||e)+text.slice(e.length);
   }
-  if(text.startsWith('USB camera: '))return t('fastTitle')+': '+text.slice(12).split(' · ').map((p,i)=>i?p:trLens(p)).join(' · ');
   if(text.endsWith(' is live'))return fmt('fLive',tr(text.slice(0,-8)));
   if(text.endsWith(' is starting…'))return fmt('fStart',tr(text.slice(0,-13)));
+  if(text.startsWith('USB camera: '))return t('fastTitle')+': '+text.slice(12).split(' · ').map((p,i)=>i?p:trLens(p)).join(' · ');
   return text;
 };
 function applyLang(choice){
