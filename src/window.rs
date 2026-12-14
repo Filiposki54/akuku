@@ -270,6 +270,8 @@ enum MiniState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Mini {
     state: MiniState,
+    // A compositor may restore the compact size when it leaves fullscreen.
+    after_fullscreen: Option<PhysicalSize<u32>>,
 }
 
 impl Mini {
@@ -279,6 +281,7 @@ impl Mini {
     fn new() -> Self {
         Self {
             state: MiniState::Off,
+            after_fullscreen: None,
         }
     }
 
@@ -354,7 +357,10 @@ impl Mini {
         self.expire_pending(now);
         if fullscreen {
             return match std::mem::replace(&mut self.state, MiniState::Off) {
-                MiniState::Active { .. } => Some(WindowLevel::Normal),
+                MiniState::Active { restore } => {
+                    self.after_fullscreen = Some(restore);
+                    Some(WindowLevel::Normal)
+                }
                 MiniState::Pending { .. } | MiniState::Off => None,
             };
         }
@@ -398,7 +404,7 @@ impl Mini {
     fn take_restore_for_close(&mut self) -> Option<PhysicalSize<u32>> {
         match std::mem::replace(&mut self.state, MiniState::Off) {
             MiniState::Active { restore } => Some(restore),
-            MiniState::Pending { .. } | MiniState::Off => None,
+            MiniState::Pending { .. } | MiniState::Off => self.after_fullscreen.take(),
         }
     }
 }
@@ -2645,12 +2651,18 @@ impl App {
         let Some((window, _)) = &self.window else {
             return;
         };
-        if let Some(level) = self.mini.on_resize(
-            window.inner_size(),
-            window.scale_factor(),
-            window.fullscreen().is_some(),
-            Instant::now(),
-        ) {
+        let size = window.inner_size();
+        let scale = window.scale_factor();
+        let fullscreen = window.fullscreen().is_some();
+        if !fullscreen
+            && size.width > 0
+            && size.height > 0
+            && let Some(normal) = self.mini.after_fullscreen.take()
+            && !Shell::shows_live_chrome(size, scale)
+        {
+            let _ = window.request_inner_size(normal);
+        }
+        if let Some(level) = self.mini.on_resize(size, scale, fullscreen, Instant::now()) {
             window.set_window_level(level);
         }
     }
@@ -3769,9 +3781,6 @@ impl ApplicationHandler<UserEvent> for App {
                     .as_ref()
                     .is_some_and(|(w, _)| w.fullscreen().is_some());
                 let toggle = Self::fullscreen_toggle(&logical_key, mods, fullscreen);
-                if toggle == Some(true) {
-                    self.exit_mini();
-                }
                 self.refresh();
                 if let (Some(enter), Some((window, _))) = (toggle, &self.window) {
                     window.set_fullscreen(if enter {
@@ -3983,6 +3992,8 @@ mod tests {
             Some(WindowLevel::Normal)
         );
         assert!(!app.mini.is_active());
+
+        assert_eq!(app.mini.after_fullscreen.take(), Some(normal));
 
         // HiDPI / fractional scaling keeps logical thresholds consistent.
         let hidpi_tiled = PhysicalSize::new(1425, 1560);
