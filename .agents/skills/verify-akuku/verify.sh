@@ -293,6 +293,9 @@ name-tag-smallest-face ;; cargo:sign_goes_over_the_largest_face_and_holds_throug
 name-tag-no-dead-zone ;; cargo:sign_holds_still_in_the_dead_zone_follows_a_move_and_fades ;; src/nametag.rs: if (aim.x - target.x).abs() > DEAD_ZONE * 0.6 { ==> if (aim.x - target.x).abs() > 0.0 {
 name-tag-on-the-face ;; cargo:sign_stays_above_the_face_through_the_crop ;; src/nametag.rs: let y = top - gap.min(room - h) - h; ==> let y = top - h / 2.0;
 name-tag-no-vcam ;; cargo:sign_is_drawn_into_the_virtual_camera ;; src/nametag.rs: blend(&mut mp[0], p0[0], a0); ==> let _ = a0;
+name-tag-font-no-hook ;; cargo:pixel_font_has_every_polish_letter_and_digit ;; src/nametag.rs: 'Ą' => ('A', Some(Mark::Hook)), ==> 'Ą' => ('Ą', Some(Mark::Hook)),
+name-tag-sprite-unscaled ;; cargo:sign_fits_the_nick_and_scales_by_whole_cells ;; src/nametag.rs: let (w, h) = (cw * unit, ch * unit); ==> let (w, h) = (cw * unit, ch * 2);
+name-tag-old-picture ;; cargo:sign_forgets_the_face_when_the_picture_changes ;; src/nametag.rs: if src != self.src { ==> if false && src != self.src {
 LIST
 )
 

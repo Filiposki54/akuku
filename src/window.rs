@@ -3678,7 +3678,16 @@ impl App {
             return;
         };
         match &event.logical_key {
-            Key::Named(NamedKey::Enter) => self.finish_nick(true),
+            Key::Named(NamedKey::Enter) => {
+                // A first nick confirmed with Enter also switches the sign on: typing it is
+                // asking for it.
+                let first = self.shared.name_tag().nick.is_empty();
+                self.finish_nick(true);
+                let tag = self.shared.name_tag();
+                if first && !tag.nick.is_empty() {
+                    self.shared.set_name_tag(NameTag::new(true, &tag.nick));
+                }
+            }
             Key::Named(NamedKey::Escape) => self.finish_nick(false),
             Key::Named(NamedKey::Backspace) => {
                 typed.pop();
@@ -3688,7 +3697,7 @@ impl App {
                     && !self.modifiers.control_key()
                     && !self.modifiers.super_key()
                 {
-                    typed.extend(text.chars().filter(|c| !c.is_control()));
+                    typed.extend(text.chars().filter(|&c| NameTag::takes(c)));
                     *typed = typed.chars().take(crate::nametag::MAX_NICK).collect();
                 }
             }
@@ -3699,13 +3708,12 @@ impl App {
         self.panel_open && self.tab == CameraTab::Tag && self.camera_visible
     }
 
-    /// Ends typing. The first nick also switches the sign on: typing it is asking for it.
+    /// Ends typing, keeping the nick or not. The switch stays as it was.
     fn finish_nick(&mut self, keep: bool) {
         if let Some(typed) = self.nick_edit.take()
             && keep
         {
-            let now = self.shared.name_tag();
-            let on = now.on || now.nick.is_empty();
+            let on = self.shared.name_tag().on;
             self.shared.set_name_tag(NameTag::new(on, &typed));
         }
     }
@@ -4084,6 +4092,11 @@ impl ApplicationHandler<UserEvent> for App {
             } => match state {
                 ElementState::Pressed => {
                     self.camera_pressed = self.camera_hit();
+                    // A click beside the nick field keeps what was typed and lets go of the keys.
+                    if self.camera_pressed.is_none() && self.nick_edit.is_some() {
+                        self.finish_nick(true);
+                        self.refresh();
+                    }
                     if self.slider_drag().is_some() {
                         self.refresh();
                     }
@@ -4097,8 +4110,6 @@ impl ApplicationHandler<UserEvent> for App {
                         .take()
                         .filter(|a| drag.is_some() || Some(a) == self.camera_hit().as_ref())
                     {
-                        // Read before the nick is kept: keeping a first nick switches the sign on.
-                        let was_on = self.shared.name_tag().on;
                         if action != CameraAction::TagEdit {
                             self.finish_nick(true);
                         }
@@ -4109,8 +4120,8 @@ impl ApplicationHandler<UserEvent> for App {
                                 }
                             }
                             CameraAction::TagOnOff => {
-                                let nick = self.shared.name_tag().nick;
-                                self.shared.set_name_tag(NameTag::new(!was_on, &nick));
+                                let tag = self.shared.name_tag();
+                                self.shared.set_name_tag(NameTag::new(!tag.on, &tag.nick));
                             }
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
                             CameraAction::Close => self.panel_open = false,

@@ -215,6 +215,10 @@ impl Framing {
     pub fn restart(&mut self) {
         self.key = (0, 0, 0, 0);
         self.faces = None;
+        // A find from the last phone's picture is not for the next one.
+        if let Some(finder) = &self.finder {
+            finder.take();
+        }
     }
 
     /// The faces the finder last saw, while it runs.

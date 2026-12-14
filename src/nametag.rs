@@ -28,9 +28,15 @@ pub struct NameTag {
 }
 
 impl NameTag {
-    /// The nick as kept: no control characters, no spaces around it, at most `MAX_NICK` long.
+    /// Whether the sign can show this character; the nick field takes no other.
+    pub fn takes(c: char) -> bool {
+        c == ' ' || PixelFont::glyph(c).is_some()
+    }
+
+    /// The nick as kept: only characters the sign shows, no spaces around them, at most
+    /// `MAX_NICK` long.
     pub fn new(on: bool, nick: &str) -> NameTag {
-        let nick: String = nick.chars().filter(|c| !c.is_control()).collect();
+        let nick: String = nick.chars().filter(|&c| Self::takes(c)).collect();
         NameTag {
             on,
             nick: nick.trim().chars().take(MAX_NICK).collect(),
@@ -73,7 +79,7 @@ impl Spot {
 }
 
 /// Where the picture lies in an output buffer: the whole picture, which reaches past the buffer
-/// when auto-framing zooms in, and the part of the buffer it covers.
+/// when auto-framing zooms in, and the part of the buffer the renderer drew it into.
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
     picture: Rect,
@@ -81,31 +87,28 @@ pub struct Placement {
 }
 
 impl Placement {
-    /// A picture of `src` pixels shown through `view`, auto-framing's crop or else the whole
-    /// picture, in a buffer of `out` pixels.
-    pub fn new(view: Option<Rect>, src: (u32, u32), out: (u32, u32)) -> Placement {
-        let (sw, sh) = (src.0 as f32, src.1 as f32);
-        let (dw, dh) = (out.0 as f32, out.1 as f32);
-        let view = view.unwrap_or_else(|| Rect::full((sw, sh), dw / dh.max(1.0)));
-        let k = dw / view.w;
-        let picture = Rect {
-            x: -view.x * k,
-            y: -view.y * k,
-            w: sw * k,
-            h: sh * k,
-        };
-        let (x0, y0) = (picture.x.max(0.0), picture.y.max(0.0));
-        let (x1, y1) = (
-            (picture.x + picture.w).min(dw),
-            (picture.y + picture.h).min(dh),
-        );
+    /// The `part` (x, y, w, h) of a picture of `src` pixels that the renderer drew into `place`
+    /// (x, y, w, h) of the output.
+    pub fn new(
+        part: (usize, usize, usize, usize),
+        place: (usize, usize, usize, usize),
+        src: (u32, u32),
+    ) -> Placement {
+        let (x, y, w, h) = part;
+        let (ox, oy, tw, th) = place;
+        let (kx, ky) = (tw as f32 / w.max(1) as f32, th as f32 / h.max(1) as f32);
         Placement {
-            picture,
+            picture: Rect {
+                x: ox as f32 - x as f32 * kx,
+                y: oy as f32 - y as f32 * ky,
+                w: src.0 as f32 * kx,
+                h: src.1 as f32 * ky,
+            },
             clip: Rect {
-                x: x0,
-                y: y0,
-                w: (x1 - x0).max(0.0),
-                h: (y1 - y0).max(0.0),
+                x: ox as f32,
+                y: oy as f32,
+                w: tw as f32,
+                h: th as f32,
             },
         }
     }
@@ -226,6 +229,13 @@ impl PixelFont {
             'ó' => ('o', Some(Mark::Acute)),
             'ś' => ('s', Some(Mark::Acute)),
             'ź' => ('z', Some(Mark::Acute)),
+            'Á' => ('A', Some(Mark::Acute)),
+            'É' => ('E', Some(Mark::Acute)),
+            'Í' => ('I', Some(Mark::Acute)),
+            'Ú' => ('U', Some(Mark::Acute)),
+            'á' => ('a', Some(Mark::Acute)),
+            'é' => ('e', Some(Mark::Acute)),
+            'ú' => ('u', Some(Mark::Acute)),
             'Ż' => ('Z', Some(Mark::Dot)),
             'ż' => ('z', Some(Mark::Dot)),
             _ => (c, None),
@@ -377,6 +387,8 @@ impl Sprite {
 #[derive(Default)]
 pub struct Overlay {
     nick: String,
+    /// The size of the picture the positions are for.
+    src: (u32, u32),
     /// The last face found and when, so a missed find does not blink the sign.
     last: Option<(Spot, Instant)>,
     /// Where the sign is aimed; it only moves when the face moves more than the dead zone.
@@ -407,6 +419,11 @@ impl Overlay {
             }
             self.nick.clone_from(&tag.nick);
         }
+        if src != self.src {
+            // Another phone, lens or turn: what was seen is not in this picture.
+            self.restart();
+            self.src = src;
+        }
         if let Some(faces) = faces.filter(|f| f.src == src)
             && self.last.is_none_or(|(_, at)| faces.at > at)
             && let Some(face) = faces
@@ -421,6 +438,14 @@ impl Overlay {
             .filter(|(_, at)| now.duration_since(*at) <= HOLD)
             .map(|(spot, _)| spot);
         self.follow(now, seen);
+    }
+
+    /// Forgets the face, as for a new phone; the sign appears again where the next face is.
+    pub fn restart(&mut self) {
+        self.last = None;
+        self.aim = None;
+        self.pos = None;
+        self.alpha = 0.0;
     }
 
     fn follow(&mut self, now: Instant, seen: Option<Spot>) {
@@ -495,7 +520,10 @@ impl Overlay {
         };
         let (p, clip) = (at.picture, at.clip);
         let (cx, size) = (p.x + pos.x * p.w, pos.size * p.h);
-        let top = p.y + pos.y * p.h - size / 2.0;
+        // The eased sign may lag a head moving up: its bottom also stays above where the face
+        // was last found.
+        let top_of = |s: Spot| p.y + s.y * p.h - s.size * p.h / 2.0;
+        let top = top_of(pos).min(self.aim.map_or(f32::MAX, top_of));
         // The gap leaves the hair free; the least of it still keeps the sign off the forehead.
         let (gap, least) = (size * 0.55, size * 0.1);
         let room = top - clip.y;
@@ -520,7 +548,7 @@ impl Overlay {
         }
         let s = self.sprite.as_ref()?;
         let (w, h) = (s.w as f32, s.h as f32);
-        let x = (cx - w / 2.0).clamp(clip.x, clip.x + clip.w - w);
+        let x = (cx - w / 2.0).clamp(clip.x, clip.x + (clip.w - w).max(0.0));
         let y = top - gap.min(room - h) - h;
         Some((x.round().max(0.0) as usize, y.round().max(0.0) as usize))
     }
@@ -602,8 +630,8 @@ mod tests {
 
     #[test]
     fn name_tag_keeps_a_clean_nick_and_reads_back() {
-        let tag = NameTag::new(true, "  Mi\u{7}kołaj  ");
-        assert_eq!(tag.nick, "Mikołaj");
+        let tag = NameTag::new(true, "  Mi\u{7}kołaj✨ ");
+        assert_eq!(tag.nick, "Mikołaj", "only what the sign can show");
         assert_eq!(NameTag::parse(&tag.encode()), tag);
         let off = NameTag::new(false, "Ala");
         assert_eq!(NameTag::parse(&off.encode()), off);
@@ -614,8 +642,9 @@ mod tests {
 
     #[test]
     fn pixel_font_has_every_polish_letter_and_digit() {
-        for c in "AĄBCĆDEĘFGHIJKLŁMNŃOÓPQRSŚTUVWXYZŹŻaąbcćdeęfghijklłmnńoóprsśtuvwxyzźż0123456789"
-            .chars()
+        for c in
+            "AĄBCĆDEĘFGHIJKLŁMNŃOÓPQRSŚTUVWXYZŹŻaąbcćdeęfghijklłmnńoóprsśtuvwxyzźż0123456789ÁÉÍÚáéú"
+                .chars()
         {
             assert!(PixelFont::glyph(c).is_some(), "no glyph for {c}");
         }
@@ -714,7 +743,7 @@ mod tests {
 
     #[test]
     fn sign_stays_above_the_face_through_the_crop() {
-        let whole = Placement::new(None, SRC, SRC);
+        let whole = Placement::new((0, 0, 1920, 1080), (0, 0, 1920, 1080), SRC);
         // Room above the head: a full-size sign (8 px cells at 1080p), centred, wholly above the
         // face, whose top edge is at y 432.
         let mut o = showing(spot(0.5, 0.5, 0.2));
@@ -725,13 +754,7 @@ mod tests {
         assert!((x + s.w / 2).abs_diff(960) <= 1);
         // Auto-framing zooms in twice on the middle: the same face is twice as big in the output,
         // its top edge at y 324; the sign stays above it, off the forehead, and keeps its size.
-        let crop = Rect {
-            x: 480.0,
-            y: 270.0,
-            w: 960.0,
-            h: 540.0,
-        };
-        let zoomed = Placement::new(Some(crop), SRC, SRC);
+        let zoomed = Placement::new((480, 270, 960, 540), (0, 0, 1920, 1080), SRC);
         let (x, y) = o.corner(1080, &zoomed).unwrap();
         let s = o.sprite.as_ref().unwrap();
         assert_eq!(s.key.1, 8);
@@ -739,6 +762,15 @@ mod tests {
         assert!((x + s.w / 2).abs_diff(960) <= 1);
         // A face the crop leaves out gets no sign.
         assert_eq!(showing(spot(0.1, 0.5, 0.1)).corner(1080, &zoomed), None);
+        // A head moving up faster than the sign eases: the sign still clears where the face
+        // was last found (top edge at y 216), not only where the eased sign thinks it is.
+        let mut o = showing(spot(0.5, 0.5, 0.2));
+        o.aim = Some(spot(0.5, 0.3, 0.2));
+        let (_, y) = o.corner(1080, &whole).unwrap();
+        assert!(
+            y + o.sprite.as_ref().unwrap().h <= 216,
+            "over the moved face, y {y}"
+        );
         // Little room above the head: a smaller sign, still off the face (top edge at y 108).
         let mut o = showing(spot(0.5, 0.4, 0.6));
         let (_, y) = o.corner(1080, &whole).unwrap();
@@ -750,6 +782,47 @@ mod tests {
         );
         // A close-up with no room at all: no sign rather than one on the face.
         assert_eq!(showing(spot(0.5, 0.35, 0.6)).corner(1080, &whole), None);
+        // A portrait phone pillarboxed in a landscape output, with a nick that fills its width:
+        // the sign fits the picture and nothing panics.
+        let portrait = Placement::new((0, 0, 480, 640), (370, 0, 540, 720), (480, 640));
+        let mut o = Overlay {
+            nick: "AAAAAAAAAAAAAAAAk".into(),
+            ..showing(spot(0.5, 0.6, 0.3))
+        };
+        let (x, _) = o.corner(720, &portrait).unwrap();
+        let s = o.sprite.as_ref().unwrap();
+        assert!(
+            x >= 370 && x + s.w <= 910,
+            "inside the picture, x {x} w {}",
+            s.w
+        );
+    }
+
+    #[test]
+    fn sign_forgets_the_face_when_the_picture_changes() {
+        let tag = NameTag::new(true, "Ala");
+        let mut o = Overlay::default();
+        let now = Instant::now();
+        let faces = Faces {
+            found: vec![Rect {
+                x: 800.0,
+                y: 400.0,
+                w: 200.0,
+                h: 200.0,
+            }],
+            src: SRC,
+            at: now,
+        };
+        o.step(&tag, Some(&faces), SRC, now);
+        assert!(o.pos.is_some());
+        // The phone turned: the old face is not drawn on the new picture, even within the hold.
+        o.step(
+            &tag,
+            Some(&faces),
+            (1080, 1920),
+            now + Duration::from_millis(33),
+        );
+        assert_eq!((o.pos, o.alpha), (None, 0.0));
     }
 
     #[test]
@@ -757,19 +830,24 @@ mod tests {
         let (w, h) = (320usize, 180usize);
         let grey = [128u8, 128, 128, 128];
         let mut yuyv: Vec<u8> = grey.repeat(w * h / 2);
-        let at = Placement::new(None, (w as u32, h as u32), (w as u32, h as u32));
+        let at = Placement::new((0, 0, w, h), (0, 0, w, h), (w as u32, h as u32));
         let mut o = showing(spot(0.5, 0.6, 0.3));
         o.draw_yuyv(&mut yuyv, w, h, &at);
         let (x0, y0) = o.corner(h, &at).unwrap();
+        let x0 = x0 & !1;
         let s = o.sprite.as_ref().unwrap();
         let luma = |x: usize, y: usize| yuyv[(y * w + x) * 2];
-        // The box darkens the picture, the letters are white, and nothing outside is touched.
-        let inside: Vec<u8> = (0..s.h)
-            .flat_map(|y| (0..s.w).map(move |x| (x0 + x, y0 + y)))
-            .map(|(x, y)| luma(x, y))
-            .collect();
-        assert!(inside.iter().any(|&v| v < 100), "no dark box");
-        assert!(inside.iter().any(|&v| v > 220), "no white letters");
+        // Every pixel of the sign, in both halves of each YUYV pair: the letters white, the box
+        // darker than the picture. Nothing outside it is touched.
+        for y in 0..s.h {
+            for x in 0..s.w {
+                let (v, letter) = (luma(x0 + x, y0 + y), s.argb[y * s.w + x] >> 24 == 255);
+                assert!(
+                    if letter { v > 220 } else { v < 100 },
+                    "pixel {x},{y} of the sign: luma {v}, letter {letter}"
+                );
+            }
+        }
         assert_eq!(luma(x0.saturating_sub(4), y0 + s.h + 2), 128);
         assert_eq!(luma(w - 1, h - 1), 128);
     }

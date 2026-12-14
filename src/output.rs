@@ -496,6 +496,8 @@ struct Renderer {
     cropped: Option<Video>,
     /// Where the picture went in the outputs last time, so the bars around it are cleared when it moves.
     placed: Option<Area>,
+    /// The part of the last picture drawn and where it went in the outputs.
+    shown: Option<(Area, Area)>,
 }
 
 impl Renderer {
@@ -561,14 +563,16 @@ impl Renderer {
         };
         let (sw, sh) = (source.width() as usize, source.height() as usize);
         let mut at = fit_rect(sw, sh, dw, dh);
+        let mut shown = (0, 0, sw, sh);
         if let Some(view) = view {
             let (part, place) = Self::place(view, sw, sh, dw, dh);
             if part == (0, 0, sw, sh) {
                 at = place;
             } else if let Some(cropped) = Self::crop(source, part, &mut self.cropped) {
-                (source, at) = (cropped, place);
+                (source, at, shown) = (cropped, place, part);
             }
         }
+        self.shown = Some((shown, at));
         // Bars need clearing only where the picture does not cover the whole output.
         let moved = self.placed.replace(at) != Some(at) && at != (0, 0, dw, dh);
         if let Some(out) = bgrz {
@@ -745,12 +749,15 @@ impl VideoOut {
         }
     }
 
-    /// Draws the name tag over the picture just rendered through `view`, in both outputs.
-    fn name_tag(&mut self, tag: &NameTag, view: Option<Rect>, frame: &Video) {
+    /// Draws the name tag over the picture just rendered, in both outputs.
+    fn name_tag(&mut self, tag: &NameTag, frame: &Video) {
         let src = (frame.width(), frame.height());
         self.tag
             .step(tag, self.framing.faces(), src, Instant::now());
-        let at = Placement::new(view, src, (self.width, self.height));
+        let Some((part, place)) = self.renderer.shown else {
+            return;
+        };
+        let at = Placement::new(part, place, src);
         let (w, h) = (self.width as usize, self.height as usize);
         if let Some(out) = &mut self.frame {
             self.tag.draw_bgrz(&mut out.pixels, w, h, &at);
@@ -780,6 +787,7 @@ impl VideoOut {
         self.sink.fill_idle();
         self.renderer = Renderer::default();
         self.framing.restart();
+        self.tag.restart();
     }
 
     /// Whether a video source is currently active (a connected phone or an unpaused USB camera).
@@ -908,7 +916,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                         yuyv,
                     ) {
                         Ok(()) => {
-                            out.name_tag(&tag, view, &decoded);
+                            out.name_tag(&tag, &decoded);
                             true
                         }
                         Err(e) => {
