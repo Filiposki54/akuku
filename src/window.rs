@@ -46,10 +46,8 @@ const PILL: u32 = 0x0c_0d_11;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod omarchy;
-#[cfg(any(windows, test))]
-pub(crate) mod windows_theme;
-#[cfg(windows)]
-use windows_theme::WindowsTheme;
+pub(crate) mod theme;
+use theme::ThemeChoice;
 
 #[derive(Clone, Copy, PartialEq)]
 struct TextColors {
@@ -78,6 +76,14 @@ impl TextColors {
             faint: (foreground, 0.75),
         }
     }
+}
+
+/// The button at the right end of the header that switches to the next theme. It names the theme
+/// in use, so a click that lands on a look the system already had still shows it did something.
+#[derive(Clone, Debug, Default)]
+struct ThemeButton {
+    name: String,
+    hover: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -410,8 +416,12 @@ impl Mini {
 }
 
 struct App {
-    #[cfg(windows)]
-    theme: WindowsTheme,
+    /// The saved theme: a `ThemeChoice` id, or on Omarchy one of its choices.
+    theme: String,
+    /// Where the theme button is now, while the header shows.
+    theme_rect: Option<Rect>,
+    theme_hover: bool,
+    theme_pressed: bool,
     lang: LangChoice,
     text: &'static Text,
     palette: Option<Palette>,
@@ -467,8 +477,8 @@ pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
     #[cfg(target_os = "linux")]
     {
         app.omarchy = omarchy::Omarchy::detect();
-        app.palette = app.omarchy.as_ref().and_then(omarchy::Omarchy::palette);
     }
+    app.apply_theme();
     event_loop.run_app(&mut app).expect("window error");
 }
 
@@ -651,7 +661,26 @@ impl Shell {
         )
     }
 
-    fn header(&self, c: &mut Canvas, colors: Palette, status: &str) {
+    const THEME_ICON: f32 = 15.0;
+
+    /// Where the theme button goes, or `None` when it would run into the logo.
+    fn theme_button(&self, button: &ThemeButton) -> Option<Rect> {
+        let s = self.scale;
+        let f = draw::fonts();
+        let size = 13.0 * s;
+        let width = draw::measure(&f.bold, size, &button.name) + Self::THEME_ICON * s + 32.0 * s;
+        let height = 30.0 * s;
+        // A long theme name must not run into the logo.
+        let logo =
+            24.0 * s + 38.0 * s + draw::measure_spaced(&f.extra_bold, 25.0 * s, "Akuku", -0.8 * s);
+        let x = self.width - 16.0 * s - width;
+        (x >= logo + 24.0 * s)
+            .then(|| Rect::new(x, (Self::HEADER * s - height) / 2.0, width, height))
+    }
+
+    /// Draws the brand, the theme button, the status on the right and the accent strip. Returns
+    /// where the brand ends, so the live window can put its own status after it.
+    fn header(&self, c: &mut Canvas, colors: Palette, status: &str, theme: &ThemeButton) -> f32 {
         let s = self.scale;
         let f = draw::fonts();
         let mid = Self::HEADER * s * 0.5;
@@ -667,19 +696,49 @@ impl Shell {
             "Akuku",
             -0.8 * s,
         );
+        let mut brand = x + logo;
         if self.width > 490.0 * s {
-            c.text(
+            brand += 13.0 * s;
+            brand += c.text(
                 &f.display,
                 15.0 * s,
-                x + logo + 13.0 * s,
+                brand,
                 mid + 6.0 * s,
                 (colors.soft, 0.65),
                 "アクク",
             );
         }
         let size = 13.0 * s;
-        let left = self.width - margin - draw::measure(&f.regular, size, status);
-        if left > x + logo + 30.0 * s {
+        let mut right = self.width - margin;
+        if let Some(r) = self.theme_button(theme) {
+            right = r.x - 20.0 * s;
+            c.round_rect(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                r.h * 0.3,
+                (colors.foreground, if theme.hover { 0.16 } else { 0.08 }),
+            );
+            let icon = Self::THEME_ICON * s;
+            c.contrast(
+                r.x + 12.0 * s + icon / 2.0,
+                r.y + r.h / 2.0,
+                icon / 2.0,
+                1.6 * s,
+                (colors.foreground, 1.0),
+            );
+            c.text(
+                &f.bold,
+                size,
+                r.x + 20.0 * s + icon,
+                r.y + r.h * 0.5 + size * 0.36,
+                (colors.foreground, 1.0),
+                &theme.name,
+            );
+        }
+        let left = right - draw::measure(&f.regular, size, status);
+        if !status.is_empty() && left > x + logo + 30.0 * s {
             c.circle(left - 13.0 * s, mid, 3.8 * s, (colors.accent, 1.0));
             c.text(
                 &f.regular,
@@ -704,10 +763,15 @@ impl Shell {
             c.circle(dot, self.top - strip / 2.0, s, colors.dot);
             dot += 8.0 * s;
         }
+        brand
     }
 
-    fn draw(&self, c: &mut Canvas, colors: Palette, status: &str) {
-        self.header(c, colors, status);
+    fn draw(&self, c: &mut Canvas, colors: Palette, status: &str, theme: &ThemeButton) {
+        self.header(c, colors, status, theme);
+        self.fill_sidebar(c, colors);
+    }
+
+    fn fill_sidebar(&self, c: &mut Canvas, colors: Palette) {
         if self.wide() {
             c.round_rect(
                 self.width - self.sidebar,
@@ -756,6 +820,7 @@ impl Shell {
             } else {
                 t.status_waiting_for_phone
             },
+            &idle.theme,
         );
         let footer = 64.0 * unit;
         let mut area = Rect::new(0.0, self.top, w, h - self.top - footer);
@@ -1722,6 +1787,7 @@ struct Idle {
     device: Option<String>,
     /// The two lines under the code card, when the code is what the screen asks for.
     scan: Option<(&'static str, &'static str)>,
+    theme: ThemeButton,
 }
 
 impl Idle {
@@ -1739,6 +1805,7 @@ impl Idle {
             chip: None,
             device: None,
             scan: None,
+            theme: ThemeButton::default(),
         }
     }
 
@@ -1893,11 +1960,75 @@ enum CameraTab {
 #[derive(Clone, Debug, PartialEq)]
 enum CameraAction {
     Toggle,
+    Close,
+    Mini,
+    Fullscreen,
     Tab(CameraTab),
     Adjust(u64, String),
     Slide(u64, &'static str, f32, f32),
     /// The auto-framing switch, which the computer does itself.
     Framing,
+}
+
+/// The small line icons on the header buttons and the panel's close button.
+#[derive(Clone, Copy)]
+enum Glyph {
+    Mini,
+    Fullscreen,
+    Tune,
+    Close,
+}
+
+impl Glyph {
+    /// Draws the glyph centred in `r`, in strokes about 1.8 px thick at the 34 px button size.
+    fn draw(self, c: &mut Canvas, r: &Rect, ink: u32) {
+        let u = r.h / 34.0;
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let t = 1.8 * u;
+        let paint = (ink, 1.0);
+        match self {
+            Glyph::Mini => {
+                let (w, h) = (18.0 * u, 14.0 * u);
+                let (x, y) = (cx - w / 2.0, cy - h / 2.0);
+                c.round_rect(x, y, w, t, t / 2.0, paint);
+                c.round_rect(x, y + h - t, w, t, t / 2.0, paint);
+                c.round_rect(x, y, t, h, t / 2.0, paint);
+                c.round_rect(x + w - t, y, t, h, t / 2.0, paint);
+                c.round_rect(
+                    x + w - 10.0 * u,
+                    y + h - 8.0 * u,
+                    7.0 * u,
+                    5.0 * u,
+                    u,
+                    paint,
+                );
+            }
+            Glyph::Fullscreen => {
+                let (half, arm) = (8.0 * u, 5.5 * u);
+                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let x = if sx < 0.0 { cx - half } else { cx + half - arm };
+                    let y = if sy < 0.0 { cy - half } else { cy + half - t };
+                    c.round_rect(x, y, arm, t, t / 2.0, paint);
+                    let x = if sx < 0.0 { cx - half } else { cx + half - t };
+                    let y = if sy < 0.0 { cy - half } else { cy + half - arm };
+                    c.round_rect(x, y, t, arm, t / 2.0, paint);
+                }
+            }
+            Glyph::Tune => {
+                for (dy, knob) in [(-5.5, 3.5), (0.0, -3.5), (5.5, 1.0)] {
+                    let y = cy + dy * u;
+                    c.round_rect(cx - 8.5 * u, y - t / 2.0, 17.0 * u, t, t / 2.0, paint);
+                    c.circle(cx + knob * u, y, 2.7 * u, paint);
+                }
+            }
+            Glyph::Close => {
+                let font = &draw::fonts().regular;
+                let size = 24.0 * u;
+                let w = draw::measure(font, size, "×");
+                c.text(font, size, cx - w / 2.0, cy + 8.0 * u, paint, "×");
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1926,49 +2057,99 @@ struct Live {
     colors: Palette,
     headline: &'static str,
     rows: Vec<(&'static str, String)>,
+    theme: ThemeButton,
 }
 
 impl Live {
-    const FOOT: f32 = 54.0;
+    const BUTTON: f32 = 34.0;
 
-    fn footer(&self, c: &mut Canvas, s: f32, buttons: &mut Buttons) {
+    /// The live header: the brand, then one status line (the headline in its colour and the
+    /// connection), and on the right the mini, full screen and camera panel buttons.
+    fn header(&self, c: &mut Canvas, shell: &Shell, buttons: &mut Buttons) {
         let f = draw::fonts();
-        let y = c.h as f32 - Self::FOOT * s;
+        let s = shell.scale;
+        let brand = shell.header(c, self.colors, "", &self.theme);
+        let side = Self::BUTTON * s;
+        let y = (Shell::HEADER * s - side) / 2.0;
+        let mut left = shell
+            .theme_button(&self.theme)
+            .map_or(shell.width - 14.0 * s, |r| r.x - 6.0 * s);
+        for (action, glyph) in [
+            (CameraAction::Toggle, Glyph::Tune),
+            (CameraAction::Fullscreen, Glyph::Fullscreen),
+            (CameraAction::Mini, Glyph::Mini),
+        ] {
+            left -= side;
+            let selected = action == CameraAction::Toggle && self.panel_open;
+            let r = Rect::new(left, y, side, side);
+            self.icon_button(
+                c,
+                buttons,
+                r,
+                action,
+                glyph,
+                self.colors.foreground,
+                selected,
+            );
+            left -= 6.0 * s;
+        }
+        let x = brand + 24.0 * s;
+        let room = left - 14.0 * s - x;
+        let (bold, regular) = (&f.bold, &f.regular);
+        let size = 13.0 * s;
+        let dot = 16.0 * s;
+        if room < dot + 40.0 * s {
+            return;
+        }
         let color = if self.ready {
             self.colors.ready
         } else {
             self.colors.accent
         };
-        let x = 24.0 * s;
-        c.round_rect(0.0, y, c.w as f32, 1.0, 0.0, (self.colors.foreground, 0.14));
-        c.circle(x + 4.0 * s, y + 27.0 * s, 4.0 * s, (color, 1.0));
-        c.text(
-            &f.bold,
-            18.0 * s,
-            x + 18.0 * s,
-            y + 33.0 * s,
-            (color, 1.0),
-            self.headline,
-        );
-        let right = c.w as f32 - x;
-        let hint = self.text.live_keys_hint;
-        let size = 12.0 * s;
-        c.text(
-            &f.regular,
-            size,
-            right - 158.0 * s - draw::measure(&f.regular, size, hint),
-            y + 31.0 * s,
-            (self.colors.soft, 1.0),
-            hint,
-        );
-        self.button(
-            c,
-            buttons,
-            Rect::new(right - 138.0 * s, y + 9.0 * s, 138.0 * s, 36.0 * s),
-            self.text.camera_button,
-            CameraAction::Toggle,
-            true,
-        );
+        let mid = Shell::HEADER * s * 0.5;
+        c.circle(x + 4.0 * s, mid, 4.0 * s, (color, 1.0));
+        let headline = draw::ellipsize(bold, size, self.headline, room - dot);
+        let used = c.text(bold, size, x + dot, mid + 4.5 * s, (color, 1.0), &headline);
+        let rest = room - dot - used;
+        let connection = format!("  ·  {}", self.connection);
+        if headline == self.headline && rest > draw::measure(regular, size, "  ·  ") + 40.0 * s {
+            c.text(
+                regular,
+                size,
+                x + dot + used,
+                mid + 4.5 * s,
+                (self.colors.secondary, 0.8),
+                &draw::ellipsize(regular, size, &connection, rest),
+            );
+        }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the place, the action, the glyph and its colours all differ between buttons"
+    )]
+    fn icon_button(
+        &self,
+        c: &mut Canvas,
+        buttons: &mut Buttons,
+        r: Rect,
+        action: CameraAction,
+        glyph: Glyph,
+        ink: u32,
+        selected: bool,
+    ) {
+        let hover = self.hover.as_ref() == Some(&action);
+        let (bg, fg) = if selected {
+            (
+                (self.colors.accent, if hover { 0.87 } else { 1.0 }),
+                self.colors.accent_text,
+            )
+        } else {
+            ((ink, if hover { 0.14 } else { 0.06 }), ink)
+        };
+        c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.28, bg);
+        glyph.draw(c, &r, fg);
+        buttons.0.push((r, action));
     }
 
     fn button(
@@ -1982,8 +2163,7 @@ impl Live {
     ) {
         let ink = self.colors.panel_text.title;
         let hover = self.hover.as_ref() == Some(&action);
-        let grouped = matches!(action, CameraAction::Tab(_) | CameraAction::Toggle)
-            || matches!(label, "<" | ">");
+        let grouped = matches!(action, CameraAction::Tab(_)) || matches!(label, "<" | ">");
         let (bg, fg) = if selected {
             (
                 (self.colors.accent, if hover { 0.87 } else { 1.0 }),
@@ -2012,32 +2192,7 @@ impl Live {
             } else {
                 0.4
             };
-        let mut center = r.x + r.w / 2.0;
-        if action == CameraAction::Toggle {
-            let unit = r.h / 32.0;
-            let x = r.right() - 30.0 * unit;
-            c.round_rect(
-                x,
-                r.y + 5.0 * unit,
-                22.0 * unit,
-                22.0 * unit,
-                5.0 * unit,
-                (fg, 0.12),
-            );
-            c.text(
-                font,
-                12.0 * unit,
-                x + 6.5 * unit,
-                r.y + 20.0 * unit,
-                (fg, 1.0),
-                "D",
-            );
-            center -= 13.0 * unit;
-            if !self.panel_open {
-                Self::sliders(c, r.x + 12.0 * unit, r.y + 8.0 * unit, 0.72 * unit, fg);
-                center += 10.0 * unit;
-            }
-        }
+        let center = r.x + r.w / 2.0;
         c.text(
             font,
             size,
@@ -2047,13 +2202,6 @@ impl Live {
             label,
         );
         buttons.0.push((r, action));
-    }
-
-    fn sliders(c: &mut Canvas, x: f32, y: f32, s: f32, ink: u32) {
-        for (dx, dy) in [(7.0, 5.0), (15.0, 16.0)] {
-            c.round_rect(x + s, y + (dy - 1.0) * s, 20.0 * s, 2.0 * s, s, (ink, 1.0));
-            c.circle(x + dx * s, y + dy * s, 3.5 * s, (ink, 1.0));
-        }
     }
 
     // @key is the position in ten-thousandths of the track's range.
@@ -2078,21 +2226,21 @@ impl Live {
         let ink = self.colors.panel_text.title;
         let (x, y, w) = (panel.x, panel.y, panel.w);
         let s = scale.min(panel.h / 350.0);
-        Self::sliders(c, x, y + 5.0 * s, s, ink);
         c.text(
             &f.extra_bold,
             24.0 * s,
-            x + 34.0 * s,
+            x,
             y + 24.0 * s,
             (ink, 1.0),
             t.camera_button,
         );
-        self.button(
+        self.icon_button(
             c,
             buttons,
-            Rect::new(x + w - 78.0 * s, y, 78.0 * s, 32.0 * s),
-            t.close_button,
-            CameraAction::Toggle,
+            Rect::new(x + w - 32.0 * s, y, 32.0 * s, 32.0 * s),
+            CameraAction::Close,
+            Glyph::Close,
+            ink,
             false,
         );
         c.round_rect(x, y + 48.0 * s, w, 40.0 * s, 11.0 * s, (ink, 0.07));
@@ -2444,12 +2592,7 @@ impl Live {
         let preview = if self.panel_open {
             shell.preview()
         } else {
-            Rect::new(
-                0.0,
-                shell.top,
-                shell.width,
-                shell.height - shell.top - Self::FOOT * scale,
-            )
+            Rect::new(0.0, shell.top, shell.width, shell.height - shell.top)
         };
         Blit::into(
             &frame.pixels,
@@ -2463,13 +2606,15 @@ impl Live {
         Pills::draw(c, &preview, scale, technical, paused, 1.0, self.text);
     }
 
-    /// Everything the sidebar shows, so the cache can tell when it went stale.
+    /// Everything the header and the sidebar show, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{} {} {} {:?} {:?} {} {:?} {:?}",
+            "{:?} {} {} {} {} {:?} {:?} {} {:?} {:?}",
+            self.theme,
             self.panel_open,
             self.ready,
             self.headline,
+            self.connection,
             self.tab,
             self.controls,
             self.framing,
@@ -2538,7 +2683,7 @@ impl Live {
 }
 
 /// The still parts of the live window: header, tile strip, white sidebar and the ink the picture
-/// sits on. It only changes with the window size or the sidebar text, so it is rasterised once
+/// sits on. It only changes with the window size or the header or sidebar text, so it is rasterised once
 /// and copied into every frame.
 struct Chrome {
     buttons: Buttons,
@@ -2562,12 +2707,10 @@ impl Chrome {
         };
         let mut buttons = Buttons::default();
         if live.panel_open {
-            shell.draw(&mut canvas, live.colors, &live.connection);
+            shell.fill_sidebar(&mut canvas, live.colors);
             live.controls(&mut canvas, &shell.panel(), scale, &mut buttons);
-        } else {
-            shell.header(&mut canvas, live.colors, &live.connection);
-            live.footer(&mut canvas, scale, &mut buttons);
         }
+        live.header(&mut canvas, shell, &mut buttons);
         Chrome {
             buttons,
             colors: live.colors,
@@ -2755,8 +2898,10 @@ impl App {
         let lang = setup::saved_lang();
         let text = lang.resolve().text();
         App {
-            #[cfg(windows)]
-            theme: WindowsTheme::from_id(&crate::setup::saved_theme()),
+            theme: setup::saved_theme(),
+            theme_rect: None,
+            theme_hover: false,
+            theme_pressed: false,
             lang,
             text,
             palette: None,
@@ -2906,12 +3051,8 @@ impl App {
         );
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer");
-        #[cfg(windows)]
-        {
-            window.set_theme(self.theme.mode);
-            self.palette = self.theme.palette();
-        }
         self.window = Some((window, surface));
+        self.apply_theme();
         self.visible = true;
         // The title is set again for the new window.
         self.title.clear();
@@ -2945,18 +3086,7 @@ impl App {
                 }
             }
             #[cfg(windows)]
-            Step::Theme(theme) => {
-                if let Err(error) = crate::setup::save_theme(theme.id) {
-                    eprintln!("Could not save theme: {error}");
-                    return;
-                }
-                self.theme = theme;
-                self.palette = theme.palette();
-                if let Some((window, _)) = &self.window {
-                    window.set_theme(theme.mode);
-                }
-                self.refresh();
-            }
+            Step::Theme(theme) => self.set_theme(theme.id().into()),
             Step::ResetPairing => self.reset_pairing(event_loop),
             Step::Update => self.handle_tray_update(event_loop),
             Step::Language(choice) => self.set_lang(choice),
@@ -2992,6 +3122,60 @@ impl App {
             tray.set_framing(on);
         }
         self.refresh();
+    }
+
+    fn theme_button(&self) -> ThemeButton {
+        ThemeButton {
+            name: self.theme_name(),
+            hover: self.theme_hover,
+        }
+    }
+
+    fn theme_name(&self) -> String {
+        #[cfg(target_os = "linux")]
+        if self.omarchy.is_some() {
+            return omarchy::Omarchy::label(&self.theme, self.text);
+        }
+        ThemeChoice::from_id(&self.theme).label(self.text).into()
+    }
+
+    /// Takes the saved theme's palette, and tells the window frame on systems that draw it.
+    fn apply_theme(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(themes) = &self.omarchy {
+            self.palette = themes.resolve(&self.theme);
+            return;
+        }
+        let choice = ThemeChoice::from_id(&self.theme);
+        self.palette = choice.palette();
+        // Linux frames are the compositor's, and X11 reads no choice as a request for dark.
+        #[cfg(not(target_os = "linux"))]
+        if let Some((window, _)) = &self.window {
+            window.set_theme(choice.mode());
+        }
+    }
+
+    fn set_theme(&mut self, id: String) {
+        if let Err(error) = setup::save_theme(&id) {
+            eprintln!("Could not save theme: {error}");
+            return;
+        }
+        self.theme = id;
+        self.apply_theme();
+        if let Some(tray) = &self.tray {
+            tray.theme_changed();
+        }
+        self.refresh();
+    }
+
+    /// What the theme button does: the next theme in the same order as the tray lists them.
+    fn next_theme(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(themes) = &self.omarchy {
+            let next = themes.next(&self.theme);
+            return self.set_theme(next);
+        }
+        self.set_theme(ThemeChoice::from_id(&self.theme).next().id().into());
     }
 
     fn set_lang(&mut self, choice: LangChoice) {
@@ -3063,6 +3247,7 @@ impl App {
         let mut idle = Idle::new();
         idle.text = t;
         idle.colors = self.colors();
+        idle.theme = self.theme_button();
         match (&fast, s.link(), s.usb()) {
             (Fast::Starting | Fast::On, _, _) => idle.title = t.idle_starting_usb.into(),
             (Fast::Failed(e), Link::Usb | Link::Wifi | Link::Cable, _) => {
@@ -3215,6 +3400,7 @@ impl App {
             rows,
             colors: self.colors(),
             headline,
+            theme: self.theme_button(),
         }
     }
 
@@ -3272,6 +3458,7 @@ impl App {
         let live = frame.is_some().then(|| self.live());
         let technical = live.as_ref().map(|_| self.technical_line());
         let hovered = self.banner_hover;
+        let theme = self.theme_button();
         let Some((window, surface)) = self.window.as_mut() else {
             return;
         };
@@ -3297,6 +3484,11 @@ impl App {
         let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
         let hide_chrome = self.mini.hides_live_chrome(&shell, fullscreen);
         self.camera_visible = false;
+        self.theme_rect = if hide_chrome && frame.is_some() {
+            None
+        } else {
+            shell.theme_button(&theme)
+        };
         let next_banner = match (&frame, &live, &technical) {
             // Full screen, mini mode, or a window too narrow for a sidebar: the picture takes
             // everything it can and the pills fade away once the mouse and the keys rest.
@@ -3385,14 +3577,22 @@ impl App {
         self.chrome.as_ref()?.buttons.hit(x, y)
     }
 
+    fn theme_hit(&self) -> bool {
+        self.cursor
+            .zip(self.theme_rect)
+            .is_some_and(|((x, y), r)| r.contains(x, y))
+    }
+
     fn sync_banner_cursor(&mut self) {
         let camera = self.camera_hit();
         let hit = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
-        if hit != self.banner_hover || camera != self.camera_hover {
+        let theme = self.theme_hit();
+        if hit != self.banner_hover || camera != self.camera_hover || theme != self.theme_hover {
             self.camera_hover = camera;
             self.banner_hover = hit;
+            self.theme_hover = theme;
             if let Some((window, _)) = &self.window {
-                window.set_cursor(if hit.is_some() || self.camera_hover.is_some() {
+                window.set_cursor(if hit.is_some() || self.camera_hover.is_some() || theme {
                     CursorIcon::Pointer
                 } else {
                     CursorIcon::Default
@@ -3587,6 +3787,7 @@ fn draw_idle(
         } else {
             idle.text.status_connecting
         },
+        &idle.theme,
     );
     let preview = shell.preview();
     let banner_layout = banner
@@ -3673,9 +3874,12 @@ impl ApplicationHandler<UserEvent> for App {
             // Frame events can indefinitely postpone ResumeTimeReached during a call.
             if Instant::now() >= self.next_palette_check {
                 self.next_palette_check = next;
-                let palette = themes.palette();
-                if self.palette != palette {
+                // The tray saves the theme picked there, and Omarchy can switch its own.
+                let saved = setup::saved_theme();
+                let palette = themes.resolve(&saved);
+                if self.palette != palette || self.theme != saved {
                     self.palette = palette;
+                    self.theme = saved;
                     self.refresh();
                 }
             }
@@ -3701,10 +3905,10 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::ThemeChanged(_) => {
                 #[cfg(windows)]
-                if self.theme.mode.is_some()
+                if let Some(mode) = ThemeChoice::from_id(&self.theme).mode()
                     && let Some((window, _)) = &self.window
                 {
-                    window.set_theme(self.theme.mode);
+                    window.set_theme(Some(mode));
                 }
                 self.refresh();
             }
@@ -3729,6 +3933,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.cursor = None;
                 self.camera_pressed = None;
                 self.banner_pressed = None;
+                self.theme_pressed = false;
                 self.sync_banner_cursor();
             }
             WindowEvent::MouseInput {
@@ -3742,6 +3947,7 @@ impl ApplicationHandler<UserEvent> for App {
                         self.refresh();
                     }
                     self.banner_pressed = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
+                    self.theme_pressed = self.theme_hit();
                 }
                 ElementState::Released => {
                     let drag = self.slider_drag();
@@ -3752,6 +3958,13 @@ impl ApplicationHandler<UserEvent> for App {
                     {
                         match action {
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
+                            CameraAction::Close => self.panel_open = false,
+                            CameraAction::Mini => self.mini(),
+                            CameraAction::Fullscreen => {
+                                if let Some((window, _)) = &self.window {
+                                    window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                                }
+                            }
                             CameraAction::Tab(tab) => self.tab = tab,
                             CameraAction::Adjust(id, command) => self.shared.adjust(id, command),
                             CameraAction::Framing => self.set_framing(!self.shared.framing()),
@@ -3762,6 +3975,9 @@ impl ApplicationHandler<UserEvent> for App {
                             }
                         }
                         self.refresh();
+                    }
+                    if std::mem::take(&mut self.theme_pressed) && self.theme_hit() {
+                        self.next_theme();
                     }
                     let pressed = self.banner_pressed.take();
                     let released = self.cursor.and_then(|(x, y)| self.banner.hit(x, y));
@@ -4170,7 +4386,8 @@ mod tests {
             app.palette = Some(omarchy::Omarchy::read(path.as_ref()).expect("theme palette"));
         }
         if let Ok(id) = std::env::var("AKUKU_SCREENSHOT_WINDOWS_THEME") {
-            app.palette = windows_theme::WindowsTheme::from_id(&id).palette();
+            app.palette = ThemeChoice::from_id(&id).palette();
+            app.theme = id;
         }
         let shot = |app: &App, banner: Option<&BannerView>, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
@@ -4464,6 +4681,53 @@ mod tests {
             let fault = idle.fault.as_ref().expect("no system camera is a failure");
             assert_eq!(fault.headline, app.text.fault_no_camera);
             assert_eq!(fault.label, None);
+        }
+    }
+
+    #[test]
+    fn live_header_buttons_open_mini_full_screen_and_panel() {
+        let shared = Arc::new(Shared::new("code".into(), None));
+        let app = App::new(shared, None, None);
+        let mut live = app.live();
+        let shell = Shell::new(960.0, 540.0, 1.0);
+        for open in [false, true] {
+            live.panel_open = open;
+            let key = Chrome::key(&shell, 1.0, &live);
+            let chrome = Chrome::new(&shell, 1.0, &live, &key);
+            let mut header: Vec<_> = chrome
+                .buttons
+                .0
+                .iter()
+                .filter(|(r, _)| r.bottom() <= Shell::HEADER)
+                .collect();
+            header.sort_by(|a, b| b.0.x.total_cmp(&a.0.x));
+            let actions: Vec<_> = header.iter().map(|(_, a)| a.clone()).collect();
+            assert_eq!(
+                actions,
+                [
+                    CameraAction::Toggle,
+                    CameraAction::Fullscreen,
+                    CameraAction::Mini
+                ],
+                "right to left in the header, panel {open}"
+            );
+            for (r, action) in &header {
+                assert!(r.right() <= shell.width && r.x > shell.width / 2.0);
+                let hit = chrome.buttons.hit(r.x + r.w / 2.0, r.y + r.h / 2.0);
+                assert_eq!(hit.as_ref(), Some(action));
+            }
+            let below = chrome.buttons.0.iter().filter(|(r, _)| r.y >= shell.top);
+            if open {
+                assert!(
+                    below
+                        .clone()
+                        .any(|(r, a)| *a == CameraAction::Close
+                            && r.x >= shell.width - shell.sidebar),
+                    "the open panel closes with its own button"
+                );
+            } else {
+                assert_eq!(below.count(), 0, "no bar under the picture");
+            }
         }
     }
 

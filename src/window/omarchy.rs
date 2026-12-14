@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{Palette, TextColors};
-use crate::setup;
+use crate::i18n::Text;
 
 pub(crate) struct Omarchy {
     current: PathBuf,
@@ -30,7 +30,8 @@ impl Omarchy {
         })
     }
 
-    pub(crate) fn choices(&self) -> Vec<(String, String)> {
+    /// Every choice the tray and the theme button offer, in their order.
+    pub(crate) fn ids(&self) -> Vec<String> {
         let mut names = std::collections::BTreeSet::new();
         for root in [&self.stock, &self.custom] {
             for entry in fs::read_dir(root).into_iter().flatten().flatten() {
@@ -43,12 +44,26 @@ impl Omarchy {
                 }
             }
         }
-        let mut choices = vec![
-            ("system".into(), "Follow Omarchy".into()),
-            ("default".into(), "Akuku".into()),
-        ];
-        for name in names {
-            let label = name
+        ["system".into(), "default".into()]
+            .into_iter()
+            .chain(names.into_iter().map(|name| format!("theme:{name}")))
+            .collect()
+    }
+
+    /// The choice after @current, for the theme button. A choice that went away starts over.
+    pub(super) fn next(&self, current: &str) -> String {
+        let ids = self.ids();
+        let after = ids
+            .iter()
+            .position(|id| id == current)
+            .map_or(0, |i| (i + 1) % ids.len());
+        ids[after].clone()
+    }
+
+    /// The name a choice goes by, worked out from its id alone.
+    pub(crate) fn label(choice: &str, text: &Text) -> String {
+        match choice.strip_prefix("theme:") {
+            Some(name) => name
                 .split('-')
                 .filter_map(|word| {
                     let mut chars = word.chars();
@@ -59,17 +74,13 @@ impl Omarchy {
                     ))
                 })
                 .collect::<Vec<_>>()
-                .join(" ");
-            choices.push((format!("theme:{name}"), label.replace('_', "__")));
+                .join(" "),
+            None if choice == "default" => "Akuku".into(),
+            None => text.theme_system.into(),
         }
-        choices
     }
 
-    pub(super) fn palette(&self) -> Option<Palette> {
-        self.resolve(&setup::saved_theme())
-    }
-
-    fn resolve(&self, choice: &str) -> Option<Palette> {
+    pub(super) fn resolve(&self, choice: &str) -> Option<Palette> {
         if choice == "default" {
             return None;
         }
@@ -157,6 +168,7 @@ impl Omarchy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::EN;
 
     #[test]
     fn follows_changes_and_keeps_a_local_override() {
@@ -181,7 +193,13 @@ mod tests {
         write(&themes.current, "dd8800");
         write(&themes.stock.join("night-sky/colors.toml"), "cccccc");
         write(&custom, "88ccee");
-        assert_eq!(themes.choices().len(), 3);
+        assert_eq!(themes.ids().len(), 3);
+        assert_eq!(themes.next("system"), "default");
+        assert_eq!(themes.next("default"), "theme:night-sky");
+        assert_eq!(themes.next("theme:night-sky"), "system");
+        assert_eq!(themes.next("theme:gone"), "system");
+        assert_eq!(Omarchy::label("theme:night-sky", &EN), "Night Sky");
+        assert_eq!(Omarchy::label("system", &EN), "System");
         assert_eq!(themes.resolve("system").unwrap().accent, 0xdd8800);
         fs::rename(root.join("current"), root.join("old")).unwrap();
         write(&themes.current, "11aa99");

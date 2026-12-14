@@ -502,7 +502,6 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
 pub const SIZES: [(u32, u32); 2] = [(1280, 720), (1920, 1080)];
 pub const UHD: (u32, u32) = (3840, 2160);
 
-#[cfg(any(target_os = "linux", windows))]
 pub fn saved_theme() -> String {
     StateDir::path()
         .ok()
@@ -510,7 +509,6 @@ pub fn saved_theme() -> String {
         .unwrap_or_else(|| "system".into())
 }
 
-#[cfg(any(target_os = "linux", windows))]
 pub fn save_theme(choice: &str) -> io::Result<()> {
     write_private(&StateDir::path()?.join("theme"), choice.as_bytes())
 }

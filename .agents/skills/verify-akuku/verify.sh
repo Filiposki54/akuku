@@ -218,11 +218,14 @@ forget-keeps-code ;; forget ;; Forget.clearAddress(); ==> ;
 cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
 silent-4k-in-60 ;; contract/4k-in-60fps-says-30fps ;; @0cb76e8
 qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {
-windows-theme-ignored ;; cargo:windows_theme_restores_overrides_and_falls_back_to_system ;; src/window/windows_theme.rs: choice.id == id ==> choice.id != id
-theme-pin-ignored ;; cargo:follows_changes_and_keeps_a_local_override ;; src/window/omarchy.rs: choice.strip_prefix("theme:") ==> choice.strip_prefix("ignored:")
+windows-theme-ignored ;; cargo:theme_choice_restores_overrides_and_falls_back_to_system ;; src/window/theme.rs: choice.id() == id ==> choice.id() != id
+theme-pin-ignored ;; cargo:follows_changes_and_keeps_a_local_override ;; src/window/omarchy.rs: let Some(name) = choice.strip_prefix("theme:") ==> let Some(name) = choice.strip_prefix("ignored:")
+theme-button-skips-dark ;; cargo:theme_button_visits_every_choice_and_comes_back ;; src/window/theme.rs: Self::Light => Self::Dark, ==> Self::Light => Self::System,
+omarchy-theme-stuck ;; cargo:follows_changes_and_keeps_a_local_override ;; src/window/omarchy.rs: .map_or(0, |i| (i + 1) % ids.len()); ==> .map_or(0, |i| i);
 mini-ignored ;; cargo:preview_shortcuts_leave_other_keys_alone ;; src/window.rs: c.eq_ignore_ascii_case("m") ==> c.eq_ignore_ascii_case("x")
 mini-ignores-size ;; cargo:mini_mode_tracks_actual_window_size_and_async_resizes ;; src/window.rs: if Self::accepted(before, actual, scale) { ==> if true {
 f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => Some(!fullscreen), ==> Key::Named(NamedKey::F11) => None,
+header-button-missing ;; cargo:live_header_buttons_open_mini_full_screen_and_panel ;; src/window.rs: (CameraAction::Mini, Glyph::Mini), ==> (CameraAction::Fullscreen, Glyph::Mini),
 mods-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: if Self::plain_letter(mods) && c.eq_ignore_ascii_case("f") ==> if c.eq_ignore_ascii_case("f")
 escape-enters ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::Escape) if fullscreen => Some(false), ==> Key::Named(NamedKey::Escape) => Some(!fullscreen),
 no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
