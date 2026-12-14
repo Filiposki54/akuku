@@ -1959,6 +1959,7 @@ enum CameraTab {
 #[derive(Clone, Debug, PartialEq)]
 enum CameraAction {
     Toggle,
+    Close,
     Mini,
     Fullscreen,
     Tab(CameraTab),
@@ -2233,7 +2234,7 @@ impl Live {
             c,
             buttons,
             Rect::new(x + w - 32.0 * s, y, 32.0 * s, 32.0 * s),
-            CameraAction::Toggle,
+            CameraAction::Close,
             Glyph::Close,
             ink,
             false,
@@ -2575,14 +2576,15 @@ impl Live {
         Pills::draw(c, &preview, scale, technical, paused, 1.0, self.text);
     }
 
-    /// Everything the sidebar shows, so the cache can tell when it went stale.
+    /// Everything the header and the sidebar show, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{:?} {} {} {} {:?} {:?} {:?} {:?}",
+            "{:?} {} {} {} {} {:?} {:?} {:?} {:?}",
             self.theme,
             self.panel_open,
             self.ready,
             self.headline,
+            self.connection,
             self.tab,
             self.controls,
             self.hover,
@@ -2650,7 +2652,7 @@ impl Live {
 }
 
 /// The still parts of the live window: header, tile strip, white sidebar and the ink the picture
-/// sits on. It only changes with the window size or the sidebar text, so it is rasterised once
+/// sits on. It only changes with the window size or the header or sidebar text, so it is rasterised once
 /// and copied into every frame.
 struct Chrome {
     buttons: Buttons,
@@ -3915,6 +3917,7 @@ impl ApplicationHandler<UserEvent> for App {
                     {
                         match action {
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
+                            CameraAction::Close => self.panel_open = false,
                             CameraAction::Mini => self.mini(),
                             CameraAction::Fullscreen => {
                                 if let Some((window, _)) = &self.window {
@@ -4674,7 +4677,7 @@ mod tests {
                 assert!(
                     below
                         .clone()
-                        .any(|(r, a)| *a == CameraAction::Toggle
+                        .any(|(r, a)| *a == CameraAction::Close
                             && r.x >= shell.width - shell.sidebar),
                     "the open panel closes with its own button"
                 );
