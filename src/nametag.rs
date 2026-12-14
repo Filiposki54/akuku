@@ -91,16 +91,19 @@ const EMBED_WIDTH: u32 = 640;
 /// The remembered face, shared between the window and the output thread.
 #[derive(Default)]
 pub struct Owner {
-    state: Mutex<OwnerState>,
+    state: Arc<Mutex<OwnerState>>,
     dir: OnceLock<PathBuf>,
-    /// Held across saving and deleting the face file, so "Forget me" cannot come between a face
-    /// being remembered and its file being written.
-    disk: Mutex<()>,
+    /// Held across saving and deleting the face file. Saving runs on its own thread, so the
+    /// picture never waits for the disk.
+    disk: Arc<Mutex<()>>,
 }
 
 #[derive(Default)]
 struct OwnerState {
     face: Option<Embedding>,
+    /// Bumped by "Forget me" and "Remember me", so a save started before them does not bring back
+    /// the face they dropped.
+    generation: u64,
     /// A face file that is there but could not be read: the sign then goes over nobody rather than
     /// over the largest face, until the face is learned again or forgotten.
     unreadable: bool,
@@ -179,7 +182,9 @@ impl Owner {
 
     /// Starts collecting the owner's face from the next pictures with one face in them.
     pub fn learn(&self) {
-        self.state.lock().unwrap().learning = Some(Learning {
+        let mut s = self.state.lock().unwrap();
+        s.generation += 1;
+        s.learning = Some(Learning {
             samples: Vec::new(),
             since: Instant::now(),
         });
@@ -189,16 +194,19 @@ impl Owner {
         self.state.lock().unwrap().learning = None;
     }
 
-    /// Adds one look at the face; with `SAMPLES` looks at the same person, their mean is
-    /// remembered and saved. A look unlike the ones before (someone else took the seat) starts
-    /// the collection again from it, so two people are never averaged into one.
-    fn add(&self, sample: Embedding) {
-        let _disk = self.disk.lock().unwrap();
-        let mean = {
+    /// Adds one look at the face; with `SAMPLES` looks at the same person, their mean is saved
+    /// and then remembered, on a thread of its own, whose handle comes back. A look unlike the ones
+    /// before (someone else took the seat) starts the collection again from it, so two people are
+    /// never averaged into one.
+    fn add(&self, sample: Embedding) -> Option<thread::JoinHandle<()>> {
+        let (mean, generation) = {
             let mut s = self.state.lock().unwrap();
-            let Some(learning) = s.learning.as_mut() else {
-                return;
-            };
+            let generation = s.generation;
+            let learning = s.learning.as_mut()?;
+            if learning.samples.len() >= usize::from(SAMPLES) {
+                // Being saved.
+                return None;
+            }
             if !learning.samples.is_empty()
                 && Embedder::similarity(&Self::mean(&learning.samples), &sample) < MATCH
             {
@@ -206,21 +214,46 @@ impl Owner {
             }
             learning.samples.push(sample);
             if learning.samples.len() < usize::from(SAMPLES) {
+                return None;
+            }
+            (Self::mean(&learning.samples), generation)
+        };
+        let (state, disk, dir) = (
+            self.state.clone(),
+            self.disk.clone(),
+            self.dir.get().cloned(),
+        );
+        let save = move || {
+            let _disk = disk.lock().unwrap();
+            if state.lock().unwrap().generation != generation {
                 return;
             }
-            let mean = Self::mean(&learning.samples);
-            s.face = Some(mean);
-            s.unreadable = false;
-            s.learning = None;
-            mean
-        };
-        if let Some(dir) = self.dir.get() {
             let bytes: Vec<u8> = mean.iter().flat_map(|v| v.to_le_bytes()).collect();
-            if let Err(e) = crate::setup::write_private_file(dir, Self::FILE, &bytes) {
-                eprintln!("Name tag: could not save the remembered face: {e}");
+            let saved = dir.map_or(Ok(()), |dir| {
+                crate::setup::write_private_file(&dir, Self::FILE, &bytes)
+            });
+            let mut s = state.lock().unwrap();
+            if s.generation != generation {
+                return;
             }
-        }
-        println!("Name tag: face remembered");
+            s.learning = None;
+            match saved {
+                Ok(()) => {
+                    s.face = Some(mean);
+                    s.unreadable = false;
+                    println!("Name tag: face remembered");
+                }
+                // Not remembered at all, so the window does not say it is when it is gone next time.
+                Err(e) => {
+                    eprintln!("Name tag: could not save the face, so it is not remembered: {e}")
+                }
+            }
+        };
+        thread::Builder::new()
+            .name("owner-save".into())
+            .spawn(save)
+            .inspect_err(|e| eprintln!("Name tag: could not save the face: {e}"))
+            .ok()
     }
 
     fn mean(samples: &[Embedding]) -> Embedding {
@@ -242,6 +275,7 @@ impl Owner {
             }
         }
         let mut s = self.state.lock().unwrap();
+        s.generation += 1;
         s.face = None;
         s.unreadable = false;
         s.learning = None;
@@ -411,12 +445,14 @@ pub struct Recognizer {
     epoch: u64,
     /// Which faces the next check starts from, when a find has more than `MOST_FACES`.
     round: usize,
+    /// The size of the picture the owner was found in.
+    src: (u32, u32),
 }
 
 impl Recognizer {
     /// Whether the name tag needs the pictures of the finds: while a face is remembered or learned.
     pub fn wants_pictures(owner: &Owner, active: bool) -> bool {
-        active && (owner.known() || owner.learning().is_some())
+        active && (matches!(owner.remembered(), Remembered::Face(_)) || owner.learning().is_some())
     }
 
     /// Whose face gets the sign in a picture of `src` pixels, given the faces the finder last saw
@@ -440,6 +476,11 @@ impl Recognizer {
         if remembered == Remembered::Unreadable && !learning {
             *self = Recognizer::default();
             return Whose::Nobody;
+        }
+        if src != self.src {
+            // The phone turned or changed lens: where the owner was is not in this picture.
+            self.restart();
+            self.src = src;
         }
         let worker = self.worker.get_or_insert_with(Worker::start);
         if let Some(check) = worker.take() {
@@ -512,7 +553,7 @@ impl Recognizer {
             if let [e] = check.embedded.as_slice()
                 && check.faces.len() == 1
             {
-                owner.add(*e);
+                let _saving = owner.add(*e);
             }
             return;
         }
@@ -944,7 +985,6 @@ impl Overlay {
             return;
         }
         if let Some(faces) = faces.filter(|f| f.src == src)
-            && self.last.is_none_or(|(_, at)| faces.at > at)
             && let Some(face) = match whose {
                 Whose::Largest => faces
                     .found
@@ -955,7 +995,13 @@ impl Overlay {
                 Whose::Nobody => None,
             }
         {
-            self.last = Some((Spot::of(&face, src), faces.at));
+            let spot = Spot::of(&face, src);
+            // A new find, or a check that put the owner on another face of the same find.
+            let corrected = matches!(whose, Whose::Owner(_))
+                && self.last.is_some_and(|(s, at)| at == faces.at && s != spot);
+            if corrected || self.last.is_none_or(|(_, at)| faces.at > at) {
+                self.last = Some((spot, faces.at));
+            }
         }
         let seen = self
             .last
@@ -1160,6 +1206,13 @@ mod tests {
         }
     }
 
+    /// One look at a face along `axis` while learning, waiting for the save it may start.
+    fn look(owner: &Owner, axis: usize) {
+        if let Some(saving) = owner.add(embedding(axis)) {
+            saving.join().unwrap();
+        }
+    }
+
     /// A unit embedding pointing mostly along `axis`.
     fn embedding(axis: usize) -> Embedding {
         let mut e = [0.01; DIM];
@@ -1173,12 +1226,12 @@ mod tests {
         let owner = Owner::default();
         owner.load(&dir);
         // A look at a face outside learning is not kept.
-        owner.add(embedding(0));
+        look(&owner, 0);
         assert!(!owner.known());
         owner.learn();
         for n in 0..SAMPLES {
             assert_eq!(owner.learning(), Some(n));
-            owner.add(embedding(0));
+            look(&owner, 0);
         }
         assert!(owner.known() && owner.learning().is_none());
         let file = dir.join(Owner::FILE);
@@ -1194,12 +1247,20 @@ mod tests {
         assert!(!file.exists() && !owner.known());
         // A face file that cannot be removed: the window must keep saying it is remembered.
         owner.learn();
-        (0..SAMPLES).for_each(|_| owner.add(embedding(0)));
+        (0..SAMPLES).for_each(|_| look(&owner, 0));
         fs::remove_file(&file).unwrap();
         fs::create_dir(&file).unwrap();
         assert!(owner.forget().is_err());
         assert!(owner.known());
         fs::remove_dir_all(&dir).unwrap();
+        // A face that cannot be saved is not remembered, so the window does not say it is.
+        let unsaved = Owner::default();
+        unsaved.load(&dir);
+        fs::write(&dir, b"not a directory").unwrap();
+        unsaved.learn();
+        (0..SAMPLES).for_each(|_| look(&unsaved, 0));
+        assert!(!unsaved.known() && unsaved.learning().is_none());
+        fs::remove_file(&dir).unwrap();
     }
 
     #[test]
@@ -1208,11 +1269,11 @@ mod tests {
         let owner = Owner::default();
         owner.load(&dir);
         owner.learn();
-        (0..4).for_each(|_| owner.add(embedding(0)));
+        (0..4).for_each(|_| look(&owner, 0));
         // Someone else sits down halfway: learning starts again from them.
-        owner.add(embedding(1));
+        look(&owner, 1);
         assert_eq!(owner.learning(), Some(1));
-        (1..SAMPLES).for_each(|_| owner.add(embedding(1)));
+        (1..SAMPLES).for_each(|_| look(&owner, 1));
         let Remembered::Face(face) = owner.remembered() else {
             panic!("a face is remembered");
         };
@@ -1237,7 +1298,7 @@ mod tests {
         let owner = Owner::default();
         owner.load(&dir);
         owner.learn();
-        (0..SAMPLES).for_each(|_| owner.add(embedding(0)));
+        (0..SAMPLES).for_each(|_| look(&owner, 0));
         let rect = |x: f32| Rect {
             x,
             y: 300.0,
@@ -1338,6 +1399,15 @@ mod tests {
         assert_eq!((o.pos, o.alpha), (None, 0.0));
         o.step(&tag, Some(&seen), Whose::Owner(Some(me.rect)), SRC, now);
         assert_eq!(o.pos.map(|p| p.x), Some(1275.0 / 1920.0));
+        // A check that puts the owner on another face of the same find moves the sign there.
+        o.step(
+            &tag,
+            Some(&seen),
+            Whose::Owner(Some(stranger.rect)),
+            SRC,
+            now,
+        );
+        assert_eq!(o.aim.map(|p| p.x), Some(400.0 / 1920.0));
     }
 
     #[test]

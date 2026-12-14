@@ -724,6 +724,8 @@ struct VideoOut {
     tag: Overlay,
     /// Tells the owner's face from others, while a face is remembered.
     owner: Recognizer,
+    /// The phone session the faces are from.
+    session: u64,
 }
 
 impl VideoOut {
@@ -749,6 +751,7 @@ impl VideoOut {
             framing: Framing::new(),
             tag: Overlay::default(),
             owner: Recognizer::default(),
+            session: 0,
         }
     }
 
@@ -893,6 +896,15 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sink.poll(&shared, notify_ref);
         out.sync_size(&shared);
 
+        let session = shared.session();
+        if session != out.session {
+            // Another phone, or the same one again: nothing seen in the last one's picture counts.
+            out.session = session;
+            out.framing.restart();
+            out.tag.restart();
+            out.owner.restart();
+            shared.owner.stop_learning();
+        }
         let tag = shared.name_tag();
         // Learning a face needs the faces even while the sign is off.
         let faces = tag.shown() || shared.owner.learning().is_some();

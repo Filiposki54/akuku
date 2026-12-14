@@ -430,9 +430,11 @@ impl Finder {
         }
     }
 
+    /// Whether the finder can take a picture: nothing queued, nothing running, and its last find
+    /// taken, so the picture kept for a find is always the one it was made from.
     fn idle(&self) -> bool {
         let post = self.mailbox.post.lock().unwrap();
-        post.input.is_none() && !post.busy
+        post.input.is_none() && !post.busy && post.faces.is_none()
     }
 
     fn give(&self, input: Input) {

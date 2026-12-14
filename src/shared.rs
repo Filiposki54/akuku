@@ -375,6 +375,11 @@ impl Shared {
         s.active.connect(link)
     }
 
+    /// The connected phone's session, 0 with none; a new phone or a reconnect gets a new one.
+    pub fn session(&self) -> u64 {
+        self.state.lock().unwrap().active.id
+    }
+
     pub fn is_active(&self, id: u64) -> bool {
         self.state.lock().unwrap().active.is_active(id)
     }
