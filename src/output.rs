@@ -559,15 +559,9 @@ impl Renderer {
         } else {
             frame
         };
-        let (sw, sh) = (source.width() as usize, source.height() as usize);
-        let mut at = fit_rect(sw, sh, dw, dh);
-        if let Some(view) = view {
-            let (part, place) = Self::place(view, sw, sh, dw, dh);
-            if part == (0, 0, sw, sh) {
-                at = place;
-            } else if let Some(cropped) = Self::crop(source, part, &mut self.cropped) {
-                (source, at) = (cropped, place);
-            }
+        let (part, at, _) = Self::layout(source, view, dw, dh);
+        if let Some(part) = part {
+            source = Self::crop(source, part, &mut self.cropped);
         }
         // Bars need clearing only where the picture does not cover the whole output.
         let moved = self.placed.replace(at) != Some(at) && at != (0, 0, dw, dh);
@@ -578,6 +572,42 @@ impl Renderer {
             Self::render_yuyv(&mut self.yuyv, source, out, at, moved)?;
         }
         Ok(())
+    }
+
+    /// Where the picture, or the `view` of it, goes in a `dw x dh` output: the part of the picture
+    /// to crop (None for the whole picture), the output area it fills, and for the name tag where
+    /// the whole picture lands. A format `crop` cannot cut is shown whole.
+    fn layout(
+        frame: &Video,
+        view: Option<Rect>,
+        dw: usize,
+        dh: usize,
+    ) -> (Option<Area>, Area, Placement) {
+        let (sw, sh) = (frame.width() as usize, frame.height() as usize);
+        let whole = fit_rect(sw, sh, dw, dh);
+        let Some(view) = view else {
+            return (None, whole, Placement::whole(whole));
+        };
+        let (part, place) = Self::place(view, sw, sh, dw, dh);
+        if part == (0, 0, sw, sh) {
+            (None, place, Placement::whole(place))
+        } else if Self::croppable(frame.format()) {
+            (Some(part), place, Self::uncropped(part, place, sw, sh))
+        } else {
+            (None, whole, Placement::whole(whole))
+        }
+    }
+
+    /// Where the whole `sw x sh` picture lands when its `part` fills the output area `at`.
+    fn uncropped(part: Area, at: Area, sw: usize, sh: usize) -> Placement {
+        let (kx, ky) = (at.2 as f32 / part.2 as f32, at.3 as f32 / part.3 as f32);
+        Placement {
+            x: at.0 as f32 - part.0 as f32 * kx,
+            y: at.1 as f32 - part.1 as f32 * ky,
+            w: sw as f32 * kx,
+            h: sh as f32 * ky,
+            ..Placement::whole(at)
+        }
     }
 
     /// Lays a view of an `sw x sh` picture into a `dw x dh` output: the part of the picture inside
@@ -604,11 +634,10 @@ impl Renderer {
         ((x, y, w, h), (ox, oy, tw, th))
     }
 
-    /// Copies the `(x, y, w, h)` part of a planar picture into `into`, or gives None for a format
-    /// whose planes are not one byte per sample, which is then shown whole.
-    fn crop<'a>(src: &Video, (x, y, w, h): Area, into: &'a mut Option<Video>) -> Option<&'a Video> {
-        if !matches!(
-            src.format(),
+    /// Whether `crop` can cut this format: planar, one byte per sample.
+    fn croppable(format: Pixel) -> bool {
+        matches!(
+            format,
             Pixel::YUV420P
                 | Pixel::YUVJ420P
                 | Pixel::YUV422P
@@ -616,15 +645,17 @@ impl Renderer {
                 | Pixel::YUV444P
                 | Pixel::YUVJ444P
                 | Pixel::GRAY8
-        ) {
-            return None;
-        }
+        )
+    }
+
+    /// Copies the `(x, y, w, h)` part of a `croppable` picture into `into`.
+    fn crop<'a>(src: &Video, (x, y, w, h): Area, into: &'a mut Option<Video>) -> &'a Video {
         if into.as_ref().is_none_or(|v| {
             v.format() != src.format() || v.width() as usize != w || v.height() as usize != h
         }) {
             *into = Some(Video::new(src.format(), w as u32, h as u32));
         }
-        let dst = into.as_mut()?;
+        let dst = into.as_mut().unwrap();
         let (sw, sh) = (src.width() as usize, src.height() as usize);
         for p in 0..src.planes() {
             let (px, py) = (
@@ -639,7 +670,7 @@ impl Renderer {
                 to[row * ds..][..pw].copy_from_slice(&from[(py + row) * ss + px..][..pw]);
             }
         }
-        Some(dst)
+        dst
     }
 
     fn render_bgrz(
@@ -745,9 +776,9 @@ impl VideoOut {
         }
     }
 
-    /// Puts the name tag over the picture both outputs just got, and hands the face finder a
-    /// small copy of the picture when it is ready for one.
-    fn name_tag(&mut self, shared: &Arc<Shared>, frame: &Video) {
+    /// Puts the name tag over the picture, or the `view` of it, that both outputs just got, and
+    /// hands the face finder a small copy of the whole picture when it is ready for one.
+    fn name_tag(&mut self, shared: &Arc<Shared>, frame: &Video, view: Option<Rect>) {
         if !self.tag.sync(shared) {
             return;
         }
@@ -757,13 +788,15 @@ impl VideoOut {
         let timed = nametag::Timing::start();
         self.tag.step(Instant::now());
         let (w, h) = (self.width as usize, self.height as usize);
-        let (ox, oy, tw, th) = fit_rect(frame.width() as usize, frame.height() as usize, w, h);
-        let at = Placement { ox, oy, tw, th };
-        if let Some(out) = &mut self.frame {
-            self.tag.draw_bgrz(&mut out.pixels, w, h, at);
-        }
-        if let Some(buf) = self.sink.yuyv_mut() {
-            self.tag.draw_yuyv(buf, w, h, at);
+        let (_, _, at) = Renderer::layout(frame, view, w, h);
+        // Placed even with neither output, so a check without a window or camera sees it.
+        if let Some(corner) = self.tag.corner(h, at) {
+            if let Some(out) = &mut self.frame {
+                self.tag.draw_bgrz(&mut out.pixels, w, corner);
+            }
+            if let Some(buf) = self.sink.yuyv_mut() {
+                self.tag.draw_yuyv(buf, w, corner);
+            }
         }
         nametag::Timing::add(nametag::Timing::OVERLAY, timed, 1);
     }
@@ -915,11 +948,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                         yuyv,
                     ) {
                         Ok(()) => {
-                            // This experiment places the sign on the whole picture only; under
-                            // an auto-framing crop it would land in the wrong place.
-                            if view.is_none() {
-                                out.name_tag(&shared, &decoded);
-                            }
+                            out.name_tag(&shared, &decoded, view);
                             true
                         }
                         Err(e) => {
@@ -1253,6 +1282,47 @@ mod tests {
         let row = &past[4 * 16..5 * 16];
         assert!(row[..8].iter().all(|&y| y > 180), "{row:?}");
         assert!(row[8..].iter().all(|&y| y == BLACK_YUYV[0]), "{row:?}");
+    }
+
+    #[test]
+    fn framing_view_tells_the_name_tag_where_the_whole_picture_went() {
+        // Planar, as the phone sends it: other formats are shown whole.
+        let src = Video::new(Pixel::YUV420P, 32, 16);
+        // Into a 16x8 output.
+        let placed = |view: Rect| {
+            let (_, _, at) = Renderer::layout(&src, Some(view), 16, 8);
+            (at.x, at.y, at.w, at.h, (at.ox, at.oy, at.tw, at.th))
+        };
+        // The whole picture, halved into the output.
+        assert_eq!(
+            placed(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 32.0,
+                h: 16.0
+            }),
+            (0.0, 0.0, 16.0, 8.0, (0, 0, 16, 8))
+        );
+        // The right half's middle at full size: the whole picture reaches past the output.
+        assert_eq!(
+            placed(Rect {
+                x: 16.0,
+                y: 4.0,
+                w: 16.0,
+                h: 8.0
+            }),
+            (-16.0, -4.0, 32.0, 16.0, (0, 0, 16, 8))
+        );
+        // Past the right edge, only the left half of the output has picture.
+        assert_eq!(
+            placed(Rect {
+                x: 24.0,
+                y: 4.0,
+                w: 16.0,
+                h: 8.0
+            }),
+            (-24.0, -4.0, 32.0, 16.0, (0, 0, 8, 8))
+        );
     }
 
     #[test]
