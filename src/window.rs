@@ -2123,6 +2123,7 @@ impl Live {
             self.sidebar(c, &Rect::new(x, top, w, panel.bottom() - top), scale);
             return;
         }
+        let mut top = top;
         if self.controls.1.is_empty() {
             c.text(
                 &f.bold,
@@ -2132,7 +2133,11 @@ impl Live {
                 (ink, 1.0),
                 t.reload_phone_page,
             );
-            return;
+            // Auto-framing is the computer's own, so its switch stays without the phone's controls.
+            if self.tab != CameraTab::Image {
+                return;
+            }
+            top += 44.0 * s;
         }
         let rows: &[(&str, &str)] = match self.tab {
             CameraTab::Stream => &[
@@ -2333,14 +2338,8 @@ impl Live {
             if y > top {
                 c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
             }
-            c.text(
-                &f.bold,
-                size,
-                x,
-                mid + size * 0.34,
-                (ink, 1.0),
-                t.ctl_auto_framing,
-            );
+            let label = draw::ellipsize(&f.bold, size, t.ctl_auto_framing, w - 184.0 * scale);
+            c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), &label);
             let value = if self.framing { t.val_on } else { t.val_off };
             self.switch(
                 c,

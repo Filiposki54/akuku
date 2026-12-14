@@ -193,6 +193,11 @@ impl Framing {
         }
     }
 
+    /// Starts again from the whole picture, as for a new phone after the stream stopped.
+    pub fn restart(&mut self) {
+        self.key = (0, 0, 0, 0);
+    }
+
     /// The part of `frame` to show in an output of `out` pixels, or None while auto-framing is off.
     pub fn view(&mut self, frame: &Video, out: (u32, u32)) -> Option<Rect> {
         let finder = self.finder.as_ref()?;
@@ -359,7 +364,11 @@ impl Finder {
 
 impl Drop for Finder {
     fn drop(&mut self) {
-        self.mailbox.post.lock().unwrap().stop = true;
+        self.mailbox
+            .post
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop = true;
         self.mailbox.wake.notify_one();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

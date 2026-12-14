@@ -340,7 +340,8 @@ mutate() {
     site=$ROOT/site/index.html
     bin=$BIN
     if [[ $src == bin:* ]]; then
-      bin=${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}-bin
+      # The same target dir as the cargo mutations, so the dependencies build once.
+      bin=${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}
       mutant_bin "$id" "${src#bin:}" "$out" "$bin" | tee -a "$out/result.txt"
       (( PIPESTATUS[0] )) && { survived=1; continue; }
       bin=$bin/release/akuku

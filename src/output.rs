@@ -568,7 +568,8 @@ impl Renderer {
                 (source, at) = (cropped, place);
             }
         }
-        let moved = self.placed.replace(at) != Some(at);
+        // Bars need clearing only where the picture does not cover the whole output.
+        let moved = self.placed.replace(at) != Some(at) && at != (0, 0, dw, dh);
         if let Some(out) = bgrz {
             Self::render_bgrz(&mut self.bgrz, source, out, at, moved)?;
         }
@@ -583,18 +584,19 @@ impl Renderer {
     /// fills, with an even x and width for YUYV. Where the view reaches past the picture, the output
     /// keeps its black bars.
     fn place(view: Rect, sw: usize, sh: usize, dw: usize, dh: usize) -> (Area, Area) {
+        // The length comes from the visible part of the view, not from its rounded ends, so a crop
+        // panning at a constant zoom keeps its size and its scalers.
         let axis = |at: f32, size: f32, side: usize| {
-            let start = (at.max(0.0) as usize & !1).min(side.saturating_sub(2));
-            let end = ((at + size).ceil().max(0.0) as usize).min(side);
-            (
-                start,
-                (end.saturating_sub(start) & !1).clamp(2.min(side), side - start),
-            )
+            let start = (at.max(0.0) as usize).min(side.saturating_sub(2)) & !1;
+            let len = ((at + size).min(side as f32) - at.max(0.0))
+                .round()
+                .max(0.0) as usize;
+            (start, (len & !1).clamp(2.min(side), side - start))
         };
         let (x, w) = axis(view.x, view.w, sw);
         let (y, h) = axis(view.y, view.h, sh);
         let (kx, ky) = (dw as f32 / view.w, dh as f32 / view.h);
-        let ox = ((((x as f32 - view.x) * kx).max(0.0) as usize) & !1).min(dw.saturating_sub(2));
+        let ox = (((x as f32 - view.x) * kx).max(0.0) as usize).min(dw.saturating_sub(2)) & !1;
         let oy = (((y as f32 - view.y) * ky).max(0.0) as usize).min(dh.saturating_sub(1));
         let tw = ((((w as f32 * kx).round() as usize).min(dw - ox)) & !1).max(2.min(dw));
         let th = ((h as f32 * ky).round() as usize).clamp(1.min(dh), dh - oy);
@@ -759,6 +761,7 @@ impl VideoOut {
         }
         self.sink.fill_idle();
         self.renderer = Renderer::default();
+        self.framing.restart();
     }
 
     /// Whether a video source is currently active (a connected phone or an unpaused USB camera).
