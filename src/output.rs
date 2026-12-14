@@ -756,9 +756,12 @@ impl VideoOut {
     fn name_tag(&mut self, shared: &Shared, tag: &NameTag, frame: &Video) {
         let src = (frame.width(), frame.height());
         let now = Instant::now();
-        let faces = self.framing.faces();
         let active = tag.shown() || shared.owner.learning().is_some();
-        let whose = self.owner.pick(&shared.owner, active, faces, frame, now);
+        let picture = self.framing.take_picture();
+        let faces = self.framing.faces();
+        let whose = self
+            .owner
+            .pick(&shared.owner, active, faces, picture, src, now);
         self.tag.step(tag, faces, whose, src, now);
         let Some((part, place)) = self.renderer.shown else {
             return;
@@ -795,6 +798,8 @@ impl VideoOut {
         self.framing.restart();
         self.tag.restart();
         self.owner.restart();
+        // Learning a face goes on with the same phone only.
+        shared.owner.stop_learning();
     }
 
     /// Whether a video source is currently active (a connected phone or an unpaused USB camera).
@@ -892,6 +897,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         // Learning a face needs the faces even while the sign is off.
         let faces = tag.shown() || shared.owner.learning().is_some();
         out.framing.sync(shared.framing(), faces);
+        out.framing
+            .keep_pictures(Recognizer::wants_pictures(&shared.owner, faces));
 
         // The phone only asks: the brake is here, and the cover goes out instead of the picture.
         let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);

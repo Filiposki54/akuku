@@ -297,6 +297,9 @@ name-tag-font-no-hook ;; cargo:pixel_font_has_every_polish_letter_and_digit ;; s
 name-tag-sprite-unscaled ;; cargo:sign_fits_the_nick_and_scales_by_whole_cells ;; src/nametag.rs: let (w, h) = (cw * unit, ch * unit); ==> let (w, h) = (cw * unit, ch * 2);
 name-tag-old-picture ;; cargo:sign_forgets_the_face_when_the_picture_changes ;; src/nametag.rs: if src != self.src { ==> if false && src != self.src {
 name-tag-one-look ;; cargo:owner_face_is_learned_from_samples_saved_and_forgotten ;; src/nametag.rs: if learning.samples.len() < usize::from(SAMPLES) { ==> if learning.samples.len() < 1 {
+name-tag-two-people ;; cargo:learning_never_averages_two_people_and_a_bad_file_keeps_the_sign_off ;; src/nametag.rs: && Embedder::similarity(&Self::mean(&learning.samples), &sample) < MATCH ==> && false
+name-tag-partial-nobody ;; cargo:a_check_says_nobody_only_when_it_saw_every_face_of_this_phone ;; src/nametag.rs: None if check.complete => { ==> None if true => {
+name-tag-eyes-swapped ;; cargo:found_eyes_nose_and_mouth_let_the_embedder_know_a_face_anywhere ;; src/framing.rs: points: [point(0), point(1), point(2), point(3)], ==> points: [point(1), point(0), point(2), point(3)],
 name-tag-anyone-is-owner ;; cargo:sign_goes_only_over_the_owner_and_follows_them_between_checks ;; src/nametag.rs: .filter(|&(_, likeness)| likeness >= MATCH) ==> .filter(|&(_, likeness)| likeness >= -1.0)
 LIST
 )

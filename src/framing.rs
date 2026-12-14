@@ -165,6 +165,13 @@ pub struct Framing {
     /// Whether the crop is on; the finder may also run only for the name tag.
     crop: bool,
     faces: Option<Faces>,
+    /// Whether the name tag needs the picture each find was made from, and that picture: the one
+    /// fed to the finder, then the one its faces are in.
+    keep: bool,
+    fed_picture: Option<Video>,
+    picture: Option<Video>,
+    /// Bumped by `restart`, so a find of the last phone's picture is not taken for the next one's.
+    epoch: u64,
     scaler: Scaler,
     /// What the output shows now, and where it is heading.
     view: Rect,
@@ -188,6 +195,10 @@ impl Framing {
             finder: None,
             crop: false,
             faces: None,
+            keep: false,
+            fed_picture: None,
+            picture: None,
+            epoch: 0,
             scaler: Scaler::default(),
             view: none,
             aim: none,
@@ -216,17 +227,33 @@ impl Framing {
             self.finder = None;
             self.scaler = Scaler::default();
             self.faces = None;
+            self.fed_picture = None;
+            self.picture = None;
         }
+    }
+
+    /// Keeps the picture of each find from now on, for `take_picture`, or stops keeping it.
+    pub fn keep_pictures(&mut self, keep: bool) {
+        self.keep = keep;
+        if !keep {
+            self.fed_picture = None;
+            self.picture = None;
+        }
+    }
+
+    /// The picture the last find was made from, once, while `keep_pictures` is on.
+    pub fn take_picture(&mut self) -> Option<Video> {
+        self.picture.take()
     }
 
     /// Starts again from the whole picture, as for a new phone after the stream stopped.
     pub fn restart(&mut self) {
         self.key = (0, 0, 0, 0);
         self.faces = None;
-        // A find from the last phone's picture is not for the next one.
-        if let Some(finder) = &self.finder {
-            finder.take();
-        }
+        self.fed_picture = None;
+        self.picture = None;
+        // A find from the last phone's picture is not for the next one, also one still running.
+        self.epoch += 1;
     }
 
     /// The faces the finder last saw, while it runs.
@@ -243,20 +270,25 @@ impl Framing {
         let now = Instant::now();
         let found = finder
             .take()
-            .filter(|(_, size)| *size == (frame.width(), frame.height()));
+            .filter(|(_, size, epoch)| {
+                *size == (frame.width(), frame.height()) && *epoch == self.epoch
+            })
+            .map(|(faces, size, _)| (faces, size));
         if let Some((faces, size)) = &found {
             self.faces = Some(Faces {
                 found: faces.clone(),
                 src: *size,
                 at: now,
             });
+            self.picture = self.fed_picture.take();
         }
         if now - self.fed >= EVERY
             && finder.idle()
-            && let Some(input) = Input::new(&mut self.scaler, frame)
+            && let Some(input) = Input::new(&mut self.scaler, frame, self.epoch)
         {
             finder.give(input);
             self.fed = now;
+            self.fed_picture = self.keep.then(|| frame.clone());
         }
         if !self.crop {
             return None;
@@ -307,10 +339,11 @@ struct Input {
     h: usize,
     /// The size of the picture it was made from, so the finds map back to its pixels.
     src: (u32, u32),
+    epoch: u64,
 }
 
 impl Input {
-    fn new(scaler: &mut Scaler, frame: &Video) -> Option<Input> {
+    fn new(scaler: &mut Scaler, frame: &Video, epoch: u64) -> Option<Input> {
         let (sw, sh) = (frame.width() as usize, frame.height() as usize);
         let (_, _, w, h) = fit_rect(sw, sh, SIDE, SIDE);
         let (scaled, _) = scaler.run(frame, Pixel::RGB24, w as u32, h as u32).ok()?;
@@ -324,6 +357,7 @@ impl Input {
             w,
             h,
             src: (frame.width(), frame.height()),
+            epoch,
         })
     }
 }
@@ -332,7 +366,7 @@ impl Input {
 #[derive(Default)]
 struct Post {
     input: Option<Input>,
-    faces: Option<(Vec<Face>, (u32, u32))>,
+    faces: Option<(Vec<Face>, (u32, u32), u64)>,
     busy: bool,
     stop: bool,
 }
@@ -392,7 +426,7 @@ impl Finder {
             });
             let mut post = mailbox.post.lock().unwrap();
             post.busy = false;
-            post.faces = Some((faces, input.src));
+            post.faces = Some((faces, input.src, input.epoch));
         }
     }
 
@@ -406,7 +440,7 @@ impl Finder {
         self.mailbox.wake.notify_one();
     }
 
-    fn take(&self) -> Option<(Vec<Face>, (u32, u32))> {
+    fn take(&self) -> Option<(Vec<Face>, (u32, u32), u64)> {
         self.mailbox.post.lock().unwrap().faces.take()
     }
 }
@@ -598,5 +632,70 @@ mod tests {
             r = r.ease(to, 1.0 / 30.0);
         }
         assert_eq!(r, to);
+    }
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+    use crate::face::{Embedder, Rgb};
+
+    /// The public-domain portrait the E2E checks stream (`face.pgm`), drawn twice as large at
+    /// `left` into a grey 1280 x 720 RGB picture.
+    fn portrait_at(left: usize) -> Vec<u8> {
+        let raw: &[u8] = include_bytes!("../.agents/skills/verify-akuku/face.pgm");
+        let (w, h) = (256, 256);
+        let px = &raw[raw.len() - w * h..];
+        let mut rgb = vec![90u8; 1280 * 720 * 3];
+        for y in 0..(2 * h).min(720) {
+            for x in 0..2 * w {
+                let v = px[(y / 2) * w + x / 2];
+                let i = (y * 1280 + x + left) * 3;
+                rgb[i..i + 3].copy_from_slice(&[v, v, v]);
+            }
+        }
+        rgb
+    }
+
+    #[test]
+    fn found_eyes_nose_and_mouth_let_the_embedder_know_a_face_anywhere() {
+        let (model, embedder) = (Model::load().unwrap(), Embedder::load().unwrap());
+        let (sw, sh) = (1280, 720);
+        let (_, _, w, h) = fit_rect(sw, sh, SIDE, SIDE);
+        let looks: Vec<_> = [50, 700]
+            .into_iter()
+            .map(|left| {
+                let full = portrait_at(left);
+                let mut rgb = Vec::with_capacity(w * h * 3);
+                for y in 0..h {
+                    for x in 0..w {
+                        let i = ((y * sh / h) * sw + x * sw / w) * 3;
+                        rgb.extend_from_slice(&full[i..i + 3]);
+                    }
+                }
+                let input = Input {
+                    rgb,
+                    w,
+                    h,
+                    src: (sw as u32, sh as u32),
+                    epoch: 0,
+                };
+                let face = model.faces(&input).unwrap()[0];
+                // The eye on the left of the picture comes first, and the mouth is below the eyes.
+                let [a, b, _, mouth] = face.points;
+                assert!(a.0 < b.0 && mouth.1 > a.1.max(b.1), "{:?}", face.points);
+                let picture = Rgb {
+                    w: sw,
+                    h: sh,
+                    data: full,
+                };
+                embedder.embed(&picture, &[face.points]).unwrap()[0]
+            })
+            .collect();
+        let like = Embedder::similarity(&looks[0], &looks[1]);
+        assert!(
+            like >= crate::nametag::MATCH,
+            "the same face in two places: {like}"
+        );
     }
 }
