@@ -33,6 +33,9 @@ const FOLLOW_SECS: f32 = 0.12;
 /// A face moving less than this (in picture heights) does not move the sign: it hides the few
 /// pixels the detector wobbles between frames.
 const DEAD_ZONE: f32 = 0.008;
+/// The sign turns to the next quarter only when the head points this many degrees away from
+/// its current one, so tilting the head does not flip it.
+const TURN_AFTER: f32 = 55.0;
 /// Cosine similarity from which a face is the owner's. Measured on public-domain portraits:
 /// same person p5 0.62, different people max 0.30.
 pub const MATCH: f32 = 0.45;
@@ -262,19 +265,30 @@ impl Tag {
     }
 }
 
-/// Where the sign points, in units of the picture: the centre above the head.
+/// The face the sign belongs to, in units of the picture: its centre (x of the width, y of the
+/// height), its size (of the height) and where the top of the head points, in degrees clockwise
+/// from straight up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
     pub x: f32,
     pub y: f32,
+    pub size: f32,
+    pub angle: f32,
 }
 
 impl Spot {
-    /// A little above the top of the head: the face box ends at the brow.
     fn over(face: &Face, w: f32, h: f32) -> Spot {
+        // Up is from the mouth to between the eyes, which holds however the camera is turned.
+        let [eye_a, eye_b, _, mouth] = face.points;
+        let up = (
+            (eye_a.0 + eye_b.0) / 2.0 - mouth.0,
+            (eye_a.1 + eye_b.1) / 2.0 - mouth.1,
+        );
         Spot {
             x: (face.x + face.w / 2.0) / w,
-            y: (face.y - face.h * 0.55) / h,
+            y: (face.y + face.h / 2.0) / h,
+            size: face.w.max(face.h) / h,
+            angle: up.0.atan2(-up.1).to_degrees(),
         }
     }
 }
@@ -698,9 +712,10 @@ impl PixelFont {
 /// The sign, drawn once per nick and size: white pixel letters on a see-through dark box, the
 /// way games label players.
 struct Sprite {
-    key: (String, usize),
-    /// Width in cells, before scaling.
+    key: (String, usize, u8),
+    /// Width and height in cells, before scaling and turning.
     cols: usize,
+    rows: usize,
     w: usize,
     h: usize,
     /// 0x00RRGGBB with an alpha byte on top; alpha 0 is see-through.
@@ -714,7 +729,8 @@ impl Sprite {
     /// The box darkens what is behind it by this much (of 255).
     const BACKDROP: u8 = 100;
 
-    fn new(nick: &str, unit: usize) -> Sprite {
+    /// `turn` is in quarters clockwise, so the letters stand the way the head does.
+    fn new(nick: &str, unit: usize, turn: u8) -> Sprite {
         let (tw, th, text) = PixelFont::render(nick);
         // One cell of box around the letters.
         let (cw, ch) = (tw + 2, th + 2);
@@ -726,10 +742,20 @@ impl Sprite {
                 }
             }
         }
-        let (w, h) = (cw * unit, ch * unit);
+        let (gw, gh) = if turn % 2 == 1 { (ch, cw) } else { (cw, ch) };
+        let cell = |gx: usize, gy: usize| {
+            let (sx, sy) = match turn {
+                0 => (gx, gy),
+                1 => (gy, ch - 1 - gx),
+                2 => (cw - 1 - gx, ch - 1 - gy),
+                _ => (cw - 1 - gy, gx),
+            };
+            cells[sy * cw + sx]
+        };
+        let (w, h) = (gw * unit, gh * unit);
         let mut argb = vec![0u32; w * h];
         for (i, px) in argb.iter_mut().enumerate() {
-            let (color, alpha) = cells[(i / w / unit) * cw + (i % w) / unit];
+            let (color, alpha) = cell((i % w) / unit, i / w / unit);
             *px = (u32::from(alpha) << 24) | color;
         }
         let yuva = argb
@@ -749,8 +775,9 @@ impl Sprite {
             })
             .collect();
         Sprite {
-            key: (nick.to_owned(), unit),
+            key: (nick.to_owned(), unit, turn),
             cols: cw,
+            rows: ch,
             w,
             h,
             argb,
@@ -772,6 +799,8 @@ pub struct Overlay {
     stepped: Option<Instant>,
     sprite: Option<Sprite>,
     nick: String,
+    /// Quarter turns clockwise of the sign, following the head.
+    turn: u8,
 }
 
 /// Where in an output buffer the picture went, as `fit_rect` returns it.
@@ -837,6 +866,15 @@ impl Overlay {
             if (aim.y - target.y).abs() > DEAD_ZONE {
                 aim.y = target.y;
             }
+            if (aim.size - target.size).abs() > DEAD_ZONE {
+                aim.size = target.size;
+            }
+            // The sign turns a quarter at a time with the camera, not with every tilt of the head.
+            let off =
+                (target.angle - f32::from(self.turn) * 90.0 + 540.0).rem_euclid(360.0) - 180.0;
+            if self.pos.is_none() || off.abs() > TURN_AFTER {
+                self.turn = ((target.angle / 90.0).round() as i32).rem_euclid(4) as u8;
+            }
         }
         let visible = seen.is_some() && !self.nick.is_empty();
         self.alpha = (self.alpha + if visible { dt } else { -dt } / FADE_SECS).clamp(0.0, 1.0);
@@ -847,6 +885,7 @@ impl Overlay {
             let k = 1.0 - (-dt / FOLLOW_SECS).exp();
             pos.x += (aim.x - pos.x) * k;
             pos.y += (aim.y - pos.y) * k;
+            pos.size += (aim.size - pos.size) * k;
         }
         if self.alpha == 0.0 && !visible {
             self.pos = None;
@@ -854,33 +893,57 @@ impl Overlay {
         }
     }
 
-    /// Where the sign's top-left corner goes in a buffer, kept inside the picture.
+    /// Where the sign's top-left corner goes in a buffer: beyond the top of the head, inside the
+    /// picture and never over the face. In a close-up with no room above the head the sign gets
+    /// smaller, down to half, and then goes rather than cover the face.
     fn corner(&mut self, height: usize, at: Placement) -> Option<(usize, usize)> {
         let pos = self.pos?;
         if self.alpha <= 0.0 || self.nick.is_empty() {
             return None;
         }
-        // 8 px cells at 1080p, smaller when a long nick would not fit a narrow picture.
-        let cols = match &self.sprite {
-            Some(s) if s.key.0 == self.nick => s.cols,
-            _ => PixelFont::render(&self.nick).0 + 2,
+        let (cols, rows) = match &self.sprite {
+            Some(s) if s.key.0 == self.nick => (s.cols, s.rows),
+            _ => {
+                let (w, h, _) = PixelFont::render(&self.nick);
+                (w + 2, h + 2)
+            }
         };
-        let unit = (height / 135).max(2).min(at.tw / cols).max(1);
-        if self
-            .sprite
-            .as_ref()
-            .is_none_or(|s| s.key != (self.nick.clone(), unit))
-        {
-            self.sprite = Some(Sprite::new(&self.nick, unit));
-        }
-        let s = self.sprite.as_ref()?;
-        if s.w > at.tw || s.h > at.th {
+        let (ox, oy, tw, th) = (at.ox as f32, at.oy as f32, at.tw as f32, at.th as f32);
+        let (cx, cy, size) = (ox + pos.x * tw, oy + pos.y * th, pos.size * th);
+        // From the face's edge on the side of the top of the head to the picture's edge, and how
+        // much picture there is across.
+        let (room, across) = match self.turn {
+            0 => (cy - size / 2.0 - oy, tw),
+            1 => (ox + tw - cx - size / 2.0, th),
+            2 => (oy + th - cy - size / 2.0, tw),
+            _ => (cx - size / 2.0 - ox, th),
+        };
+        // The gap leaves the hair free; the least of it still keeps the sign off the forehead.
+        let (gap, least) = (size * 0.55, size * 0.1);
+        // 8 px cells at 1080p.
+        let full = (height / 135).max(2);
+        let unit = full
+            .min(((room - least) / rows as f32).max(0.0) as usize)
+            .min(across as usize / cols);
+        if unit < (full / 2).max(2) {
             return None;
         }
-        let x = at.ox as f32 + pos.x * at.tw as f32 - s.w as f32 / 2.0;
-        let y = at.oy as f32 + pos.y * at.th as f32 - s.h as f32;
-        let x = x.clamp(at.ox as f32, (at.ox + at.tw - s.w) as f32).round() as usize;
-        let y = y.clamp(at.oy as f32, (at.oy + at.th - s.h) as f32).round() as usize;
+        let key = (self.nick.clone(), unit, self.turn);
+        if self.sprite.as_ref().is_none_or(|s| s.key != key) {
+            self.sprite = Some(Sprite::new(&self.nick, unit, self.turn));
+        }
+        let s = self.sprite.as_ref()?;
+        let (w, h) = (s.w as f32, s.h as f32);
+        let depth = (rows * unit) as f32;
+        let base = gap.min(room - depth);
+        let (x, y) = match self.turn {
+            0 => (cx - w / 2.0, cy - size / 2.0 - base - depth),
+            1 => (cx + size / 2.0 + base, cy - h / 2.0),
+            2 => (cx - w / 2.0, cy + size / 2.0 + base),
+            _ => (cx - size / 2.0 - base - depth, cy - h / 2.0),
+        };
+        let x = x.clamp(ox, ox + tw - w).round() as usize;
+        let y = y.clamp(oy, oy + th - h).round() as usize;
         Timing::position(x, y);
         Some((x, y))
     }
@@ -953,10 +1016,15 @@ mod tests {
 
     #[test]
     fn sign_fits_the_nick_and_scales_by_whole_cells() {
-        let small = Sprite::new("Ala", 2);
-        let big = Sprite::new("Ala", 5);
+        let small = Sprite::new("Ala", 2, 0);
+        let big = Sprite::new("Ala", 5, 0);
         assert_eq!((big.w * 2, big.h * 2), (small.w * 5, small.h * 5));
-        assert!(Sprite::new("Grzegorz Brzęczyszczykiewicz", 2).w > small.w);
+        assert!(Sprite::new("Grzegorz Brzęczyszczykiewicz", 2, 0).w > small.w);
+        let turned = Sprite::new("Ala", 2, 1);
+        assert_eq!((turned.w, turned.h), (small.h, small.w));
+        // A quarter clockwise: the sign's top-left corner goes to the top right.
+        assert_eq!(turned.argb[turned.w - 1], small.argb[0]);
+        assert_eq!(turned.argb[0], small.argb[(small.h - 1) * small.w]);
     }
 
     #[test]
@@ -978,6 +1046,63 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The sign's corner and size for one face, as the first frame after it appears.
+    fn placed(x: f32, y: f32, size: f32, angle: f32) -> Option<(usize, usize, usize, usize)> {
+        let mut o = Overlay {
+            nick: "Ala".into(),
+            ..Overlay::default()
+        };
+        o.follow(Instant::now(), Some(Spot { x, y, size, angle }));
+        o.alpha = 1.0;
+        let at = Placement {
+            ox: 0,
+            oy: 0,
+            tw: 1920,
+            th: 1080,
+        };
+        let (cx, cy) = o.corner(1080, at)?;
+        let s = o.sprite.as_ref().unwrap();
+        Some((cx, cy, s.w, s.h))
+    }
+
+    #[test]
+    fn sign_stays_off_the_face_and_turns_with_the_camera() {
+        // Room above the head: a full-size sign wholly above the face (its top edge at y 432).
+        let (_, y, w, h) = placed(0.5, 0.5, 0.2, 0.0).unwrap();
+        assert!(w > h && y + h <= 432, "above the face, got y {y} h {h}");
+        let full = h;
+        // Little room: a smaller sign, still off the face (its top edge at y 108).
+        let (_, y, _, h) = placed(0.5, 0.4, 0.6, 0.0).unwrap();
+        assert!(
+            h < full && y + h <= 108,
+            "smaller above the face, got y {y} h {h}"
+        );
+        // A close-up with no room above the head: no sign rather than one on the face.
+        assert_eq!(placed(0.5, 0.35, 0.6, 0.0), None);
+        // The camera turned a quarter: the top of the head points right, so does the sign.
+        let (x, _, w, h) = placed(0.5, 0.5, 0.2, 85.0).unwrap();
+        assert!(h > w && x >= 960 + 108, "beside the head, got x {x}");
+        // A tilt of the head does not turn the sign; a turn of the camera does.
+        let mut o = Overlay {
+            nick: "Ala".into(),
+            ..Overlay::default()
+        };
+        let t0 = Instant::now();
+        for (i, (angle, turn)) in [(0.0, 0), (40.0, 0), (-50.0, 0), (80.0, 1), (40.0, 1)]
+            .into_iter()
+            .enumerate()
+        {
+            let spot = Spot {
+                x: 0.5,
+                y: 0.5,
+                size: 0.2,
+                angle,
+            };
+            o.follow(t0 + Duration::from_millis(33 * i as u64), Some(spot));
+            assert_eq!(o.turn, turn, "at {angle} degrees");
+        }
+    }
+
     #[test]
     fn sign_holds_still_in_the_dead_zone_follows_a_move_and_fades() {
         let mut o = Overlay {
@@ -986,7 +1111,14 @@ mod tests {
         };
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
-        let spot = |x: f32| Some(Spot { x, y: 0.2 });
+        let spot = |x: f32| {
+            Some(Spot {
+                x,
+                y: 0.2,
+                size: 0.2,
+                angle: 0.0,
+            })
+        };
         o.follow(at(0), spot(0.5));
         assert_eq!(o.pos, spot(0.5), "a new face gets the sign where it is");
         // Detector wobble smaller than the dead zone does not move the sign at all.
