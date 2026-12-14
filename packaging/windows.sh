@@ -57,7 +57,7 @@ for f in scrcpy.exe SDL3.dll avformat-63.dll libusb-1.0.dll; do cp "${SC[0]}$f" 
 cp LICENSE THIRD-PARTY.md packaging/READ-ME-FIRST.txt "$D/"
 # The installer, the shortcuts and the uninstall entry take their icon from akuku.ico.
 cp assets/brand/akuku.ico "$D/"
-cp packaging/texts/* assets/fonts/OFL-*.txt "$D/licenses/"
+cp packaging/texts/* assets/fonts/OFL-*.txt assets/models/LICENSE-*.txt "$D/licenses/"
 cp "${PT}NOTICE.txt" "$D/licenses/android-platform-tools-NOTICE.txt"
 python3 packaging/licenses.py "$TARGET" > "$D/licenses/RUST-LIBRARIES.txt"
 # The 32-bit libunwind from llvm-mingw carries llvm-mingw's own build path, which on GitHub

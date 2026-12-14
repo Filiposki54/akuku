@@ -295,6 +295,7 @@ pub struct Shared {
     frame: Mutex<Option<Arc<Frame>>>,
     state: Mutex<State>,
     state_dir: OnceLock<PathBuf>,
+    framing: AtomicBool,
 }
 
 impl Shared {
@@ -308,6 +309,7 @@ impl Shared {
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
             need_key: AtomicBool::new(false),
+            framing: AtomicBool::new(false),
             frame: Mutex::new(None),
             state: Mutex::new(State::default()),
             state_dir: OnceLock::new(),
@@ -668,6 +670,19 @@ impl Shared {
         if let Some(dir) = self.state_dir.get() {
             crate::setup::write_orient(dir, orient);
         }
+    }
+
+    /// Turns auto-framing on or off and keeps the choice for the next start.
+    pub fn set_framing(&self, on: bool) {
+        if self.framing.swap(on, Ordering::Relaxed) != on
+            && let Some(dir) = self.state_dir.get()
+        {
+            crate::setup::write_framing(dir, on);
+        }
+    }
+
+    pub fn framing(&self) -> bool {
+        self.framing.load(Ordering::Relaxed)
     }
 
     pub fn orient(&self) -> Orientation {

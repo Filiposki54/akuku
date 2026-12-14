@@ -16,6 +16,7 @@ The program itself is under the [MIT license](LICENSE). The Windows package also
 | Dela Gothic One (subsets, built into the program) | SIL OFL 1.1 | [Dela Gothic One](https://github.com/google/fonts/tree/main/ofl/delagothicone) |
 | DM Mono Regular (subset, built into the program) | SIL OFL 1.1 | [DM Mono](https://github.com/google/fonts/tree/main/ofl/dmmono) |
 | Noto Sans JP Bold (subset, built into the program) | SIL OFL 1.1 | [Noto Sans JP](https://github.com/google/fonts/tree/main/ofl/notosansjp) |
+| BlazeFace short-range face detector `blaze_face_short_range.tflite` from MediaPipe (unmodified, built into the program, used only when auto-framing is on) | Apache 2.0, text in `licenses/LICENSE-BlazeFace.txt` | [MediaPipe face detector](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector) |
 | Rust libraries (built into the program) | MIT, Apache 2.0, BSD, ISC, MPL-2.0, Unlicense, WTFPL and similar | listed in `licenses/RUST-LIBRARIES.txt` |
 
 The Linux package (`akuku-linux-x64.tar.gz`) contains `libavcodec`, `libavutil`, `libswscale` and
