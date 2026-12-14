@@ -5,12 +5,12 @@ const STATE = `(() => {
   const q = (s) => document.querySelector(s);
   const shown = (s) => !!q(s) && !q(s).hidden;
   const status = q('#status')?.dataset.key ?? q('#status')?.textContent ?? '';
-  const stats = q('#stats')?.textContent ?? '';
+  const stats = q('#stats')?.dataset.key ?? q('#stats')?.textContent ?? '';
   const fps = +(stats.match(/computer: (\\d+) fps/)?.[1] ?? 0);
   return {
-    status, stats, fps, sub: q('#sub')?.textContent ?? '', kind: document.body?.dataset.state ?? '',
+    status, stats, fps, sub: q('#sub')?.dataset.key ?? q('#sub')?.textContent ?? '', kind: document.body?.dataset.state ?? '',
     trust: shown('#trust'), takeover: shown('#takeover'), start: shown('#start'),
-    lens: q('#lensName')?.textContent ?? '', track: typeof stream !== 'undefined' ? stream?.getVideoTracks()[0]?.id ?? '' : '',
+    lens: q('#lensName')?.dataset.key ?? q('#lensName')?.textContent ?? '', track: typeof stream !== 'undefined' ? stream?.getVideoTracks()[0]?.id ?? '' : '',
     marked: typeof reloadMarker !== 'undefined',
     clean: location.hash === '' && !history.state?.sheet,
     paused: document.body?.dataset.paused === 'true',

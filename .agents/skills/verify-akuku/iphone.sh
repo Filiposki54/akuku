@@ -26,7 +26,7 @@ sleep 2
 AKUKU_VERIFY_LINK=iphone AKUKU_VERIFY_FAKE_CAMERA=fps=60 "$V" phone || { "$V" cleanup; exit 1; }
 probe='(() => { const v = document.querySelector("video"), t = v.srcObject?.getVideoTracks()[0];
   return [v.videoWidth, v.videoHeight, Math.round(t?.getSettings().frameRate || 0),
-   +(document.querySelector("#stats").textContent.match(/computer: (\d+)/) || [0, 0])[1],
+   +((document.querySelector("#stats").dataset.key ?? document.querySelector("#stats").textContent).match(/computer: (\d+)/) || [0, 0])[1],
    document.querySelector("#sub").textContent + " · " + (document.querySelector("#stats").textContent.match(/[\d.]+ Mb\/s/) || [""])[0]].join(" "); })()'
 mode() {
   local label=$1 button=$2 width=$3 fps=$4 w h cam got sub
@@ -39,7 +39,7 @@ mode() {
   fail "$label: camera ${w}x${h} at $cam fps, computer $got fps, page \"$sub\""
 }
 mode "cable 1080p30" "#r1080" 1920 20
-"$V" eval 'document.querySelector("#sub").textContent' | grep -q 'USB cable' && pass "phone page shows the USB cable link" || fail "phone page link label"
+"$V" eval 'document.querySelector("#sub").dataset.key ?? document.querySelector("#sub").textContent' | grep -q 'USB cable' && pass "phone page shows the USB cable link" || fail "phone page link label"
 mode "cable 1080p60" "#m60" 1920 50
 "$V" shot cable-1080p60.png >/dev/null
 mode "cable 4K60" "#r2160" 3840 40
