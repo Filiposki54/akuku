@@ -14,13 +14,12 @@ With USB debugging on, Akuku forwards the port with `adb` and opens the camera p
 
 - Turn on USB debugging, plug the phone in and confirm.
 
-## Driving it with verify.sh
+## Testing on Android
 
-Preconditions:
-
-- A real Android phone with USB debugging, `adb` and `scrcpy`. `verify.sh` launches with `--no-usb`, so start Akuku without it for this feature.
-
-- **Not automated.** Report USB as not verified and ask the maintainer to test it with their phone.
+- Follow the [physical phone instructions](../SKILL.md#physical-phone). Check `adb devices` locally. Akuku tries every authorized device, so keep unrelated devices out of the test environment or skip USB. Never stop a foreign adb server.
+- For a new test session, use a real Android phone with USB debugging, `adb` and `scrcpy`. Launch the candidate with isolated state and USB enabled. `verify.sh` uses `--no-usb`.
+- Confirm the active page and transport. The USB page comes from the desktop build, while the Wi-Fi QR code opens GitHub Pages. Connecting a cable alone does not establish which page is in use.
+- Once the test phone connects, use the Akuku window or available phone UI controls. Check the requested lens, resolution or frame rate on the computer and restore the starting mode. Report unsupported or unreachable steps as `SKIP`.
 
 ## Gotchas
 

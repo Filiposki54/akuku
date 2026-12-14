@@ -19,8 +19,18 @@ Preconditions:
 - A Wayland session on Hyprland with `grim`, and the run launched without `AKUKU_VERIFY_NO_WINDOW`.
 
 - **QR code.** Run `verify.sh launch`, then `verify.sh window`. `window.png` shows the QR code.
-- **Picture.** Run `verify.sh phone`, wait 2 s, then `verify.sh window`. `window.png` shows the test pattern and the status line starts with `Wi-Fi`.
+- **Picture.** Once `verify.sh phone` reports decoded frames, run `verify.sh window`. `window.png` shows the test pattern and the status line starts with `Wi-Fi`.
 - **Proof.** Keep both `window.png` files: copy the first one before you take the second.
+
+## Camera panel
+
+For changes to desktop controls, drive the actual window. The automated `desktop-controls` scenario replays messages and skips window input.
+
+1. Open Camera with `D` on a live preview and find Rotation. Note the starting angle and the picture orientation.
+2. Click the right arrow. Verify a quarter turn in the computer picture and the corresponding selection on the phone. For the test browser, `verify.sh eval "document.querySelector('#paneFrame button[id^=o][aria-pressed=true]').id"` reads the selected angle.
+3. Click the left arrow. Check that the angle and picture return and frames still arrive. Restore the original panel state. If either side is inaccessible, report that observation as `SKIP`.
+
+For layout or wording changes, inspect the populated tabs in Polish and English in the test session. Look for clipped text, ambiguous actions and missing feedback. Use one theme and restore the original language.
 
 ## Gotchas
 

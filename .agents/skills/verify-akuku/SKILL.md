@@ -101,10 +101,20 @@ unshare -rnm bash -c 'mount -t tmpfs none /sys/class/video4linux; ip link set lo
   AKUKU_VERIFY_NO_WINDOW=1 .agents/skills/verify-akuku/verify.sh all'
 ```
 
-## Not covered
+## Physical phone
+
+The agent runs the test. Use a phone offered for this session when the result depends on hardware. Collect any necessary requests for physical help (connect, unlock, approve a device prompt) into one short message. Continue independent checks while waiting. If access or control is unavailable, report the exact step as `SKIP` and why.
+
+Prefer an isolated test session. If the maintainer offers a running session, assign just one agent to it. Only try reversible actions with a known way back. Never disconnect, reset pairing or restart that session. Run interruption checks on a separate test instance.
+
+Check which build and page the phone actually loaded. A published page cannot prove an unpublished edit. For Android USB see [usb.md](features/usb.md), for iPhone see [iphone-hotspot.md](features/iphone-hotspot.md).
+
+Use the [desktop rotation check](features/preview-window.md#camera-panel) for a reversible example. For a hardware change, also try the affected control in isolation and check that the picture recovers without restarting. Restore test settings, close only sessions you started and keep private camera images and device identifiers out of the PR.
+
+## Not covered by the automated run
 
 - Chrome Translate itself, real camera hardware, and Chrome's Local Network Access prompt on a page from github.io need a real phone. `notranslate` and the layout checks cover what can be checked here.
-- USB (adb and scrcpy) needs a real phone. Use `--no-usb` here and ask the maintainer to test USB with their phone.
+- USB (adb and scrcpy) needs a separate physical phone session. The automated run uses `--no-usb`.
 - iPhone over USB needs a real iPhone. `iphone.sh` simulates its Personal Hotspot link in a network namespace. See `features/iphone-hotspot.md`.
 - The published GitHub Pages copy of the phone page changes only after a merge. After a merge that changes `src/phone.html`, check that the commit's `pages` run succeeded.
 - Windows runs only in the maintainer's VM: `packaging/test-windows.sh`. See AGENTS.md.

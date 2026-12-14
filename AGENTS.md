@@ -40,6 +40,7 @@ The last command starts Akuku, opens the phone page from your working tree on a 
 
 Proof is not automatically a permanent test:
 
+- **Changed interactions:** The author drives the real UI. Check the effect where the user sees it, undo the change when reversible and try one relevant failure or interruption. Reuse existing scenarios and PR evidence. For hardware-dependent phone changes, follow the [physical phone instructions](.agents/skills/verify-akuku/SKILL.md#physical-phone) before merge, since the phone page ships immediately.
 - **Every bug fix needs a before/after proof** in the PR (fails before the fix, passes after).
 - **Backend changes** (pairing, TLS, WebRTC, origin/replay, virtual camera, installer, persistence) keep focused permanent tests. Every permanent Rust or phone test gets a mutation that turns it red (`verify.sh mutate`) and a row in `docs/testing.md`; CI camera/package jobs follow `docs/testing.md`.
 - **Frontend/UI changes** are verified by running the real surface and attaching cropped before/after screenshots. New user-visible features get a `features.json` scenario, while cosmetic or layout tweaks do not need brittle unit tests.
@@ -61,7 +62,7 @@ GitHub Actions builds Linux, macOS and Windows on every PR. If a check fails for
 - Fill in `.github/pull_request_template.md` completely, including the final tested SHA and any unverified blind spots.
 - Before you open the PR, get a review from an AI provider other than the one that wrote the change, using `.agents/review-checklist.md`. For pairing, TLS or WebRTC changes, get three reviews from three providers. Put each reviewer's provider and model, score and one-line summary in the PR description.
 - Crop proof screenshots to the Akuku window and the phone page. Host them in the PR body. Do not commit them.
-- After a merge that changes `src/phone.html`, wait for that commit's `pages` run to succeed before you ask the maintainer to test with their phone. Remind them to hard-reload the page.
+- After a merge that changes `src/phone.html`, wait for that commit's `pages` run to succeed before checking the published page. Hard-reload it on the test phone.
 
 ## Public repo
 
@@ -72,14 +73,22 @@ This repo is public. Machine-local paths, usernames, pairing tokens, certificate
 | No local paths, usernames, tokens, fingerprints, LAN or `file://` URLs in PR text, comments, issues, gists, commit messages or added lines | `scripts/public-check.sh`, run by the Claude Code hook in `.claude/settings.json` before `gh` and `git` commands that publish, and by the `public-check` workflow on every PR |
 | Screenshots show no path, username or address bar | Not enforced. Crop or black them out yourself. Do not ask the maintainer to. |
 
+## Usability check for feature releases
+
+Before opening a release PR with new user-facing features, the release agent delegates one short session (aim for 10–15 minutes) to an agent who did not implement them. Give it the candidate build, the user goals since the last release and safe test setup instructions. Keep the independent code review separate.
+
+> Start with the app, before reading the implementation or diff. Try the new tasks without a click script. Can you find the controls, understand their labels and see the expected result? Undo a change, switch language and interrupt a relevant task in the test session, then recover. For example, disconnect with Settings open and try to resume. Record confusing or ineffective actions before investigating the code.
+
+The release agent summarizes actions and observed effects under `Verification` in the release PR. Put gaps and reasons under `Not verified` as `SKIP`, including an unavailable agent or device. Report reproducible failures separately from skips and recheck affected tasks after fixes. Reuse hardware evidence from unchanged features. No extra form for routine PRs.
+
 ## Releases
 
 Only when the maintainer asks for one.
 
-1. In a PR, bump `version` in `Cargo.toml` and run `cargo update -p akuku` (CI builds with `--locked`).
+1. Bump `version` in `Cargo.toml`, run `cargo update -p akuku` (CI builds with `--locked`) and perform the usability check above for feature releases. Open the release PR.
 2. After the maintainer merges it, tag that merge commit: `git tag vX.Y.Z <merge-sha> && git push origin vX.Y.Z`. Never run `gh release create` yourself. CI makes the draft.
 3. Wait for the tag's `release` job to finish and for `gh release view vX.Y.Z` to show the draft.
 4. Run `packaging/test-windows.sh vX.Y.Z`. It installs the release's AkukuSetup.exe in the maintainer's local Windows VM with a fake camera over WebRTC, and exits non-zero unless the result is `RESULT: PASS`. Prepend the verdict, the commit SHA and the time to the draft's notes: read the body, prepend, then `gh release edit vX.Y.Z --notes-file <file>`.
-5. Ask the maintainer to test with their phone and publish the draft.
+5. Summarize the results and remaining risks for the maintainer and ask them to publish the draft.
 
 Versions are `0.MINOR.PATCH`. A new feature bumps MINOR. A fix-only release bumps PATCH.

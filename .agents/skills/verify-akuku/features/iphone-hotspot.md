@@ -18,4 +18,4 @@ It runs `verify.sh` in a private network namespace (`unshare -rn`), so it needs 
 
 ## Not covered
 
-- A real iPhone, the `ipheth` driver and the iPhone's Trust prompt. Ask the maintainer to test with their iPhone.
+- The simulation cannot verify a real iPhone, the `ipheth` driver or the Trust prompt. For those checks follow the [physical phone instructions](../SKILL.md#physical-phone).
