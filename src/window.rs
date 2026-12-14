@@ -677,7 +677,9 @@ impl Shell {
             .then(|| Rect::new(x, (Self::HEADER * s - height) / 2.0, width, height))
     }
 
-    fn header(&self, c: &mut Canvas, colors: Palette, status: &str, theme: &ThemeButton) {
+    /// Draws the brand, the theme button, the status on the right and the accent strip. Returns
+    /// where the brand ends, so the live window can put its own status after it.
+    fn header(&self, c: &mut Canvas, colors: Palette, status: &str, theme: &ThemeButton) -> f32 {
         let s = self.scale;
         let f = draw::fonts();
         let mid = Self::HEADER * s * 0.5;
@@ -693,11 +695,13 @@ impl Shell {
             "Akuku",
             -0.8 * s,
         );
+        let mut brand = x + logo;
         if self.width > 490.0 * s {
-            c.text(
+            brand += 13.0 * s;
+            brand += c.text(
                 &f.display,
                 15.0 * s,
-                x + logo + 13.0 * s,
+                brand,
                 mid + 6.0 * s,
                 (colors.soft, 0.65),
                 "アクク",
@@ -733,7 +737,7 @@ impl Shell {
             );
         }
         let left = right - draw::measure(&f.regular, size, status);
-        if left > x + logo + 30.0 * s {
+        if !status.is_empty() && left > x + logo + 30.0 * s {
             c.circle(left - 13.0 * s, mid, 3.8 * s, (colors.accent, 1.0));
             c.text(
                 &f.regular,
@@ -758,10 +762,15 @@ impl Shell {
             c.circle(dot, self.top - strip / 2.0, s, colors.dot);
             dot += 8.0 * s;
         }
+        brand
     }
 
     fn draw(&self, c: &mut Canvas, colors: Palette, status: &str, theme: &ThemeButton) {
         self.header(c, colors, status, theme);
+        self.fill_sidebar(c, colors);
+    }
+
+    fn fill_sidebar(&self, c: &mut Canvas, colors: Palette) {
         if self.wide() {
             c.round_rect(
                 self.width - self.sidebar,
@@ -1950,9 +1959,73 @@ enum CameraTab {
 #[derive(Clone, Debug, PartialEq)]
 enum CameraAction {
     Toggle,
+    Close,
+    Mini,
+    Fullscreen,
     Tab(CameraTab),
     Adjust(u64, String),
     Slide(u64, &'static str, f32, f32),
+}
+
+/// The small line icons on the header buttons and the panel's close button.
+#[derive(Clone, Copy)]
+enum Glyph {
+    Mini,
+    Fullscreen,
+    Tune,
+    Close,
+}
+
+impl Glyph {
+    /// Draws the glyph centred in `r`, in strokes about 1.8 px thick at the 34 px button size.
+    fn draw(self, c: &mut Canvas, r: &Rect, ink: u32) {
+        let u = r.h / 34.0;
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let t = 1.8 * u;
+        let paint = (ink, 1.0);
+        match self {
+            Glyph::Mini => {
+                let (w, h) = (18.0 * u, 14.0 * u);
+                let (x, y) = (cx - w / 2.0, cy - h / 2.0);
+                c.round_rect(x, y, w, t, t / 2.0, paint);
+                c.round_rect(x, y + h - t, w, t, t / 2.0, paint);
+                c.round_rect(x, y, t, h, t / 2.0, paint);
+                c.round_rect(x + w - t, y, t, h, t / 2.0, paint);
+                c.round_rect(
+                    x + w - 10.0 * u,
+                    y + h - 8.0 * u,
+                    7.0 * u,
+                    5.0 * u,
+                    u,
+                    paint,
+                );
+            }
+            Glyph::Fullscreen => {
+                let (half, arm) = (8.0 * u, 5.5 * u);
+                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let x = if sx < 0.0 { cx - half } else { cx + half - arm };
+                    let y = if sy < 0.0 { cy - half } else { cy + half - t };
+                    c.round_rect(x, y, arm, t, t / 2.0, paint);
+                    let x = if sx < 0.0 { cx - half } else { cx + half - t };
+                    let y = if sy < 0.0 { cy - half } else { cy + half - arm };
+                    c.round_rect(x, y, t, arm, t / 2.0, paint);
+                }
+            }
+            Glyph::Tune => {
+                for (dy, knob) in [(-5.5, 3.5), (0.0, -3.5), (5.5, 1.0)] {
+                    let y = cy + dy * u;
+                    c.round_rect(cx - 8.5 * u, y - t / 2.0, 17.0 * u, t, t / 2.0, paint);
+                    c.circle(cx + knob * u, y, 2.7 * u, paint);
+                }
+            }
+            Glyph::Close => {
+                let font = &draw::fonts().regular;
+                let size = 24.0 * u;
+                let w = draw::measure(font, size, "×");
+                c.text(font, size, cx - w / 2.0, cy + 8.0 * u, paint, "×");
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1984,46 +2057,95 @@ struct Live {
 }
 
 impl Live {
-    const FOOT: f32 = 54.0;
+    const BUTTON: f32 = 34.0;
 
-    fn footer(&self, c: &mut Canvas, s: f32, buttons: &mut Buttons) {
+    /// The live header: the brand, then one status line (the headline in its colour and the
+    /// connection), and on the right the mini, full screen and camera panel buttons.
+    fn header(&self, c: &mut Canvas, shell: &Shell, buttons: &mut Buttons) {
         let f = draw::fonts();
-        let y = c.h as f32 - Self::FOOT * s;
+        let s = shell.scale;
+        let brand = shell.header(c, self.colors, "", &self.theme);
+        let side = Self::BUTTON * s;
+        let y = (Shell::HEADER * s - side) / 2.0;
+        let mut left = shell
+            .theme_button(&self.theme)
+            .map_or(shell.width - 14.0 * s, |r| r.x - 6.0 * s);
+        for (action, glyph) in [
+            (CameraAction::Toggle, Glyph::Tune),
+            (CameraAction::Fullscreen, Glyph::Fullscreen),
+            (CameraAction::Mini, Glyph::Mini),
+        ] {
+            left -= side;
+            let selected = action == CameraAction::Toggle && self.panel_open;
+            let r = Rect::new(left, y, side, side);
+            self.icon_button(
+                c,
+                buttons,
+                r,
+                action,
+                glyph,
+                self.colors.foreground,
+                selected,
+            );
+            left -= 6.0 * s;
+        }
+        let x = brand + 24.0 * s;
+        let room = left - 14.0 * s - x;
+        let (bold, regular) = (&f.bold, &f.regular);
+        let size = 13.0 * s;
+        let dot = 16.0 * s;
+        if room < dot + 40.0 * s {
+            return;
+        }
         let color = if self.ready {
             self.colors.ready
         } else {
             self.colors.accent
         };
-        let x = 24.0 * s;
-        c.round_rect(0.0, y, c.w as f32, 1.0, 0.0, (self.colors.foreground, 0.14));
-        c.circle(x + 4.0 * s, y + 27.0 * s, 4.0 * s, (color, 1.0));
-        c.text(
-            &f.bold,
-            18.0 * s,
-            x + 18.0 * s,
-            y + 33.0 * s,
-            (color, 1.0),
-            self.headline,
-        );
-        let right = c.w as f32 - x;
-        let hint = self.text.live_keys_hint;
-        let size = 12.0 * s;
-        c.text(
-            &f.regular,
-            size,
-            right - 158.0 * s - draw::measure(&f.regular, size, hint),
-            y + 31.0 * s,
-            (self.colors.soft, 1.0),
-            hint,
-        );
-        self.button(
-            c,
-            buttons,
-            Rect::new(right - 138.0 * s, y + 9.0 * s, 138.0 * s, 36.0 * s),
-            self.text.camera_button,
-            CameraAction::Toggle,
-            true,
-        );
+        let mid = Shell::HEADER * s * 0.5;
+        c.circle(x + 4.0 * s, mid, 4.0 * s, (color, 1.0));
+        let headline = draw::ellipsize(bold, size, self.headline, room - dot);
+        let used = c.text(bold, size, x + dot, mid + 4.5 * s, (color, 1.0), &headline);
+        let rest = room - dot - used;
+        let connection = format!("  ·  {}", self.connection);
+        if headline == self.headline && rest > draw::measure(regular, size, "  ·  ") + 40.0 * s {
+            c.text(
+                regular,
+                size,
+                x + dot + used,
+                mid + 4.5 * s,
+                (self.colors.secondary, 0.8),
+                &draw::ellipsize(regular, size, &connection, rest),
+            );
+        }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the place, the action, the glyph and its colours all differ between buttons"
+    )]
+    fn icon_button(
+        &self,
+        c: &mut Canvas,
+        buttons: &mut Buttons,
+        r: Rect,
+        action: CameraAction,
+        glyph: Glyph,
+        ink: u32,
+        selected: bool,
+    ) {
+        let hover = self.hover.as_ref() == Some(&action);
+        let (bg, fg) = if selected {
+            (
+                (self.colors.accent, if hover { 0.87 } else { 1.0 }),
+                self.colors.accent_text,
+            )
+        } else {
+            ((ink, if hover { 0.14 } else { 0.06 }), ink)
+        };
+        c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.28, bg);
+        glyph.draw(c, &r, fg);
+        buttons.0.push((r, action));
     }
 
     fn button(
@@ -2037,8 +2159,7 @@ impl Live {
     ) {
         let ink = self.colors.panel_text.title;
         let hover = self.hover.as_ref() == Some(&action);
-        let grouped = matches!(action, CameraAction::Tab(_) | CameraAction::Toggle)
-            || matches!(label, "<" | ">");
+        let grouped = matches!(action, CameraAction::Tab(_)) || matches!(label, "<" | ">");
         let (bg, fg) = if selected {
             (
                 (self.colors.accent, if hover { 0.87 } else { 1.0 }),
@@ -2067,32 +2188,7 @@ impl Live {
             } else {
                 0.4
             };
-        let mut center = r.x + r.w / 2.0;
-        if action == CameraAction::Toggle {
-            let unit = r.h / 32.0;
-            let x = r.right() - 30.0 * unit;
-            c.round_rect(
-                x,
-                r.y + 5.0 * unit,
-                22.0 * unit,
-                22.0 * unit,
-                5.0 * unit,
-                (fg, 0.12),
-            );
-            c.text(
-                font,
-                12.0 * unit,
-                x + 6.5 * unit,
-                r.y + 20.0 * unit,
-                (fg, 1.0),
-                "D",
-            );
-            center -= 13.0 * unit;
-            if !self.panel_open {
-                Self::sliders(c, r.x + 12.0 * unit, r.y + 8.0 * unit, 0.72 * unit, fg);
-                center += 10.0 * unit;
-            }
-        }
+        let center = r.x + r.w / 2.0;
         c.text(
             font,
             size,
@@ -2102,13 +2198,6 @@ impl Live {
             label,
         );
         buttons.0.push((r, action));
-    }
-
-    fn sliders(c: &mut Canvas, x: f32, y: f32, s: f32, ink: u32) {
-        for (dx, dy) in [(7.0, 5.0), (15.0, 16.0)] {
-            c.round_rect(x + s, y + (dy - 1.0) * s, 20.0 * s, 2.0 * s, s, (ink, 1.0));
-            c.circle(x + dx * s, y + dy * s, 3.5 * s, (ink, 1.0));
-        }
     }
 
     // @key is the position in ten-thousandths of the track's range.
@@ -2133,21 +2222,21 @@ impl Live {
         let ink = self.colors.panel_text.title;
         let (x, y, w) = (panel.x, panel.y, panel.w);
         let s = scale.min(panel.h / 350.0);
-        Self::sliders(c, x, y + 5.0 * s, s, ink);
         c.text(
             &f.extra_bold,
             24.0 * s,
-            x + 34.0 * s,
+            x,
             y + 24.0 * s,
             (ink, 1.0),
             t.camera_button,
         );
-        self.button(
+        self.icon_button(
             c,
             buttons,
-            Rect::new(x + w - 78.0 * s, y, 78.0 * s, 32.0 * s),
-            t.close_button,
-            CameraAction::Toggle,
+            Rect::new(x + w - 32.0 * s, y, 32.0 * s, 32.0 * s),
+            CameraAction::Close,
+            Glyph::Close,
+            ink,
             false,
         );
         c.round_rect(x, y + 48.0 * s, w, 40.0 * s, 11.0 * s, (ink, 0.07));
@@ -2473,12 +2562,7 @@ impl Live {
         let preview = if self.panel_open {
             shell.preview()
         } else {
-            Rect::new(
-                0.0,
-                shell.top,
-                shell.width,
-                shell.height - shell.top - Self::FOOT * scale,
-            )
+            Rect::new(0.0, shell.top, shell.width, shell.height - shell.top)
         };
         Blit::into(
             &frame.pixels,
@@ -2492,14 +2576,15 @@ impl Live {
         Pills::draw(c, &preview, scale, technical, paused, 1.0, self.text);
     }
 
-    /// Everything the sidebar shows, so the cache can tell when it went stale.
+    /// Everything the header and the sidebar show, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{:?} {} {} {} {:?} {:?} {:?} {:?}",
+            "{:?} {} {} {} {} {:?} {:?} {:?} {:?}",
             self.theme,
             self.panel_open,
             self.ready,
             self.headline,
+            self.connection,
             self.tab,
             self.controls,
             self.hover,
@@ -2567,7 +2652,7 @@ impl Live {
 }
 
 /// The still parts of the live window: header, tile strip, white sidebar and the ink the picture
-/// sits on. It only changes with the window size or the sidebar text, so it is rasterised once
+/// sits on. It only changes with the window size or the header or sidebar text, so it is rasterised once
 /// and copied into every frame.
 struct Chrome {
     buttons: Buttons,
@@ -2591,12 +2676,10 @@ impl Chrome {
         };
         let mut buttons = Buttons::default();
         if live.panel_open {
-            shell.draw(&mut canvas, live.colors, &live.connection, &live.theme);
+            shell.fill_sidebar(&mut canvas, live.colors);
             live.controls(&mut canvas, &shell.panel(), scale, &mut buttons);
-        } else {
-            shell.header(&mut canvas, live.colors, &live.connection, &live.theme);
-            live.footer(&mut canvas, scale, &mut buttons);
         }
+        live.header(&mut canvas, shell, &mut buttons);
         Chrome {
             buttons,
             colors: live.colors,
@@ -3834,6 +3917,13 @@ impl ApplicationHandler<UserEvent> for App {
                     {
                         match action {
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
+                            CameraAction::Close => self.panel_open = false,
+                            CameraAction::Mini => self.mini(),
+                            CameraAction::Fullscreen => {
+                                if let Some((window, _)) = &self.window {
+                                    window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                                }
+                            }
                             CameraAction::Tab(tab) => self.tab = tab,
                             CameraAction::Adjust(id, command) => self.shared.adjust(id, command),
                             CameraAction::Slide(id, key, ..) => {
@@ -4547,6 +4637,53 @@ mod tests {
             let fault = idle.fault.as_ref().expect("no system camera is a failure");
             assert_eq!(fault.headline, app.text.fault_no_camera);
             assert_eq!(fault.label, None);
+        }
+    }
+
+    #[test]
+    fn live_header_buttons_open_mini_full_screen_and_panel() {
+        let shared = Arc::new(Shared::new("code".into(), None));
+        let app = App::new(shared, None, None);
+        let mut live = app.live();
+        let shell = Shell::new(960.0, 540.0, 1.0);
+        for open in [false, true] {
+            live.panel_open = open;
+            let key = Chrome::key(&shell, 1.0, &live);
+            let chrome = Chrome::new(&shell, 1.0, &live, &key);
+            let mut header: Vec<_> = chrome
+                .buttons
+                .0
+                .iter()
+                .filter(|(r, _)| r.bottom() <= Shell::HEADER)
+                .collect();
+            header.sort_by(|a, b| b.0.x.total_cmp(&a.0.x));
+            let actions: Vec<_> = header.iter().map(|(_, a)| a.clone()).collect();
+            assert_eq!(
+                actions,
+                [
+                    CameraAction::Toggle,
+                    CameraAction::Fullscreen,
+                    CameraAction::Mini
+                ],
+                "right to left in the header, panel {open}"
+            );
+            for (r, action) in &header {
+                assert!(r.right() <= shell.width && r.x > shell.width / 2.0);
+                let hit = chrome.buttons.hit(r.x + r.w / 2.0, r.y + r.h / 2.0);
+                assert_eq!(hit.as_ref(), Some(action));
+            }
+            let below = chrome.buttons.0.iter().filter(|(r, _)| r.y >= shell.top);
+            if open {
+                assert!(
+                    below
+                        .clone()
+                        .any(|(r, a)| *a == CameraAction::Close
+                            && r.x >= shell.width - shell.sidebar),
+                    "the open panel closes with its own button"
+                );
+            } else {
+                assert_eq!(below.count(), 0, "no bar under the picture");
+            }
         }
     }
 
