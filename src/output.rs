@@ -8,6 +8,7 @@ use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
 
 use crate::framing::{Framing, Rect};
+use crate::nametag::{self, Overlay, Placement};
 use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
 use crate::sink::Sink;
 
@@ -716,6 +717,7 @@ struct VideoOut {
     paused: bool,
     cover_at: Instant,
     framing: Framing,
+    tag: Overlay,
 }
 
 impl VideoOut {
@@ -739,7 +741,31 @@ impl VideoOut {
             paused: false,
             cover_at: Instant::now(),
             framing: Framing::new(),
+            tag: Overlay::default(),
         }
+    }
+
+    /// Puts the name tag over the picture both outputs just got, and hands the face finder a
+    /// small copy of the picture when it is ready for one.
+    fn name_tag(&mut self, shared: &Arc<Shared>, frame: &Video) {
+        if !self.tag.sync(shared) {
+            return;
+        }
+        if self.tag.wants_picture() {
+            self.tag.offer(frame.clone());
+        }
+        let timed = nametag::Timing::start();
+        self.tag.step(Instant::now());
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (ox, oy, tw, th) = fit_rect(frame.width() as usize, frame.height() as usize, w, h);
+        let at = Placement { ox, oy, tw, th };
+        if let Some(out) = &mut self.frame {
+            self.tag.draw_bgrz(&mut out.pixels, w, h, at);
+        }
+        if let Some(buf) = self.sink.yuyv_mut() {
+            self.tag.draw_yuyv(buf, w, h, at);
+        }
+        nametag::Timing::add(nametag::Timing::OVERLAY, timed, 1);
     }
 
     /// Puts the cover on the virtual camera and, while the preview window is up, in the window too,
@@ -888,7 +914,14 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                         out.frame.as_mut(),
                         yuyv,
                     ) {
-                        Ok(()) => true,
+                        Ok(()) => {
+                            // This experiment places the sign on the whole picture only; under
+                            // an auto-framing crop it would land in the wrong place.
+                            if view.is_none() {
+                                out.name_tag(&shared, &decoded);
+                            }
+                            true
+                        }
                         Err(e) => {
                             eprintln!("Could not scale the picture: {e}");
                             false
