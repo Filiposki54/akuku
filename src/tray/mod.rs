@@ -47,6 +47,8 @@ pub enum Command {
     Theme(crate::window::windows_theme::WindowsTheme),
     /// Switches the desktop display language.
     Language(LangChoice),
+    /// Turns auto-framing on or off.
+    Framing(bool),
     Quit,
 }
 
@@ -61,6 +63,7 @@ pub enum Step {
     #[cfg(windows)]
     Theme(crate::window::windows_theme::WindowsTheme),
     Language(LangChoice),
+    Framing(bool),
     Exit,
 }
 
@@ -73,6 +76,7 @@ impl Command {
             (Command::Theme(theme), _) => Step::Theme(theme),
             (Command::Update, _) => Step::Update,
             (Command::Language(choice), _) => Step::Language(choice),
+            (Command::Framing(on), _) => Step::Framing(on),
             (Command::Toggle, true) => Step::Close,
             (Command::Toggle | Command::Show, false) => Step::Open,
             (Command::Show, true) => Step::Focus,
@@ -168,6 +172,22 @@ impl Tray {
 
     #[cfg(not(any(target_os = "linux", windows)))]
     pub fn set_lang(&self, _: LangChoice) {}
+
+    /// Ticks or clears the auto-framing menu entry.
+    #[cfg(target_os = "linux")]
+    pub fn set_framing(&self, on: bool) {
+        self.inner.set_framing(on);
+    }
+
+    #[cfg(windows)]
+    pub fn set_framing(&self, on: bool) {
+        if let Some(tray) = &self.inner {
+            tray.set_framing(on);
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub fn set_framing(&self, _: bool) {}
 }
 
 /// Which way round the mark reads, so it stays visible on the panel behind it.

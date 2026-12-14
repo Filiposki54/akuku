@@ -38,7 +38,7 @@ while [ -n "$todo" ]; do
   todo=$next
 done
 cp LICENSE THIRD-PARTY.md "$D/"
-cp packaging/texts/GPL-3.0.txt packaging/texts/LGPL-2.1.txt packaging/texts/LGPL-3.0.txt assets/fonts/OFL-*.txt "$D/licenses/"
+cp packaging/texts/GPL-3.0.txt packaging/texts/LGPL-2.1.txt packaging/texts/LGPL-3.0.txt assets/fonts/OFL-*.txt assets/models/LICENSE-*.txt "$D/licenses/"
 # The app menu icon: install.sh copies these into the user's hicolor theme.
 for size in 48 64 128 256 512; do
   mkdir -p "$D/share/icons/hicolor/${size}x${size}/apps"

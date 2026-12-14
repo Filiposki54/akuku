@@ -8,7 +8,7 @@ use crate::i18n::{LangChoice, Text};
 use crate::setup;
 use crate::window::omarchy::Omarchy;
 use ksni::blocking::{Handle, TrayMethods};
-use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
+use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
 use super::{Command, Icon, Sender, TITLE, Tone};
@@ -20,6 +20,7 @@ const TONE: Tone = Tone::Light;
 struct Item {
     sender: Sender,
     live: bool,
+    framing: bool,
     lang: LangChoice,
     update_label: String,
     update_enabled: bool,
@@ -143,6 +144,15 @@ impl ksni::Tray for Item {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: text.ctl_auto_framing.into(),
+                checked: self.framing,
+                activate: Box::new(|item: &mut Self| {
+                    item.sender.send(Command::Framing(!item.framing))
+                }),
+                ..Default::default()
+            }
+            .into(),
             self.language_menu(),
             MenuItem::Separator,
             StandardItem {
@@ -183,6 +193,7 @@ impl ksni::Tray for Item {
 struct Inner {
     handle: Option<Handle<Item>>,
     live: bool,
+    framing: bool,
     lang: LangChoice,
     update_label: String,
     update_enabled: bool,
@@ -200,19 +211,27 @@ impl Tray {
         let inner = Arc::new(Mutex::new(Inner {
             handle: None,
             live: false,
+            framing: false,
             lang,
             update_label: lang.resolve().text().tray_check_update.into(),
             update_enabled: true,
         }));
         let slot = inner.clone();
         let register = move || {
-            let (live, lang, update_label, update_enabled) = {
+            let (live, framing, lang, update_label, update_enabled) = {
                 let s = slot.lock().unwrap_or_else(|e| e.into_inner());
-                (s.live, s.lang, s.update_label.clone(), s.update_enabled)
+                (
+                    s.live,
+                    s.framing,
+                    s.lang,
+                    s.update_label.clone(),
+                    s.update_enabled,
+                )
             };
             if let Ok(h) = (Item {
                 sender,
                 live,
+                framing,
                 lang,
                 update_label: update_label.clone(),
                 update_enabled,
@@ -221,14 +240,21 @@ impl Tray {
             {
                 let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
                 if s.live != live
+                    || s.framing != framing
                     || s.lang != lang
                     || s.update_label != update_label
                     || s.update_enabled != update_enabled
                 {
-                    let (live, lang, label, enabled) =
-                        (s.live, s.lang, s.update_label.clone(), s.update_enabled);
+                    let (live, framing, lang, label, enabled) = (
+                        s.live,
+                        s.framing,
+                        s.lang,
+                        s.update_label.clone(),
+                        s.update_enabled,
+                    );
                     let _ = h.update(|item: &mut Item| {
                         item.live = live;
+                        item.framing = framing;
                         item.lang = lang;
                         item.update_label = label;
                         item.update_enabled = enabled;
@@ -268,6 +294,14 @@ impl Tray {
         s.lang = lang;
         if let Some(h) = s.handle.as_ref() {
             let _ = h.update(|item: &mut Item| item.lang = lang);
+        }
+    }
+
+    pub fn set_framing(&self, on: bool) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.framing = on;
+        if let Some(h) = s.handle.as_ref() {
+            let _ = h.update(|item: &mut Item| item.framing = on);
         }
     }
 }
