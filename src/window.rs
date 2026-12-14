@@ -15,6 +15,7 @@ use winit::window::{CursorIcon, Fullscreen, Icon, Theme, Window, WindowId, Windo
 
 use crate::draw::{self, Canvas, Paint};
 use crate::i18n::{self, LangChoice, Text};
+use crate::nametag::NameTag;
 use crate::setup::{self, PairingCode};
 use crate::shared::{Fast, Frame, Link, Shared, UsbState};
 use crate::tray::{self, Step, Tray};
@@ -461,6 +462,8 @@ struct App {
     /// Modifier state from `ModifiersChanged`. winit 0.30 does not put it on the key event, and
     /// a focus loss can miss the releases, so it is cleared when the window loses focus.
     modifiers: ModifiersState,
+    /// The nick being typed in the name tag tab.
+    nick_edit: Option<String>,
 }
 
 pub fn event_loop() -> EventLoop<UserEvent> {
@@ -1955,6 +1958,16 @@ enum CameraTab {
     Stream,
     Image,
     Info,
+    Tag,
+}
+
+/// What the name tag tab shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct TagView {
+    nick: String,
+    /// The nick being typed, while the field has the keyboard.
+    editing: Option<String>,
+    on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1968,6 +1981,9 @@ enum CameraAction {
     Slide(u64, &'static str, f32, f32),
     /// The auto-framing switch, which the computer does itself.
     Framing,
+    /// The nick field and the name tag switch.
+    TagEdit,
+    TagOnOff,
 }
 
 /// The small line icons on the header buttons and the panel's close button.
@@ -2058,6 +2074,7 @@ struct Live {
     headline: &'static str,
     rows: Vec<(&'static str, String)>,
     theme: ThemeButton,
+    tag: TagView,
 }
 
 impl Live {
@@ -2248,6 +2265,7 @@ impl Live {
             (CameraTab::Stream, t.tab_stream),
             (CameraTab::Image, t.tab_image),
             (CameraTab::Info, t.tab_info),
+            (CameraTab::Tag, t.tab_tag),
         ]
         .into_iter()
         .enumerate()
@@ -2256,9 +2274,9 @@ impl Live {
                 c,
                 buttons,
                 Rect::new(
-                    x + 3.0 * s + i as f32 * (w - 6.0 * s) / 3.0,
+                    x + 3.0 * s + i as f32 * (w - 6.0 * s) / 4.0,
                     y + 51.0 * s,
-                    (w - 6.0 * s) / 3.0,
+                    (w - 6.0 * s) / 4.0,
                     34.0 * s,
                 ),
                 label,
@@ -2269,6 +2287,15 @@ impl Live {
         let top = y + 100.0 * s;
         if self.tab == CameraTab::Info {
             self.sidebar(c, &Rect::new(x, top, w, panel.bottom() - top), scale);
+            return;
+        }
+        if self.tab == CameraTab::Tag {
+            self.tag_rows(
+                c,
+                &Rect::new(x, top, w, panel.bottom() - top),
+                scale,
+                buttons,
+            );
             return;
         }
         let mut top = top;
@@ -2560,6 +2587,68 @@ impl Live {
         buttons.0.push((r, action));
     }
 
+    /// The name tag tab: the nick field, the switch, and who sees the sign.
+    fn tag_rows(&self, c: &mut Canvas, area: &Rect, scale: f32, buttons: &mut Buttons) {
+        let f = draw::fonts();
+        let t = self.text;
+        let ink = self.colors.panel_text.title;
+        let (x, w, right) = (area.x, area.w, area.right());
+        let height = (area.h / 3.0).min(60.0 * scale);
+        let unit = (height * 0.8).min(35.0 * scale);
+        let size = (unit * 0.46).min(14.0 * scale);
+        let tag = &self.tag;
+        for row in 0..2 {
+            let y = area.y + row as f32 * height;
+            let mid = y + height * 0.5;
+            if row > 0 {
+                c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
+            }
+            let label = [t.tag_nick, t.tag_show][row];
+            let label = draw::ellipsize(&f.bold, size, label, w - 184.0 * scale);
+            c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), &label);
+            let field = Rect::new(right - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit);
+            if row == 1 {
+                let value = if tag.on { t.val_on } else { t.val_off };
+                self.switch(c, field, tag.on, value, CameraAction::TagOnOff, buttons);
+                continue;
+            }
+            let hover = self.hover == Some(CameraAction::TagEdit);
+            let fill = if tag.editing.is_some() {
+                (self.colors.accent, 1.0)
+            } else {
+                (ink, if hover { 0.14 } else { 0.07 })
+            };
+            c.round_rect(field.x, field.y, field.w, field.h, field.h * 0.28, fill);
+            let (text, paint) = match &tag.editing {
+                Some(typed) => (format!("{typed}|"), (self.colors.accent_text, 1.0)),
+                None if tag.nick.is_empty() => {
+                    (t.tag_nick_hint.to_owned(), self.colors.panel_text.muted)
+                }
+                None => (tag.nick.clone(), (ink, 1.0)),
+            };
+            let text = draw::ellipsize(&f.bold, size, &text, field.w - field.h * 0.72);
+            c.text(
+                &f.bold,
+                size,
+                field.x + field.h * 0.36,
+                mid + size * 0.34,
+                paint,
+                &text,
+            );
+            buttons.0.push((field, CameraAction::TagEdit));
+        }
+        let small = size * 0.9;
+        let note = draw::ellipsize(&f.regular, small, t.tag_note, w);
+        c.text(
+            &f.regular,
+            small,
+            x,
+            area.y + 2.0 * height + small * 1.4,
+            self.colors.panel_text.muted,
+            &note,
+        );
+    }
+
     const BAA: &'static str = "ばあ!";
 
     /// The window with the picture in it: the cached chrome, the picture fitted into the preview
@@ -2609,7 +2698,7 @@ impl Live {
     /// Everything the header and the sidebar show, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{:?} {} {} {} {} {:?} {:?} {} {:?} {:?}",
+            "{:?} {} {} {} {} {:?} {:?} {} {:?} {:?} {:?}",
             self.theme,
             self.panel_open,
             self.ready,
@@ -2619,7 +2708,8 @@ impl Live {
             self.controls,
             self.framing,
             self.hover,
-            self.drag
+            self.drag,
+            self.tag
         );
         for (label, value) in &self.rows {
             key.push('\u{1}');
@@ -2916,6 +3006,7 @@ impl App {
             visible: true,
             placement: Placement::default(),
             mini: Mini::new(),
+            nick_edit: None,
             panel_open: false,
             tab: CameraTab::Stream,
             camera_pressed: None,
@@ -3401,6 +3492,14 @@ impl App {
             colors: self.colors(),
             headline,
             theme: self.theme_button(),
+            tag: {
+                let tag = s.name_tag();
+                TagView {
+                    nick: tag.nick,
+                    editing: self.nick_edit.clone(),
+                    on: tag.on,
+                }
+            },
         }
     }
 
@@ -3448,6 +3547,10 @@ impl App {
         if frame.is_none() {
             self.panel_open = false;
             self.exit_mini();
+        }
+        // A nick field that went out of sight keeps what was typed and lets go of the keys.
+        if self.nick_edit.is_some() && !self.nick_field_shown() {
+            self.finish_nick(true);
         }
         self.sync_mini();
         let idle = frame.is_none().then(|| self.idle());
@@ -3567,6 +3670,44 @@ impl App {
         }
         let fraction = ((self.cursor?.0 - left) / width).clamp(0.0, 1.0);
         Some((key, (fraction * 10000.0).round() as u16))
+    }
+
+    /// Typing in the nick field: Enter keeps the nick, Escape drops the change.
+    fn type_nick(&mut self, event: &KeyEvent) {
+        let Some(typed) = self.nick_edit.as_mut() else {
+            return;
+        };
+        match &event.logical_key {
+            Key::Named(NamedKey::Enter) => self.finish_nick(true),
+            Key::Named(NamedKey::Escape) => self.finish_nick(false),
+            Key::Named(NamedKey::Backspace) => {
+                typed.pop();
+            }
+            _ => {
+                if let Some(text) = &event.text
+                    && !self.modifiers.control_key()
+                    && !self.modifiers.super_key()
+                {
+                    typed.extend(text.chars().filter(|c| !c.is_control()));
+                    *typed = typed.chars().take(crate::nametag::MAX_NICK).collect();
+                }
+            }
+        }
+    }
+
+    fn nick_field_shown(&self) -> bool {
+        self.panel_open && self.tab == CameraTab::Tag && self.camera_visible
+    }
+
+    /// Ends typing. The first nick also switches the sign on: typing it is asking for it.
+    fn finish_nick(&mut self, keep: bool) {
+        if let Some(typed) = self.nick_edit.take()
+            && keep
+        {
+            let now = self.shared.name_tag();
+            let on = now.on || now.nick.is_empty();
+            self.shared.set_name_tag(NameTag::new(on, &typed));
+        }
     }
 
     fn camera_hit(&self) -> Option<CameraAction> {
@@ -3956,7 +4097,21 @@ impl ApplicationHandler<UserEvent> for App {
                         .take()
                         .filter(|a| drag.is_some() || Some(a) == self.camera_hit().as_ref())
                     {
+                        // Read before the nick is kept: keeping a first nick switches the sign on.
+                        let was_on = self.shared.name_tag().on;
+                        if action != CameraAction::TagEdit {
+                            self.finish_nick(true);
+                        }
                         match action {
+                            CameraAction::TagEdit => {
+                                if self.nick_edit.is_none() {
+                                    self.nick_edit = Some(self.shared.name_tag().nick);
+                                }
+                            }
+                            CameraAction::TagOnOff => {
+                                let nick = self.shared.name_tag().nick;
+                                self.shared.set_name_tag(NameTag::new(!was_on, &nick));
+                            }
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
                             CameraAction::Close => self.panel_open = false,
                             CameraAction::Mini => self.mini(),
@@ -4003,6 +4158,14 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(false) => {
                 // A release missed while another window had focus must not block plain shortcuts.
                 self.modifiers = ModifiersState::empty();
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if self.nick_edit.is_some() && self.nick_field_shown() =>
+            {
+                if event.state == ElementState::Pressed {
+                    self.type_nick(&event);
+                    self.refresh();
+                }
             }
             WindowEvent::KeyboardInput {
                 event:
@@ -4515,9 +4678,20 @@ mod tests {
             ("live-narrow", 480, 360, true),
             ("live-image", 960, 540, false),
             ("live-image-framing", 960, 540, false),
+            ("live-tag", 960, 540, false),
+            ("live-tag-edit", 960, 540, false),
         ] {
-            live.panel_open = matches!(name, "live-controls" | "live-image" | "live-image-framing");
+            live.panel_open = matches!(name, "live-controls" | "live-image" | "live-image-framing")
+                || name.starts_with("live-tag");
             live.framing = name == "live-image-framing";
+            if name.starts_with("live-tag") {
+                live.tab = CameraTab::Tag;
+                live.tag = TagView {
+                    nick: "Mikołaj".into(),
+                    editing: (name == "live-tag-edit").then(|| "Mikoł".into()),
+                    on: true,
+                };
+            }
             if name.starts_with("live-image") {
                 live.tab = CameraTab::Image;
                 live.controls.1 = "rotate=0°;flip=Off;zoom=2.0×;exposureCompensation=+0.5;brightness=+12;focusMode=Auto;@zoom=2500;@exposureCompensation=6250;@brightness=8000".into();

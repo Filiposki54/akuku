@@ -153,6 +153,23 @@ framing() {
   node "$HERE/framing.mjs" $CDP "$RUN" "$(cat "$RUN/chrome.pid")" "$from"
 }
 
+# Name tag: Akuku restarts with a nick and the sign on (auto-framing off), and a fresh browser streams
+# the same walking face. nametag.mjs follows Akuku's log.
+nametag() {
+  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! name-tag =~ $AKUKU_VERIFY_ONLY ]] && return 0
+  doctor >/dev/null || exit 1
+  [[ -f $RUN/face.y4m ]] || node "$HERE/face-video.mjs" "$HERE/face.pgm" "$RUN/face.y4m" || fail "[name-tag] could not write the face video"
+  reap chrome; rm -rf "$RUN/chrome"
+  stop >/dev/null || exit 1
+  printf 'off\n' > "$RUN/state/akuku/framing"
+  printf 'on\nAla\n' > "$RUN/state/akuku/name-tag"
+  local from; from=$(wc -l < "$RUN/akuku.log")
+  start >/dev/null || exit 1
+  for _ in $(seq 50); do cdp_busy || break; sleep 0.1; done
+  AKUKU_VERIFY_CAMERA_FILE=$RUN/face.y4m open_chrome "http://$WEB_HOST:${WEB_PORTS[0]}/cam/index.html$(cat "$RUN/fragment")"
+  node "$HERE/nametag.mjs" $CDP "$RUN" "$(cat "$RUN/chrome.pid")" "$from"
+}
+
 window() {
   grep -q -- --no-window "$RUN/args" && { echo "SKIP: [window] launched with --no-window" | tee -a "$RUN/result.txt"; return; }
   command -v hyprctl >/dev/null && command -v grim >/dev/null || { echo "SKIP: [window] needs hyprctl and grim" | tee -a "$RUN/result.txt"; return; }
@@ -270,6 +287,12 @@ framing-dead-zone-wide ;; cargo:dead_zone_ignores_small_moves_and_takes_big_ones
 framing-no-easing ;; cargo:easing_moves_smoothly_and_settles_on_the_aim ;; src/framing.rs: let k = 1.0 - (-dt.max(0.0) / EASE).exp(); ==> let k = 1.0;
 framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; src/output.rs: x * src.plane_width(p) as usize / sw, ==> 0,
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
+name-tag-no-finder ;; name-tag ;; bin:src/framing.rs: let run = crop || faces; ==> let run = crop;
+name-tag-loose-nick ;; cargo:name_tag_keeps_a_clean_nick_and_reads_back ;; src/nametag.rs: NameTag::new(on.trim() == "on", ==> NameTag::new(!on.is_empty(),
+name-tag-smallest-face ;; cargo:sign_goes_over_the_largest_face_and_holds_through_a_missed_find ;; src/nametag.rs: .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h))) ==> .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+name-tag-no-dead-zone ;; cargo:sign_holds_still_in_the_dead_zone_follows_a_move_and_fades ;; src/nametag.rs: if (aim.x - target.x).abs() > DEAD_ZONE * 0.6 { ==> if (aim.x - target.x).abs() > 0.0 {
+name-tag-on-the-face ;; cargo:sign_stays_above_the_face_through_the_crop ;; src/nametag.rs: let y = top - gap.min(room - h) - h; ==> let y = top - h / 2.0;
+name-tag-no-vcam ;; cargo:sign_is_drawn_into_the_virtual_camera ;; src/nametag.rs: blend(&mut mp[0], p0[0], a0); ==> let _ = a0;
 LIST
 )
 
@@ -397,13 +420,13 @@ mutate() {
 }
 
 case ${1:-} in
-  launch|doctor|phone|scenarios|framing|start|stop|window|cleanup|mutate) "$1" ;;
+  launch|doctor|phone|scenarios|framing|nametag|start|stop|window|cleanup|mutate) "$1" ;;
   eval) node "$HERE/cdp.mjs" $CDP eval "$2" ;;
   shot) node "$HERE/cdp.mjs" $CDP shot "$RUN/$2" && echo "shot: $RUN/$2" ;;
   all)
     ("$0" launch) || { "$0" cleanup; exit 1; }
-    ("$0" phone) && ("$0" scenarios) && ("$0" framing) && sleep 2 && ("$0" window); s=$?
+    ("$0" phone) && ("$0" scenarios) && ("$0" framing) && ("$0" nametag) && sleep 2 && ("$0" window); s=$?
     "$0" cleanup
     exit $s ;;
-  *) echo "usage: $0 launch|doctor|phone|scenarios|framing|start|stop|window|eval JS|shot NAME|cleanup|all|mutate" >&2; exit 2 ;;
+  *) echo "usage: $0 launch|doctor|phone|scenarios|framing|nametag|start|stop|window|eval JS|shot NAME|cleanup|all|mutate" >&2; exit 2 ;;
 esac

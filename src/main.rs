@@ -13,6 +13,7 @@ mod fast;
 mod framing;
 mod i18n;
 mod iphone;
+mod nametag;
 mod output;
 mod rtc;
 mod server;
@@ -222,6 +223,7 @@ fn main() {
     shared.set_state_dir(setup.state_dir.clone());
     shared.set_orient(setup::read_orient(&setup.state_dir).unwrap_or_default());
     shared.set_framing(setup::read_framing(&setup.state_dir));
+    shared.set_name_tag(setup::read_name_tag(&setup.state_dir));
     handle_signals(shared.clone());
     audio::init();
 

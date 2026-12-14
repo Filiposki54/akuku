@@ -10,7 +10,7 @@ OUT=$(realpath -m "$2")
 AKUKU_VERIFY_BIN=$(realpath "$1")
 export AKUKU_VERIFY_BIN
 mkdir -p "$OUT"
-"$HERE/verify.sh" launch && "$HERE/verify.sh" phone && "$HERE/verify.sh" scenarios && "$HERE/verify.sh" framing
+"$HERE/verify.sh" launch && "$HERE/verify.sh" phone && "$HERE/verify.sh" scenarios && "$HERE/verify.sh" framing && "$HERE/verify.sh" nametag
 s=$?
 RUN=$(readlink -f "$ROOT/target/verify-akuku/latest")
 "$HERE/verify.sh" cleanup > /dev/null

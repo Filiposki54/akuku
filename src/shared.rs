@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::cameras::{Direct, Lens};
+use crate::nametag::NameTag;
 use crate::update::{UpdateState, Version};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -296,6 +297,7 @@ pub struct Shared {
     state: Mutex<State>,
     state_dir: OnceLock<PathBuf>,
     framing: AtomicBool,
+    name_tag: Mutex<NameTag>,
 }
 
 impl Shared {
@@ -310,6 +312,7 @@ impl Shared {
             wake: Condvar::new(),
             need_key: AtomicBool::new(false),
             framing: AtomicBool::new(false),
+            name_tag: Mutex::new(NameTag::default()),
             frame: Mutex::new(None),
             state: Mutex::new(State::default()),
             state_dir: OnceLock::new(),
@@ -683,6 +686,24 @@ impl Shared {
 
     pub fn framing(&self) -> bool {
         self.framing.load(Ordering::Relaxed)
+    }
+
+    /// Sets the nick and its sign and keeps them for the next start.
+    pub fn set_name_tag(&self, tag: NameTag) {
+        let mut now = self.name_tag.lock().unwrap();
+        if *now == tag {
+            return;
+        }
+        *now = tag;
+        let saved = now.clone();
+        drop(now);
+        if let Some(dir) = self.state_dir.get() {
+            crate::setup::write_name_tag(dir, &saved);
+        }
+    }
+
+    pub fn name_tag(&self) -> NameTag {
+        self.name_tag.lock().unwrap().clone()
     }
 
     pub fn orient(&self) -> Orientation {

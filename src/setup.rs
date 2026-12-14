@@ -13,6 +13,7 @@ use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
+use crate::nametag::NameTag;
 use crate::shared::{Orientation, PageLink};
 
 const DAY_SECS: u64 = 86_400;
@@ -560,6 +561,17 @@ pub fn read_framing(dir: &Path) -> bool {
 pub fn write_framing(dir: &Path, on: bool) {
     let _ = private_dir(dir);
     let _ = write_private(&dir.join("framing"), if on { b"on\n" } else { b"off\n" });
+}
+
+pub fn read_name_tag(dir: &Path) -> NameTag {
+    fs::read_to_string(dir.join("name-tag"))
+        .map(|text| NameTag::parse(&text))
+        .unwrap_or_default()
+}
+
+pub fn write_name_tag(dir: &Path, tag: &NameTag) {
+    let _ = private_dir(dir);
+    let _ = write_private(&dir.join("name-tag"), tag.encode().as_bytes());
 }
 
 #[cfg(test)]

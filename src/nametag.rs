@@ -1,0 +1,776 @@
+//! The name tag: the user's nick on a pixel sign above their head, the way games label players,
+//! drawn into the virtual camera and the preview alike, so everyone in the call reads it.
+//!
+//! The faces come from auto-framing's face finder (`framing.rs`), which runs while either feature
+//! is on. The sign eases after the largest face, through the crop when auto-framing zooms in,
+//! never covers the face, and fades out when nobody is there.
+
+use std::time::{Duration, Instant};
+
+use crate::framing::{Faces, Rect};
+
+/// The longest nick, in characters.
+pub const MAX_NICK: usize = 24;
+/// The sign stays this long after its face was last seen, so a missed find does not blink it.
+const HOLD: Duration = Duration::from_millis(700);
+const FADE_SECS: f32 = 0.3;
+/// Time constant of the easing towards the face.
+const FOLLOW_SECS: f32 = 0.12;
+/// A face moving less than this (in picture heights) does not move the sign: it hides the few
+/// pixels the finder wobbles between finds.
+const DEAD_ZONE: f32 = 0.012;
+
+/// What the user set: the nick and whether the sign is shown. Kept in the state directory.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NameTag {
+    pub on: bool,
+    pub nick: String,
+}
+
+impl NameTag {
+    /// The nick as kept: no control characters, no spaces around it, at most `MAX_NICK` long.
+    pub fn new(on: bool, nick: &str) -> NameTag {
+        let nick: String = nick.chars().filter(|c| !c.is_control()).collect();
+        NameTag {
+            on,
+            nick: nick.trim().chars().take(MAX_NICK).collect(),
+        }
+    }
+
+    pub fn shown(&self) -> bool {
+        self.on && !self.nick.is_empty()
+    }
+
+    /// The saved form: `on` or `off`, then the nick, a line each.
+    pub fn parse(text: &str) -> NameTag {
+        let (on, nick) = text.split_once('\n').unwrap_or((text, ""));
+        NameTag::new(on.trim() == "on", nick.lines().next().unwrap_or(""))
+    }
+
+    pub fn encode(&self) -> String {
+        format!("{}\n{}\n", if self.on { "on" } else { "off" }, self.nick)
+    }
+}
+
+/// A face, in units of its picture: its centre (x of the width, y of the height) and its size (of
+/// the height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spot {
+    x: f32,
+    y: f32,
+    size: f32,
+}
+
+impl Spot {
+    fn of(face: &Rect, src: (u32, u32)) -> Spot {
+        let (w, h) = (src.0 as f32, src.1 as f32);
+        Spot {
+            x: (face.x + face.w / 2.0) / w,
+            y: (face.y + face.h / 2.0) / h,
+            size: face.w.max(face.h) / h,
+        }
+    }
+}
+
+/// Where the picture lies in an output buffer: the whole picture, which reaches past the buffer
+/// when auto-framing zooms in, and the part of the buffer it covers.
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    picture: Rect,
+    clip: Rect,
+}
+
+impl Placement {
+    /// A picture of `src` pixels shown through `view`, auto-framing's crop or else the whole
+    /// picture, in a buffer of `out` pixels.
+    pub fn new(view: Option<Rect>, src: (u32, u32), out: (u32, u32)) -> Placement {
+        let (sw, sh) = (src.0 as f32, src.1 as f32);
+        let (dw, dh) = (out.0 as f32, out.1 as f32);
+        let view = view.unwrap_or_else(|| Rect::full((sw, sh), dw / dh.max(1.0)));
+        let k = dw / view.w;
+        let picture = Rect {
+            x: -view.x * k,
+            y: -view.y * k,
+            w: sw * k,
+            h: sh * k,
+        };
+        let (x0, y0) = (picture.x.max(0.0), picture.y.max(0.0));
+        let (x1, y1) = (
+            (picture.x + picture.w).min(dw),
+            (picture.y + picture.h).min(dh),
+        );
+        Placement {
+            picture,
+            clip: Rect {
+                x: x0,
+                y: y0,
+                w: (x1 - x0).max(0.0),
+                h: (y1 - y0).max(0.0),
+            },
+        }
+    }
+}
+
+/// A small pixel font drawn for the name tag: 7 rows from the cap line to the baseline, two
+/// below it for descenders, and room above for Polish accents. Each line is a character and its
+/// rows; `#` is ink. Letters with accents are built from their base letter.
+const GLYPHS: &str = "
+A .###. #...# #...# ##### #...# #...# #...#
+B ####. #...# #...# ####. #...# #...# ####.
+C .###. #...# #.... #.... #.... #...# .###.
+D ####. #...# #...# #...# #...# #...# ####.
+E ##### #.... #.... ####. #.... #.... #####
+F ##### #.... #.... ####. #.... #.... #....
+G .#### #.... #.... #..## #...# #...# .###.
+H #...# #...# #...# ##### #...# #...# #...#
+I ### .#. .#. .#. .#. .#. ###
+J ....# ....# ....# ....# #...# #...# .###.
+K #...# #..#. #.#.. ##... #.#.. #..#. #...#
+L #.... #.... #.... #.... #.... #.... #####
+Ł #.... #.... #.#.. ##... #.... #.... #####
+M #...# ##.## #.#.# #...# #...# #...# #...#
+N #...# ##..# #.#.# #..## #...# #...# #...#
+O .###. #...# #...# #...# #...# #...# .###.
+P ####. #...# #...# ####. #.... #.... #....
+Q .###. #...# #...# #...# #.#.# #..#. .##.#
+R ####. #...# #...# ####. #.#.. #..#. #...#
+S .#### #.... #.... .###. ....# ....# ####.
+T ##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..
+U #...# #...# #...# #...# #...# #...# .###.
+V #...# #...# #...# #...# .#.#. .#.#. ..#..
+W #...# #...# #...# #.#.# #.#.# ##.## #...#
+X #...# #...# .#.#. ..#.. .#.#. #...# #...#
+Y #...# #...# .#.#. ..#.. ..#.. ..#.. ..#..
+Z ##### ....# ...#. ..#.. .#... #.... #####
+a ..... ..... .###. ....# .#### #...# .####
+b #.... #.... #.##. ##..# #...# #...# ####.
+c ..... ..... .###. #.... #.... #...# .###.
+d ....# ....# .##.# #..## #...# #...# .####
+e ..... ..... .###. #...# ##### #.... .####
+f ..## .#.. #### .#.. .#.. .#.. .#..
+g ..... ..... .#### #...# #...# .#### ....# ....# ####.
+h #.... #.... #.##. ##..# #...# #...# #...#
+i # . # # # # #
+j ...# .... ..## ...# ...# ...# ...# #..# .##.
+k #... #... #..# #.#. ##.. #.#. #..#
+l #. #. #. #. #. #. .#
+ł .#. .#. .## ##. .#. .#. .#.
+m ..... ..... ##.#. #.#.# #.#.# #...# #...#
+n ..... ..... #.##. ##..# #...# #...# #...#
+o ..... ..... .###. #...# #...# #...# .###.
+p ..... ..... #.##. ##..# #...# #...# ####. #.... #....
+q ..... ..... .##.# #..## #...# #...# .#### ....# ....#
+r ..... ..... #.##. ##..# #.... #.... #....
+s ..... ..... .#### #.... .###. ....# ####.
+t .#.. .#.. #### .#.. .#.. .#.. ..##
+u ..... ..... #...# #...# #...# #...# .####
+v ..... ..... #...# #...# #...# .#.#. ..#..
+w ..... ..... #...# #...# #.#.# #.#.# .#.#.
+x ..... ..... #...# .#.#. ..#.. .#.#. #...#
+y ..... ..... #...# #...# #...# #...# .#### ....# ####.
+z ..... ..... ##### ...#. ..#.. .#... #####
+0 .###. #...# #..## #.#.# ##..# #...# .###.
+1 ..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.
+2 .###. #...# ....# ..##. .#... #.... #####
+3 .###. #...# ....# ..##. ....# #...# .###.
+4 ...#. ..##. .#.#. #..#. ##### ...#. ...#.
+5 ##### #.... ####. ....# ....# #...# .###.
+6 ..##. .#... #.... ####. #...# #...# .###.
+7 ##### ....# ...#. ..#.. .#... .#... .#...
+8 .###. #...# #...# .###. #...# #...# .###.
+9 .###. #...# #...# .#### ....# ...#. .##..
+. . . . . . . #
+, . . . . . # #
+! # # # # # . #
+? .###. #...# ....# ...#. ..#.. ..... ..#..
+- .... .... .... #### .... .... ....
+_ ..... ..... ..... ..... ..... ..... #####
+' # # . . . . .
+: . . # . . . #
+( ..# .#. #.. #.. #.. .#. ..#
+) #.. .#. ..# ..# ..# .#. #..
++ ..... ..#.. ..#.. ##### ..#.. ..#.. .....
+/ ....# ...#. ...#. ..#.. .#... .#... #....
+# .#.#. .#.#. ##### .#.#. ##### .#.#. .#.#.
+";
+
+/// What an accented letter adds to its base letter.
+enum Mark {
+    Acute,
+    Dot,
+    Hook,
+}
+
+/// Renders text with `GLYPHS`: one cell per font pixel, one empty column between letters.
+struct PixelFont;
+
+impl PixelFont {
+    /// Rows above the cap line, for the accents of capitals.
+    const ABOVE: usize = 3;
+    /// Accents, 7 rows from the cap line to the baseline, 2 rows of descenders.
+    const ROWS: usize = Self::ABOVE + 9;
+
+    fn split(c: char) -> (char, Option<Mark>) {
+        match c {
+            'Ą' => ('A', Some(Mark::Hook)),
+            'Ę' => ('E', Some(Mark::Hook)),
+            'ą' => ('a', Some(Mark::Hook)),
+            'ę' => ('e', Some(Mark::Hook)),
+            'Ć' => ('C', Some(Mark::Acute)),
+            'Ń' => ('N', Some(Mark::Acute)),
+            'Ó' => ('O', Some(Mark::Acute)),
+            'Ś' => ('S', Some(Mark::Acute)),
+            'Ź' => ('Z', Some(Mark::Acute)),
+            'ć' => ('c', Some(Mark::Acute)),
+            'ń' => ('n', Some(Mark::Acute)),
+            'ó' => ('o', Some(Mark::Acute)),
+            'ś' => ('s', Some(Mark::Acute)),
+            'ź' => ('z', Some(Mark::Acute)),
+            'Ż' => ('Z', Some(Mark::Dot)),
+            'ż' => ('z', Some(Mark::Dot)),
+            _ => (c, None),
+        }
+    }
+
+    /// One character, `ROWS` high, with its width; None when the font does not have it.
+    fn glyph(c: char) -> Option<(usize, Vec<bool>)> {
+        if c == ' ' {
+            return Some((3, vec![false; 3 * Self::ROWS]));
+        }
+        let (base, mark) = Self::split(c);
+        let rows: Vec<&str> = GLYPHS
+            .lines()
+            .find_map(|line| line.strip_prefix(base)?.strip_prefix(' '))?
+            .split_whitespace()
+            .collect();
+        let w = rows[0].chars().count();
+        let mut cells = vec![false; w * Self::ROWS];
+        for (y, row) in rows.iter().enumerate() {
+            for (x, ink) in row.chars().enumerate() {
+                cells[(Self::ABOVE + y) * w + x] = ink == '#';
+            }
+        }
+        // Accents sit one empty row above the letter: capitals in the rows above the cap line,
+        // small letters in the ascender rows.
+        let top = if base.is_uppercase() {
+            0
+        } else {
+            Self::ABOVE - 1
+        };
+        let mid = w / 2;
+        match mark {
+            Some(Mark::Acute) => {
+                cells[top * w + mid + 1] = true;
+                cells[(top + 1) * w + mid] = true;
+            }
+            Some(Mark::Dot) => cells[(top + 1) * w + mid] = true,
+            Some(Mark::Hook) => {
+                cells[(Self::ABOVE + 7) * w + w - 2] = true;
+                cells[(Self::ABOVE + 8) * w + w - 1] = true;
+            }
+            None => {}
+        }
+        Some((w, cells))
+    }
+
+    /// The text as cells, cut to the rows it uses. A character the font lacks shows as `?`.
+    fn render(text: &str) -> (usize, usize, Vec<bool>) {
+        let glyphs: Vec<(usize, Vec<bool>)> = text
+            .chars()
+            .filter_map(|c| Self::glyph(c).or_else(|| Self::glyph('?')))
+            .collect();
+        let w = glyphs
+            .iter()
+            .map(|(gw, _)| gw + 1)
+            .sum::<usize>()
+            .saturating_sub(1)
+            .max(1);
+        let mut cells = vec![false; w * Self::ROWS];
+        let mut x0 = 0;
+        for (gw, g) in &glyphs {
+            for y in 0..Self::ROWS {
+                for x in 0..*gw {
+                    cells[y * w + x0 + x] |= g[y * gw + x];
+                }
+            }
+            x0 += gw + 1;
+        }
+        let used = |y: usize| cells[y * w..][..w].iter().any(|&c| c);
+        // Always keep the cap line to the baseline, so every nick has the same height of letters.
+        let first = (0..Self::ABOVE).find(|&y| used(y)).unwrap_or(Self::ABOVE);
+        let last = (Self::ABOVE + 7..Self::ROWS)
+            .rev()
+            .find(|&y| used(y))
+            .unwrap_or(Self::ABOVE + 6);
+        let h = last + 1 - first;
+        (w, h, cells[first * w..(last + 1) * w].to_vec())
+    }
+}
+
+/// The sign, drawn once per nick and size: white pixel letters on a see-through dark box.
+struct Sprite {
+    key: (String, usize),
+    /// Width and height in cells, before scaling.
+    cols: usize,
+    rows: usize,
+    w: usize,
+    h: usize,
+    /// 0x00RRGGBB with an alpha byte on top; alpha 0 is see-through.
+    argb: Vec<u32>,
+    /// Y, U, V and alpha, for the virtual camera.
+    yuva: Vec<[u8; 4]>,
+}
+
+impl Sprite {
+    const TEXT: u32 = 0xff_ff_ff;
+    /// The box darkens what is behind it by this much (of 255).
+    const BACKDROP: u8 = 100;
+
+    fn new(nick: &str, unit: usize) -> Sprite {
+        let (tw, th, text) = PixelFont::render(nick);
+        // One cell of box around the letters.
+        let (cw, ch) = (tw + 2, th + 2);
+        let mut cells = vec![(0u32, Self::BACKDROP); cw * ch];
+        for y in 0..th {
+            for x in 0..tw {
+                if text[y * tw + x] {
+                    cells[(y + 1) * cw + x + 1] = (Self::TEXT, 255);
+                }
+            }
+        }
+        let (w, h) = (cw * unit, ch * unit);
+        let argb: Vec<u32> = (0..w * h)
+            .map(|i| {
+                let (color, alpha) = cells[(i / w / unit) * cw + (i % w) / unit];
+                (u32::from(alpha) << 24) | color
+            })
+            .collect();
+        let yuva = argb
+            .iter()
+            .map(|&p| {
+                let (r, g, b) = (
+                    ((p >> 16) & 0xff) as f32,
+                    ((p >> 8) & 0xff) as f32,
+                    (p & 0xff) as f32,
+                );
+                [
+                    (16.0 + 0.257 * r + 0.504 * g + 0.098 * b) as u8,
+                    (128.0 - 0.148 * r - 0.291 * g + 0.439 * b) as u8,
+                    (128.0 + 0.439 * r - 0.368 * g - 0.071 * b) as u8,
+                    (p >> 24) as u8,
+                ]
+            })
+            .collect();
+        Sprite {
+            key: (nick.to_owned(), unit),
+            cols: cw,
+            rows: ch,
+            w,
+            h,
+            argb,
+            yuva,
+        }
+    }
+}
+
+/// The output thread's side: follows the largest face, eases and fades the sign, draws it.
+#[derive(Default)]
+pub struct Overlay {
+    nick: String,
+    /// The last face found and when, so a missed find does not blink the sign.
+    last: Option<(Spot, Instant)>,
+    /// Where the sign is aimed; it only moves when the face moves more than the dead zone.
+    aim: Option<Spot>,
+    /// Where the sign is drawn this frame.
+    pos: Option<Spot>,
+    alpha: f32,
+    stepped: Option<Instant>,
+    sprite: Option<Sprite>,
+    /// Whether the log last said the sign is over a face, and where across.
+    said: Option<f32>,
+}
+
+impl Overlay {
+    /// Moves the sign one frame on, towards the largest face the finder last saw in this picture
+    /// of `src` pixels.
+    pub fn step(&mut self, tag: &NameTag, faces: Option<&Faces>, src: (u32, u32), now: Instant) {
+        if !tag.shown() {
+            if !self.nick.is_empty() {
+                println!("Name tag: off");
+                *self = Overlay::default();
+            }
+            return;
+        }
+        if self.nick != tag.nick {
+            if self.nick.is_empty() {
+                println!("Name tag: on");
+            }
+            self.nick.clone_from(&tag.nick);
+        }
+        if let Some(faces) = faces.filter(|f| f.src == src)
+            && self.last.is_none_or(|(_, at)| faces.at > at)
+            && let Some(face) = faces
+                .found
+                .iter()
+                .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+        {
+            self.last = Some((Spot::of(face, src), faces.at));
+        }
+        let seen = self
+            .last
+            .filter(|(_, at)| now.duration_since(*at) <= HOLD)
+            .map(|(spot, _)| spot);
+        self.follow(now, seen);
+    }
+
+    fn follow(&mut self, now: Instant, seen: Option<Spot>) {
+        let dt = self
+            .stepped
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.2));
+        self.stepped = Some(now);
+        // Each axis has its own dead zone, so walking sideways does not make the sign bob.
+        if let Some(target) = seen {
+            let aim = self.aim.get_or_insert(target);
+            if (aim.x - target.x).abs() > DEAD_ZONE * 0.6 {
+                aim.x = target.x;
+            }
+            if (aim.y - target.y).abs() > DEAD_ZONE {
+                aim.y = target.y;
+            }
+            if (aim.size - target.size).abs() > DEAD_ZONE {
+                aim.size = target.size;
+            }
+        }
+        self.say(seen.and(self.aim));
+        self.alpha =
+            (self.alpha + if seen.is_some() { dt } else { -dt } / FADE_SECS).clamp(0.0, 1.0);
+        if seen.is_some() && self.pos.is_none() {
+            // A new face: the sign appears where it is, it does not slide in from elsewhere.
+            self.pos = self.aim;
+        } else if let (Some(pos), Some(aim)) = (self.pos.as_mut(), self.aim) {
+            let k = 1.0 - (-dt / FOLLOW_SECS).exp();
+            pos.x += (aim.x - pos.x) * k;
+            pos.y += (aim.y - pos.y) * k;
+            pos.size += (aim.size - pos.size) * k;
+        }
+        if self.alpha == 0.0 && seen.is_none() {
+            self.pos = None;
+            self.aim = None;
+        }
+    }
+
+    /// Logs when the sign finds a face, moves a tenth of the picture across, or loses it.
+    fn say(&mut self, aim: Option<Spot>) {
+        match (aim, self.said) {
+            (Some(a), said) if said.is_none_or(|x| (a.x - x).abs() > 0.1) => {
+                println!(
+                    "Name tag: over a face at {:.0}% {:.0}% of the picture",
+                    a.x * 100.0,
+                    a.y * 100.0
+                );
+                self.said = Some(a.x);
+            }
+            (None, Some(_)) => {
+                println!("Name tag: no face");
+                self.said = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Where the sign's top-left corner goes in a buffer `height` pixels high: above the head,
+    /// inside the picture and never over the face. With no room above the head, as in a close-up,
+    /// the sign gets smaller, down to half, and then goes rather than cover the face.
+    fn corner(&mut self, height: usize, at: &Placement) -> Option<(usize, usize)> {
+        let pos = self.pos?;
+        if self.alpha <= 0.0 || self.nick.is_empty() {
+            return None;
+        }
+        let (cols, rows) = match &self.sprite {
+            Some(s) if s.key.0 == self.nick => (s.cols, s.rows),
+            _ => {
+                let (w, h, _) = PixelFont::render(&self.nick);
+                (w + 2, h + 2)
+            }
+        };
+        let (p, clip) = (at.picture, at.clip);
+        let (cx, size) = (p.x + pos.x * p.w, pos.size * p.h);
+        let top = p.y + pos.y * p.h - size / 2.0;
+        // The gap leaves the hair free; the least of it still keeps the sign off the forehead.
+        let (gap, least) = (size * 0.55, size * 0.1);
+        let room = top - clip.y;
+        // A face the crop leaves out gets no sign at the edge of the picture.
+        if cx < clip.x || cx > clip.x + clip.w {
+            return None;
+        }
+        // 8 px cells at 1080p.
+        let full = (height / 135).max(2);
+        let unit = full
+            .min(((room - least) / rows as f32).max(0.0) as usize)
+            .min(clip.w as usize / cols);
+        if unit < (full / 2).max(2) {
+            return None;
+        }
+        if self
+            .sprite
+            .as_ref()
+            .is_none_or(|s| s.key != (self.nick.clone(), unit))
+        {
+            self.sprite = Some(Sprite::new(&self.nick, unit));
+        }
+        let s = self.sprite.as_ref()?;
+        let (w, h) = (s.w as f32, s.h as f32);
+        let x = (cx - w / 2.0).clamp(clip.x, clip.x + clip.w - w);
+        let y = top - gap.min(room - h) - h;
+        Some((x.round().max(0.0) as usize, y.round().max(0.0) as usize))
+    }
+
+    pub fn draw_bgrz(&mut self, buf: &mut [u32], width: usize, height: usize, at: &Placement) {
+        let Some((x0, y0)) = self.corner(height, at) else {
+            return;
+        };
+        let (s, fade) = (self.sprite.as_ref().unwrap(), self.alpha);
+        if x0 + s.w > width || y0 + s.h > height {
+            return;
+        }
+        for y in 0..s.h {
+            let row = &mut buf[(y0 + y) * width + x0..][..s.w];
+            for (dst, &src) in row.iter_mut().zip(&s.argb[y * s.w..][..s.w]) {
+                let a = (src >> 24) as f32 / 255.0 * fade;
+                if a > 0.0 {
+                    let mix = |shift: u32| {
+                        let (d, c) = ((*dst >> shift) & 0xff, (src >> shift) & 0xff);
+                        ((d as f32 + (c as f32 - d as f32) * a) as u32) << shift
+                    };
+                    *dst = mix(16) | mix(8) | mix(0);
+                }
+            }
+        }
+    }
+
+    /// The same into a YUYV buffer: two pixels share their U and V, taken from the more opaque.
+    pub fn draw_yuyv(&mut self, buf: &mut [u8], width: usize, height: usize, at: &Placement) {
+        let Some((x0, y0)) = self.corner(height, at) else {
+            return;
+        };
+        let (s, fade) = (self.sprite.as_ref().unwrap(), self.alpha);
+        let x0 = x0 & !1;
+        if x0 + s.w.div_ceil(2) * 2 > width || y0 + s.h > height {
+            return;
+        }
+        let blend = |d: &mut u8, c: u8, a: f32| *d = (*d as f32 + (c as f32 - *d as f32) * a) as u8;
+        for y in 0..s.h {
+            let row = &mut buf[((y0 + y) * width + x0) * 2..][..s.w.div_ceil(2) * 4];
+            let src = &s.yuva[y * s.w..][..s.w];
+            for (i, mp) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let p0 = src[2 * i];
+                let p1 = src.get(2 * i + 1).copied().unwrap_or([0; 4]);
+                let (a0, a1) = (p0[3] as f32 / 255.0 * fade, p1[3] as f32 / 255.0 * fade);
+                blend(&mut mp[0], p0[0], a0);
+                blend(&mut mp[2], p1[0], a1);
+                let a = (a0 + a1) / 2.0;
+                if a > 0.0 {
+                    let pick = if a0 >= a1 { p0 } else { p1 };
+                    blend(&mut mp[1], pick[1], a);
+                    blend(&mut mp[3], pick[2], a);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spot(x: f32, y: f32, size: f32) -> Spot {
+        Spot { x, y, size }
+    }
+
+    /// An overlay showing `nick` fully over a face at `at`, as after its fade-in.
+    fn showing(at: Spot) -> Overlay {
+        Overlay {
+            nick: "Ala".into(),
+            pos: Some(at),
+            aim: Some(at),
+            alpha: 1.0,
+            ..Overlay::default()
+        }
+    }
+
+    const SRC: (u32, u32) = (1920, 1080);
+
+    #[test]
+    fn name_tag_keeps_a_clean_nick_and_reads_back() {
+        let tag = NameTag::new(true, "  Mi\u{7}kołaj  ");
+        assert_eq!(tag.nick, "Mikołaj");
+        assert_eq!(NameTag::parse(&tag.encode()), tag);
+        let off = NameTag::new(false, "Ala");
+        assert_eq!(NameTag::parse(&off.encode()), off);
+        assert!(!off.shown() && !NameTag::new(true, " ").shown());
+        assert_eq!(NameTag::new(true, &"x".repeat(40)).nick.len(), MAX_NICK);
+        assert_eq!(NameTag::parse("garbage"), NameTag::default());
+    }
+
+    #[test]
+    fn pixel_font_has_every_polish_letter_and_digit() {
+        for c in "AĄBCĆDEĘFGHIJKLŁMNŃOÓPQRSŚTUVWXYZŹŻaąbcćdeęfghijklłmnńoóprsśtuvwxyzźż0123456789"
+            .chars()
+        {
+            assert!(PixelFont::glyph(c).is_some(), "no glyph for {c}");
+        }
+        let (_, plain, _) = PixelFont::render("Ala");
+        let (_, accented, _) = PixelFont::render("Ćma");
+        assert!(
+            accented > plain,
+            "a capital accent needs rows above the letters"
+        );
+    }
+
+    #[test]
+    fn sign_fits_the_nick_and_scales_by_whole_cells() {
+        let small = Sprite::new("Ala", 2);
+        let big = Sprite::new("Ala", 5);
+        assert_eq!((big.w * 2, big.h * 2), (small.w * 5, small.h * 5));
+        assert!(Sprite::new("Grzegorz Brzęczyszczykiewicz", 2).w > small.w);
+    }
+
+    #[test]
+    fn sign_goes_over_the_largest_face_and_holds_through_a_missed_find() {
+        let tag = NameTag::new(true, "Ala");
+        let mut o = Overlay::default();
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let face = |x: f32, side: f32| Rect {
+            x,
+            y: 300.0,
+            w: side,
+            h: side,
+        };
+        let faces = |ms: u64, found: Vec<Rect>| Faces {
+            found,
+            src: SRC,
+            at: at(ms),
+        };
+        let seen = faces(0, vec![face(100.0, 100.0), face(1200.0, 300.0)]);
+        o.step(&tag, Some(&seen), SRC, at(0));
+        assert_eq!(o.pos.map(|p| p.x), Some(1350.0 / 1920.0), "the larger face");
+        // A find with nobody in it does not hide the sign at once...
+        let missed = faces(125, Vec::new());
+        o.step(&tag, Some(&missed), SRC, at(400));
+        assert!(o.alpha > 0.0);
+        // ...but after the hold it fades. Faces from a picture of another size do not count.
+        let other = Faces {
+            src: (1280, 720),
+            ..faces(900, vec![face(500.0, 200.0)])
+        };
+        for ms in [800, 1000, 1200, 1400] {
+            o.step(&tag, Some(&other), SRC, at(ms));
+        }
+        assert_eq!((o.alpha, o.pos), (0.0, None));
+        // Off hides it straight away.
+        o.step(
+            &tag,
+            Some(&faces(1500, vec![face(500.0, 200.0)])),
+            SRC,
+            at(1500),
+        );
+        o.step(&NameTag::new(false, "Ala"), None, SRC, at(1533));
+        assert_eq!((o.alpha, o.pos), (0.0, None));
+    }
+
+    #[test]
+    fn sign_holds_still_in_the_dead_zone_follows_a_move_and_fades() {
+        let mut o = Overlay {
+            nick: "Ala".into(),
+            ..Overlay::default()
+        };
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let face = |x: f32| Some(spot(x, 0.4, 0.2));
+        o.follow(at(0), face(0.5));
+        assert_eq!(o.pos, face(0.5), "a new face gets the sign where it is");
+        // Finder wobble smaller than the dead zone does not move the sign at all.
+        for (i, x) in [0.505, 0.495, 0.506, 0.5].into_iter().enumerate() {
+            o.follow(at(33 * (i as u64 + 1)), face(x));
+        }
+        assert_eq!(o.pos, face(0.5));
+        // A real move is followed, smoothly: part way after one frame, there after a second.
+        o.follow(at(200), face(0.7));
+        let x = o.pos.unwrap().x;
+        assert!(x > 0.5 && x < 0.7, "eases, got {x}");
+        for i in 0..30 {
+            o.follow(at(233 + 33 * i), face(0.7));
+        }
+        assert!((o.pos.unwrap().x - 0.7).abs() < 0.001);
+        assert_eq!(o.alpha, 1.0);
+        // No face: the sign fades out, then forgets where it was.
+        o.follow(at(1300), None);
+        assert!(o.alpha > 0.0 && o.alpha < 1.0);
+        o.follow(at(1500), None);
+        o.follow(at(1700), None);
+        assert_eq!((o.alpha, o.pos), (0.0, None));
+    }
+
+    #[test]
+    fn sign_stays_above_the_face_through_the_crop() {
+        let whole = Placement::new(None, SRC, SRC);
+        // Room above the head: a full-size sign (8 px cells at 1080p), centred, wholly above the
+        // face, whose top edge is at y 432.
+        let mut o = showing(spot(0.5, 0.5, 0.2));
+        let (x, y) = o.corner(1080, &whole).unwrap();
+        let s = o.sprite.as_ref().unwrap();
+        assert_eq!(s.key.1, 8);
+        assert!(y + s.h <= 432, "above the face, got y {y} h {}", s.h);
+        assert!((x + s.w / 2).abs_diff(960) <= 1);
+        // Auto-framing zooms in twice on the middle: the same face is twice as big in the output,
+        // its top edge at y 324; the sign stays above it, off the forehead, and keeps its size.
+        let crop = Rect {
+            x: 480.0,
+            y: 270.0,
+            w: 960.0,
+            h: 540.0,
+        };
+        let zoomed = Placement::new(Some(crop), SRC, SRC);
+        let (x, y) = o.corner(1080, &zoomed).unwrap();
+        let s = o.sprite.as_ref().unwrap();
+        assert_eq!(s.key.1, 8);
+        assert!(y + s.h <= 324 - 43, "above the zoomed face, got y {y}");
+        assert!((x + s.w / 2).abs_diff(960) <= 1);
+        // A face the crop leaves out gets no sign.
+        assert_eq!(showing(spot(0.1, 0.5, 0.1)).corner(1080, &zoomed), None);
+        // Little room above the head: a smaller sign, still off the face (top edge at y 108).
+        let mut o = showing(spot(0.5, 0.4, 0.6));
+        let (_, y) = o.corner(1080, &whole).unwrap();
+        let s = o.sprite.as_ref().unwrap();
+        assert!(
+            s.key.1 < 8 && y + s.h <= 108,
+            "smaller, got unit {} y {y}",
+            s.key.1
+        );
+        // A close-up with no room at all: no sign rather than one on the face.
+        assert_eq!(showing(spot(0.5, 0.35, 0.6)).corner(1080, &whole), None);
+    }
+
+    #[test]
+    fn sign_is_drawn_into_the_virtual_camera() {
+        let (w, h) = (320usize, 180usize);
+        let grey = [128u8, 128, 128, 128];
+        let mut yuyv: Vec<u8> = grey.repeat(w * h / 2);
+        let at = Placement::new(None, (w as u32, h as u32), (w as u32, h as u32));
+        let mut o = showing(spot(0.5, 0.6, 0.3));
+        o.draw_yuyv(&mut yuyv, w, h, &at);
+        let (x0, y0) = o.corner(h, &at).unwrap();
+        let s = o.sprite.as_ref().unwrap();
+        let luma = |x: usize, y: usize| yuyv[(y * w + x) * 2];
+        // The box darkens the picture, the letters are white, and nothing outside is touched.
+        let inside: Vec<u8> = (0..s.h)
+            .flat_map(|y| (0..s.w).map(move |x| (x0 + x, y0 + y)))
+            .map(|(x, y)| luma(x, y))
+            .collect();
+        assert!(inside.iter().any(|&v| v < 100), "no dark box");
+        assert!(inside.iter().any(|&v| v > 220), "no white letters");
+        assert_eq!(luma(x0.saturating_sub(4), y0 + s.h + 2), 128);
+        assert_eq!(luma(w - 1, h - 1), 128);
+    }
+}

@@ -8,6 +8,7 @@ use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
 
 use crate::framing::{Framing, Rect};
+use crate::nametag::{NameTag, Overlay, Placement};
 use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
 use crate::sink::Sink;
 
@@ -716,6 +717,7 @@ struct VideoOut {
     paused: bool,
     cover_at: Instant,
     framing: Framing,
+    tag: Overlay,
 }
 
 impl VideoOut {
@@ -739,6 +741,22 @@ impl VideoOut {
             paused: false,
             cover_at: Instant::now(),
             framing: Framing::new(),
+            tag: Overlay::default(),
+        }
+    }
+
+    /// Draws the name tag over the picture just rendered through `view`, in both outputs.
+    fn name_tag(&mut self, tag: &NameTag, view: Option<Rect>, frame: &Video) {
+        let src = (frame.width(), frame.height());
+        self.tag
+            .step(tag, self.framing.faces(), src, Instant::now());
+        let at = Placement::new(view, src, (self.width, self.height));
+        let (w, h) = (self.width as usize, self.height as usize);
+        if let Some(out) = &mut self.frame {
+            self.tag.draw_bgrz(&mut out.pixels, w, h, &at);
+        }
+        if let Some(buf) = self.sink.yuyv_mut() {
+            self.tag.draw_yuyv(buf, w, h, &at);
         }
     }
 
@@ -855,7 +873,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sink.poll(&shared, notify_ref);
         out.sync_size(&shared);
 
-        out.framing.sync(shared.framing());
+        let tag = shared.name_tag();
+        out.framing.sync(shared.framing(), tag.shown());
 
         // The phone only asks: the brake is here, and the cover goes out instead of the picture.
         let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
@@ -888,7 +907,10 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                         out.frame.as_mut(),
                         yuyv,
                     ) {
-                        Ok(()) => true,
+                        Ok(()) => {
+                            out.name_tag(&tag, view, &decoded);
+                            true
+                        }
                         Err(e) => {
                             eprintln!("Could not scale the picture: {e}");
                             false

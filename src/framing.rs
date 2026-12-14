@@ -2,8 +2,9 @@
 //!
 //! BlazeFace short range (MediaPipe, Apache 2.0, built into the program) looks for faces a few
 //! times a second on its own thread, in a 128 x 128 copy of the picture. The output thread eases the
-//! crop towards them, so the virtual camera and the preview show the same framed picture. While the
-//! switch is off there is no face thread and no model in memory.
+//! crop towards them, so the virtual camera and the preview show the same framed picture. The name
+//! tag (`nametag.rs`) uses the same faces. While neither is on there is no face thread and no model
+//! in memory.
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -143,9 +144,19 @@ impl Rect {
     }
 }
 
+/// The faces the finder last saw, in the pixels of the picture it looked at.
+pub struct Faces {
+    pub found: Vec<Rect>,
+    pub src: (u32, u32),
+    pub at: Instant,
+}
+
 /// The crop that follows the faces, owned by the output thread.
 pub struct Framing {
     finder: Option<Finder>,
+    /// Whether the crop is on; the finder may also run only for the name tag.
+    crop: bool,
+    faces: Option<Faces>,
     scaler: Scaler,
     /// What the output shows now, and where it is heading.
     view: Rect,
@@ -167,6 +178,8 @@ impl Framing {
         };
         Framing {
             finder: None,
+            crop: false,
+            faces: None,
             scaler: Scaler::default(),
             view: none,
             aim: none,
@@ -177,33 +190,65 @@ impl Framing {
         }
     }
 
-    /// Starts or stops the face finder with the switch. Off ends its thread and frees the model.
-    pub fn sync(&mut self, on: bool) {
-        if on == self.finder.is_some() {
+    /// Starts or stops the crop with its switch, and the face finder while the crop or the name tag
+    /// (`faces`) needs it. With neither, its thread ends and the model is freed.
+    pub fn sync(&mut self, crop: bool, faces: bool) {
+        if crop != self.crop {
+            self.crop = crop;
+            self.key = (0, 0, 0, 0);
+            println!("Auto-framing: {}", if crop { "on" } else { "off" });
+        }
+        let run = crop || faces;
+        if run == self.finder.is_some() {
             return;
         }
-        if on {
+        if run {
             self.finder = Some(Finder::start());
-            println!("Auto-framing: on");
         } else {
             self.finder = None;
             self.scaler = Scaler::default();
-            self.key = (0, 0, 0, 0);
-            println!("Auto-framing: off");
+            self.faces = None;
         }
     }
 
     /// Starts again from the whole picture, as for a new phone after the stream stopped.
     pub fn restart(&mut self) {
         self.key = (0, 0, 0, 0);
+        self.faces = None;
     }
 
-    /// The part of `frame` to show in an output of `out` pixels, or None while auto-framing is off.
+    /// The faces the finder last saw, while it runs.
+    pub fn faces(&self) -> Option<&Faces> {
+        self.faces.as_ref()
+    }
+
+    /// Feeds the face finder, and gives the part of `frame` to show in an output of `out` pixels, or
+    /// None while auto-framing is off.
     pub fn view(&mut self, frame: &Video, out: (u32, u32)) -> Option<Rect> {
         let finder = self.finder.as_ref()?;
         let src = (frame.width() as f32, frame.height() as f32);
         let aspect = out.0 as f32 / out.1.max(1) as f32;
         let now = Instant::now();
+        let found = finder
+            .take()
+            .filter(|(_, size)| *size == (frame.width(), frame.height()));
+        if let Some((faces, size)) = &found {
+            self.faces = Some(Faces {
+                found: faces.clone(),
+                src: *size,
+                at: now,
+            });
+        }
+        if now - self.fed >= EVERY
+            && finder.idle()
+            && let Some(input) = Input::new(&mut self.scaler, frame)
+        {
+            finder.give(input);
+            self.fed = now;
+        }
+        if !self.crop {
+            return None;
+        }
         let key = (frame.width(), frame.height(), out.0, out.1);
         if key != self.key {
             // Another lens, turn or output size: start again from the whole picture.
@@ -212,9 +257,7 @@ impl Framing {
             self.aim = self.view;
             self.seen = None;
         }
-        if let Some((faces, size)) = finder.take()
-            && size == (frame.width(), frame.height())
-        {
+        if let Some((faces, _)) = found {
             if !faces.is_empty() {
                 self.seen = Some(now);
                 let aim = Rect::around(&faces, src, aspect);
@@ -237,13 +280,6 @@ impl Framing {
                     println!("Auto-framing: no face, back to the whole picture");
                 }
             }
-        }
-        if now - self.fed >= EVERY
-            && finder.idle()
-            && let Some(input) = Input::new(&mut self.scaler, frame)
-        {
-            finder.give(input);
-            self.fed = now;
         }
         self.view = self.view.ease(self.aim, (now - self.stepped).as_secs_f32());
         self.stepped = now;
