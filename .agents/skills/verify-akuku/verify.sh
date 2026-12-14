@@ -272,8 +272,8 @@ framing-dead-zone-wide ;; cargo:dead_zone_ignores_small_moves_and_takes_big_ones
 framing-no-easing ;; cargo:easing_moves_smoothly_and_settles_on_the_aim ;; src/framing.rs: let k = 1.0 - (-dt.max(0.0) / EASE).exp(); ==> let k = 1.0;
 framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; src/output.rs: x * src.plane_width(p) as usize / sw, ==> 0,
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
-framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: if let Some(at) = placed { ==> if let Some(at) = placed.filter(|_| view.is_none()) {
-framing-name-tag-whole ;; cargo:framing_view_tells_the_name_tag_where_the_whole_picture_went ;; src/output.rs: placed = Self::uncropped(part, at, sw, sh); ==> placed = Placement::whole(at);
+framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: out.name_tag(&shared, &decoded, view); ==> if view.is_none() { out.name_tag(&shared, &decoded, view); }
+framing-name-tag-whole ;; cargo:framing_view_tells_the_name_tag_where_the_whole_picture_went ;; src/output.rs: (Some(part), place, Self::uncropped(part, place, sw, sh)) ==> (Some(part), place, Placement::whole(place))
 name-tag-past-crop ;; cargo:sign_follows_the_face_under_an_auto_framing_crop ;; src/nametag.rs: if !(ox..ox + tw).contains(&cx) || !(oy..oy + th).contains(&cy) { ==> if false {
 LIST
 )

@@ -50,10 +50,13 @@ try {
       + `and went back to the whole picture when it left`
     : `left: ${left >= 0}, then right: ${right >= 0}, then the whole picture: ${whole >= 0}; `
       + `log: ${seen.filter(framing).slice(-6).join(' / ') || 'nothing'}`));
-  // The tag fades out with the face, so it is drawn between the crop's first aim and its return.
-  const drawn = ok && seen.slice(left, whole).some((l) => l.startsWith('tag-pos '));
+  // The tag must be drawn while the crop is on the left and again once it moved right (it fades out
+  // with the face, before the crop goes back to the whole picture).
+  const tagged = (from, to) => seen.slice(from, to).some((l) => l.startsWith('tag-pos '));
+  const drawn = ok && tagged(left, right) && tagged(right, whole);
   result(ok
-    ? `${drawn ? 'PASS' : 'FAIL'}: [${TAG}] the name tag was ${drawn ? '' : 'not '}drawn while the crop followed the face`
+    ? `${drawn ? 'PASS' : 'FAIL'}: [${TAG}] the name tag was ${drawn ? '' : 'not '}drawn while the crop followed the face `
+      + `(on the left: ${tagged(left, right)}, on the right: ${tagged(right, whole)})`
     : `FAIL: [${TAG}] error: the crop did not follow the face`);
   page.tab.detach();
   process.exit(ok && drawn ? 0 : 1);

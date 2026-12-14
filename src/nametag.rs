@@ -919,7 +919,7 @@ impl Overlay {
     /// Where the sign's top-left corner goes in a buffer: beyond the top of the head, inside the
     /// picture and never over the face. In a close-up with no room above the head the sign gets
     /// smaller, down to half, and then goes rather than cover the face.
-    fn corner(&mut self, height: usize, at: Placement) -> Option<(usize, usize)> {
+    pub fn corner(&mut self, height: usize, at: Placement) -> Option<(usize, usize)> {
         let pos = self.pos?;
         if self.alpha <= 0.0 || self.nick.is_empty() {
             return None;
@@ -975,10 +975,8 @@ impl Overlay {
         Some((x, y))
     }
 
-    pub fn draw_bgrz(&mut self, buf: &mut [u32], width: usize, height: usize, at: Placement) {
-        let Some((x0, y0)) = self.corner(height, at) else {
-            return;
-        };
+    /// Draws the sign with its top-left corner at `corner`, as `corner` gave it.
+    pub fn draw_bgrz(&self, buf: &mut [u32], width: usize, (x0, y0): (usize, usize)) {
         let (s, fade) = (self.sprite.as_ref().unwrap(), self.alpha);
         for y in 0..s.h {
             let row = &mut buf[(y0 + y) * width + x0..][..s.w];
@@ -995,10 +993,7 @@ impl Overlay {
         }
     }
 
-    pub fn draw_yuyv(&mut self, buf: &mut [u8], width: usize, height: usize, at: Placement) {
-        let Some((x0, y0)) = self.corner(height, at) else {
-            return;
-        };
+    pub fn draw_yuyv(&self, buf: &mut [u8], width: usize, (x0, y0): (usize, usize)) {
         let (s, fade) = (self.sprite.as_ref().unwrap(), self.alpha);
         let x0 = x0 & !1;
         let blend = |d: &mut u8, c: u8, a: f32| *d = (*d as f32 + (c as f32 - *d as f32) * a) as u8;

@@ -536,8 +536,8 @@ impl Renderer {
         true
     }
 
-    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs, and
-    /// gives where the picture went. Both outputs have the same size.
+    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs. Both
+    /// outputs have the same size.
     fn render(
         &mut self,
         frame: &Video,
@@ -545,13 +545,13 @@ impl Renderer {
         view: Option<Rect>,
         bgrz: Option<&mut Frame>,
         yuyv: Option<YuyvOut<'_>>,
-    ) -> Result<Option<Placement>, ffmpeg::Error> {
+    ) -> Result<(), ffmpeg::Error> {
         let Some((dw, dh)) = bgrz
             .as_ref()
             .map(|f| (f.width as usize, f.height as usize))
             .or(yuyv.as_ref().map(|y| (y.width as usize, y.height as usize)))
         else {
-            return Ok(None);
+            return Ok(());
         };
         let mixed = blend.is_some_and(|prev| self.mix(frame, prev));
         let mut source = if mixed {
@@ -559,18 +559,9 @@ impl Renderer {
         } else {
             frame
         };
-        let (sw, sh) = (source.width() as usize, source.height() as usize);
-        let mut at = fit_rect(sw, sh, dw, dh);
-        let mut placed = Placement::whole(at);
-        if let Some(view) = view {
-            let (part, place) = Self::place(view, sw, sh, dw, dh);
-            if part == (0, 0, sw, sh) {
-                at = place;
-                placed = Placement::whole(at);
-            } else if let Some(cropped) = Self::crop(source, part, &mut self.cropped) {
-                (source, at) = (cropped, place);
-                placed = Self::uncropped(part, at, sw, sh);
-            }
+        let (part, at, _) = Self::layout(source, view, dw, dh);
+        if let Some(part) = part {
+            source = Self::crop(source, part, &mut self.cropped);
         }
         // Bars need clearing only where the picture does not cover the whole output.
         let moved = self.placed.replace(at) != Some(at) && at != (0, 0, dw, dh);
@@ -580,7 +571,31 @@ impl Renderer {
         if let Some(out) = yuyv {
             Self::render_yuyv(&mut self.yuyv, source, out, at, moved)?;
         }
-        Ok(Some(placed))
+        Ok(())
+    }
+
+    /// Where the picture, or the `view` of it, goes in a `dw x dh` output: the part of the picture
+    /// to crop (None for the whole picture), the output area it fills, and for the name tag where
+    /// the whole picture lands. A format `crop` cannot cut is shown whole.
+    fn layout(
+        frame: &Video,
+        view: Option<Rect>,
+        dw: usize,
+        dh: usize,
+    ) -> (Option<Area>, Area, Placement) {
+        let (sw, sh) = (frame.width() as usize, frame.height() as usize);
+        let whole = fit_rect(sw, sh, dw, dh);
+        let Some(view) = view else {
+            return (None, whole, Placement::whole(whole));
+        };
+        let (part, place) = Self::place(view, sw, sh, dw, dh);
+        if part == (0, 0, sw, sh) {
+            (None, place, Placement::whole(place))
+        } else if Self::croppable(frame.format()) {
+            (Some(part), place, Self::uncropped(part, place, sw, sh))
+        } else {
+            (None, whole, Placement::whole(whole))
+        }
     }
 
     /// Where the whole `sw x sh` picture lands when its `part` fills the output area `at`.
@@ -619,11 +634,10 @@ impl Renderer {
         ((x, y, w, h), (ox, oy, tw, th))
     }
 
-    /// Copies the `(x, y, w, h)` part of a planar picture into `into`, or gives None for a format
-    /// whose planes are not one byte per sample, which is then shown whole.
-    fn crop<'a>(src: &Video, (x, y, w, h): Area, into: &'a mut Option<Video>) -> Option<&'a Video> {
-        if !matches!(
-            src.format(),
+    /// Whether `crop` can cut this format: planar, one byte per sample.
+    fn croppable(format: Pixel) -> bool {
+        matches!(
+            format,
             Pixel::YUV420P
                 | Pixel::YUVJ420P
                 | Pixel::YUV422P
@@ -631,15 +645,17 @@ impl Renderer {
                 | Pixel::YUV444P
                 | Pixel::YUVJ444P
                 | Pixel::GRAY8
-        ) {
-            return None;
-        }
+        )
+    }
+
+    /// Copies the `(x, y, w, h)` part of a `croppable` picture into `into`.
+    fn crop<'a>(src: &Video, (x, y, w, h): Area, into: &'a mut Option<Video>) -> &'a Video {
         if into.as_ref().is_none_or(|v| {
             v.format() != src.format() || v.width() as usize != w || v.height() as usize != h
         }) {
             *into = Some(Video::new(src.format(), w as u32, h as u32));
         }
-        let dst = into.as_mut()?;
+        let dst = into.as_mut().unwrap();
         let (sw, sh) = (src.width() as usize, src.height() as usize);
         for p in 0..src.planes() {
             let (px, py) = (
@@ -654,7 +670,7 @@ impl Renderer {
                 to[row * ds..][..pw].copy_from_slice(&from[(py + row) * ss + px..][..pw]);
             }
         }
-        Some(dst)
+        dst
     }
 
     fn render_bgrz(
@@ -760,9 +776,9 @@ impl VideoOut {
         }
     }
 
-    /// Puts the name tag over the picture both outputs just got, `at` where `render` placed it,
-    /// and hands the face finder a small copy of the whole picture when it is ready for one.
-    fn name_tag(&mut self, shared: &Arc<Shared>, frame: &Video, at: Placement) {
+    /// Puts the name tag over the picture, or the `view` of it, that both outputs just got, and
+    /// hands the face finder a small copy of the whole picture when it is ready for one.
+    fn name_tag(&mut self, shared: &Arc<Shared>, frame: &Video, view: Option<Rect>) {
         if !self.tag.sync(shared) {
             return;
         }
@@ -772,11 +788,15 @@ impl VideoOut {
         let timed = nametag::Timing::start();
         self.tag.step(Instant::now());
         let (w, h) = (self.width as usize, self.height as usize);
-        if let Some(out) = &mut self.frame {
-            self.tag.draw_bgrz(&mut out.pixels, w, h, at);
-        }
-        if let Some(buf) = self.sink.yuyv_mut() {
-            self.tag.draw_yuyv(buf, w, h, at);
+        let (_, _, at) = Renderer::layout(frame, view, w, h);
+        // Placed even with neither output, so a check without a window or camera sees it.
+        if let Some(corner) = self.tag.corner(h, at) {
+            if let Some(out) = &mut self.frame {
+                self.tag.draw_bgrz(&mut out.pixels, w, corner);
+            }
+            if let Some(buf) = self.sink.yuyv_mut() {
+                self.tag.draw_yuyv(buf, w, corner);
+            }
         }
         nametag::Timing::add(nametag::Timing::OVERLAY, timed, 1);
     }
@@ -927,10 +947,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                         out.frame.as_mut(),
                         yuyv,
                     ) {
-                        Ok(placed) => {
-                            if let Some(at) = placed {
-                                out.name_tag(&shared, &decoded, at);
-                            }
+                        Ok(()) => {
+                            out.name_tag(&shared, &decoded, view);
                             true
                         }
                         Err(e) => {
@@ -1270,17 +1288,9 @@ mod tests {
     fn framing_view_tells_the_name_tag_where_the_whole_picture_went() {
         // Planar, as the phone sends it: other formats are shown whole.
         let src = Video::new(Pixel::YUV420P, 32, 16);
+        // Into a 16x8 output.
         let placed = |view: Rect| {
-            let mut yuyv = vec![0u8; 16 * 8 * 2];
-            let out = YuyvOut {
-                width: 16,
-                height: 8,
-                buf: &mut yuyv,
-            };
-            let at = Renderer::default()
-                .render(&src, None, Some(view), None, Some(out))
-                .unwrap()
-                .unwrap();
+            let (_, _, at) = Renderer::layout(&src, Some(view), 16, 8);
             (at.x, at.y, at.w, at.h, (at.ox, at.oy, at.tw, at.th))
         };
         // The whole picture, halved into the output.
