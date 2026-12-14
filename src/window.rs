@@ -2236,7 +2236,7 @@ impl Live {
                 if single {
                     if value != "Paused" {
                         c.circle(
-                            right - 163.0 * scale,
+                            right - 171.0 * scale,
                             mid,
                             size * 0.24,
                             (self.colors.ready, 1.0),
@@ -2292,15 +2292,11 @@ impl Live {
             }
             if !focus {
                 let center = if editable && single {
-                    right - 135.0 * scale
+                    right - 132.0 * scale
                 } else {
                     right - 87.0 * scale
                 };
-                let text = if key == "mic" && !editable {
-                    "Off · enable on phone"
-                } else {
-                    value
-                };
+                let display = t.control_value(key, value, editable);
                 let max = if !editable {
                     170.0
                 } else if single {
@@ -2308,7 +2304,7 @@ impl Live {
                 } else {
                     100.0
                 };
-                let text = draw::ellipsize(&f.bold, size, text, max * scale);
+                let text = draw::ellipsize(&f.bold, size, &display, max * scale);
                 c.text(
                     &f.bold,
                     size,
@@ -2373,7 +2369,8 @@ impl Live {
         let font = &draw::fonts().bold;
         let size = r.h * 0.4;
         let room = (x - r.x - r.h * 0.5).max(0.0);
-        let label = draw::ellipsize(font, size, value, room);
+        let display = self.text.control_value("focusMode", value, true);
+        let label = draw::ellipsize(font, size, &display, room);
         c.text(
             font,
             size,
@@ -2998,7 +2995,7 @@ impl App {
             }
             title += &format!(" · {} fps", s.fps());
             if let Some(info) = s.camera() {
-                title += &format!(" · {info}");
+                title += &format!(" · {}", t.camera_info(&info));
             }
         }
         #[cfg(target_os = "linux")]
@@ -3142,7 +3139,7 @@ impl App {
         let t = self.text;
         let mut rows = Vec::new();
         if let Some(info) = s.camera() {
-            rows.push((t.row_phone, info));
+            rows.push((t.row_phone, t.camera_info(&info)));
         }
         let connection = self.connection_line();
         rows.push((t.row_connection, connection.clone()));
