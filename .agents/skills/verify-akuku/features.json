@@ -52,7 +52,7 @@
      "checks": ["cargo/src/window.rs::shows_only_the_failures_it_can_see"]},
     {"id": "window.windows-theme", "what": "Choose Follow Windows, Light or Dark in the Windows tray", "checks": ["cargo/src/window/windows_theme.rs::windows_theme_restores_overrides_and_falls_back_to_system"]},
     {"id": "window.theme", "what": "Follow Omarchy or pin a palette in the Linux tray", "checks": ["cargo/src/window/omarchy.rs::follows_changes_and_keeps_a_local_override"]},
-    {"id": "window.preview", "what": "Plain M toggles mini preview and plain D toggles the camera panel; Ctrl/Alt/Super with a letter does not trigger them", "checks": ["cargo/src/window.rs::preview_shortcuts_leave_other_keys_alone"]},
+    {"id": "window.preview", "what": "Plain M toggles mini preview and plain D toggles the camera panel; Ctrl/Alt/Super with a letter does not trigger them", "checks": ["cargo/src/window.rs::preview_shortcuts_leave_other_keys_alone", "cargo/src/window.rs::mini_mode_tracks_actual_window_size_and_async_resizes"]},
     {"id": "window.fullscreen", "what": "F or F11 toggles full screen and Escape leaves it; Ctrl/Alt/Super+F does not toggle, and Escape never enters full screen",
      "checks": ["cargo/src/window.rs::f_and_f11_toggle_full_screen"]},
     {"id": "window.update-banner", "what": "A newer release shows a clickable update banner in the idle window and an update option in the tray; Akuku verifies SHA-256 and installs in place or opens the release page", "bugs": ["#38"],

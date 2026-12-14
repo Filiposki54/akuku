@@ -253,6 +253,162 @@ struct Placement {
     fullscreen: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MiniState {
+    Off,
+    /// Asked the window manager for the mini size asynchronously; waiting for a matching resize.
+    Pending {
+        restore: PhysicalSize<u32>,
+        requested_at: Instant,
+    },
+    /// The window actually shrank into mini mode and stays on top until restored or enlarged.
+    Active {
+        restore: PhysicalSize<u32>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Mini {
+    state: MiniState,
+    // A compositor may restore the compact size when it leaves fullscreen.
+    after_fullscreen: Option<PhysicalSize<u32>>,
+}
+
+impl Mini {
+    const SIZE: LogicalSize<u32> = LogicalSize::new(384, 216);
+    const PENDING_TIMEOUT: Duration = Duration::from_millis(500);
+
+    fn new() -> Self {
+        Self {
+            state: MiniState::Off,
+            after_fullscreen: None,
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        matches!(self.state, MiniState::Active { .. })
+    }
+
+    fn hides_live_chrome(&self, shell: &Shell, fullscreen: bool) -> bool {
+        fullscreen || self.is_active() || !shell.live_chrome()
+    }
+
+    fn target(scale: f64) -> PhysicalSize<u32> {
+        Self::SIZE.to_physical::<u32>(scale)
+    }
+
+    /// Whether `actual` is a valid mini size after requesting `Self::SIZE` from `before`.
+    /// Rejects compositors that ignored the resize (e.g. tiled Wayland/Hyprland) or kept room
+    /// for the live chrome.
+    fn accepted(before: PhysicalSize<u32>, actual: PhysicalSize<u32>, scale: f64) -> bool {
+        if actual.width == 0 || actual.height == 0 || Shell::shows_live_chrome(actual, scale) {
+            return false;
+        }
+        let target = Self::target(scale);
+        let width_ok = actual.width <= target.width + 1 || actual.width < before.width;
+        let height_ok = actual.height <= target.height + 1 || actual.height < before.height;
+        width_ok && height_ok
+    }
+
+    fn expire_pending(&mut self, now: Instant) {
+        if let MiniState::Pending { requested_at, .. } = self.state
+            && now.saturating_duration_since(requested_at) >= Self::PENDING_TIMEOUT
+        {
+            self.state = MiniState::Off;
+        }
+    }
+
+    /// Applies the immediate result of `window.request_inner_size(Mini::SIZE)`.
+    /// Wayland returns `Some(actual)` synchronously; X11, Windows and macOS return `None` and
+    /// deliver the new size asynchronously through `WindowEvent::Resized`.
+    fn on_enter(
+        &mut self,
+        before: PhysicalSize<u32>,
+        immediate: Option<PhysicalSize<u32>>,
+        current: PhysicalSize<u32>,
+        scale: f64,
+        now: Instant,
+    ) -> Option<WindowLevel> {
+        let actual = immediate.unwrap_or(current);
+        if Self::accepted(before, actual, scale) {
+            self.state = MiniState::Active { restore: before };
+            return Some(WindowLevel::AlwaysOnTop);
+        }
+        self.state = if immediate.is_none() {
+            MiniState::Pending {
+                restore: before,
+                requested_at: now,
+            }
+        } else {
+            MiniState::Off
+        };
+        None
+    }
+
+    /// Synchronises mini state with the window's actual size after a resize, scale change or
+    /// redraw.
+    fn on_resize(
+        &mut self,
+        actual: PhysicalSize<u32>,
+        scale: f64,
+        fullscreen: bool,
+        now: Instant,
+    ) -> Option<WindowLevel> {
+        self.expire_pending(now);
+        if fullscreen {
+            return match std::mem::replace(&mut self.state, MiniState::Off) {
+                MiniState::Active { restore } => {
+                    self.after_fullscreen = Some(restore);
+                    Some(WindowLevel::Normal)
+                }
+                MiniState::Pending { .. } | MiniState::Off => None,
+            };
+        }
+        if actual.width == 0 || actual.height == 0 {
+            return None;
+        }
+        match self.state {
+            MiniState::Off => None,
+            MiniState::Pending { restore, .. } => {
+                if Self::accepted(restore, actual, scale) {
+                    self.state = MiniState::Active { restore };
+                    Some(WindowLevel::AlwaysOnTop)
+                } else {
+                    None
+                }
+            }
+            MiniState::Active { .. } => {
+                if Shell::shows_live_chrome(actual, scale) {
+                    self.state = MiniState::Off;
+                    Some(WindowLevel::Normal)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// Leaves mini mode (or cancels a pending entry), returning the normal size to restore and
+    /// whether the window level needs resetting to `Normal`.
+    fn exit(&mut self, now: Instant) -> Option<(PhysicalSize<u32>, bool)> {
+        self.expire_pending(now);
+        match std::mem::replace(&mut self.state, MiniState::Off) {
+            MiniState::Off => None,
+            MiniState::Pending { restore, .. } => Some((restore, false)),
+            MiniState::Active { restore } => Some((restore, true)),
+        }
+    }
+
+    /// Takes the pre-mini size when closing an active mini window to the tray. While only
+    /// pending, the window has not shrunk yet so its current size is used.
+    fn take_restore_for_close(&mut self) -> Option<PhysicalSize<u32>> {
+        match std::mem::replace(&mut self.state, MiniState::Off) {
+            MiniState::Active { restore } => Some(restore),
+            MiniState::Pending { .. } | MiniState::Off => self.after_fullscreen.take(),
+        }
+    }
+}
+
 struct App {
     #[cfg(windows)]
     theme: WindowsTheme,
@@ -270,7 +426,7 @@ struct App {
     window: Option<(Rc<Window>, Surface)>,
     visible: bool,
     placement: Placement,
-    normal_size: Option<PhysicalSize<u32>>,
+    mini: Mini,
     panel_open: bool,
     tab: CameraTab,
     camera_pressed: Option<CameraAction>,
@@ -463,6 +619,14 @@ impl Shell {
 
     fn wide(&self) -> bool {
         self.sidebar > 0.0
+    }
+
+    fn live_chrome(&self) -> bool {
+        self.wide() && self.height >= Self::MIN_LIVE_HEIGHT * self.scale
+    }
+
+    fn shows_live_chrome(size: PhysicalSize<u32>, scale: f64) -> bool {
+        Shell::new(size.width as f32, size.height as f32, scale as f32).live_chrome()
     }
 
     /// The dark area that holds the code card, or the picture.
@@ -2476,6 +2640,45 @@ impl App {
         }
     }
 
+    fn can_toggle_panel(&self, size: PhysicalSize<u32>, scale: f64, fullscreen: bool) -> bool {
+        self.shared.frame().is_some()
+            && !fullscreen
+            && !self.mini.is_active()
+            && Shell::shows_live_chrome(size, scale)
+    }
+
+    fn sync_mini(&mut self) {
+        let Some((window, _)) = &self.window else {
+            return;
+        };
+        let size = window.inner_size();
+        let scale = window.scale_factor();
+        let fullscreen = window.fullscreen().is_some();
+        if !fullscreen
+            && size.width > 0
+            && size.height > 0
+            && let Some(normal) = self.mini.after_fullscreen.take()
+            && !Shell::shows_live_chrome(size, scale)
+        {
+            let _ = window.request_inner_size(normal);
+        }
+        if let Some(level) = self.mini.on_resize(size, scale, fullscreen, Instant::now()) {
+            window.set_window_level(level);
+        }
+    }
+
+    fn exit_mini(&mut self) {
+        let Some((window, _)) = &self.window else {
+            return;
+        };
+        if let Some((size, reset_level)) = self.mini.exit(Instant::now()) {
+            if reset_level {
+                window.set_window_level(WindowLevel::Normal);
+            }
+            let _ = window.request_inner_size(size);
+        }
+    }
+
     fn mini(&mut self) {
         let Some((window, _)) = &self.window else {
             return;
@@ -2483,13 +2686,20 @@ impl App {
         if window.fullscreen().is_some() {
             return;
         }
-        if let Some(size) = self.normal_size.take() {
-            window.set_window_level(WindowLevel::Normal);
+        let now = Instant::now();
+        if let Some((size, reset_level)) = self.mini.exit(now) {
+            if reset_level {
+                window.set_window_level(WindowLevel::Normal);
+            }
             let _ = window.request_inner_size(size);
         } else if self.shared.frame().is_some() {
-            self.normal_size = Some(window.inner_size());
-            window.set_window_level(WindowLevel::AlwaysOnTop);
-            let _ = window.request_inner_size(LogicalSize::new(384, 216));
+            let before = window.inner_size();
+            let scale = window.scale_factor();
+            let immediate = window.request_inner_size(Mini::SIZE);
+            let current = window.inner_size();
+            if let Some(level) = self.mini.on_enter(before, immediate, current, scale, now) {
+                window.set_window_level(level);
+            }
         }
     }
 
@@ -2532,7 +2742,7 @@ impl App {
             window: None,
             visible: true,
             placement: Placement::default(),
-            normal_size: None,
+            mini: Mini::new(),
             panel_open: false,
             tab: CameraTab::Stream,
             camera_pressed: None,
@@ -2683,8 +2893,8 @@ impl App {
     fn close(&mut self) {
         if let Some((window, _)) = self.window.take() {
             let size = self
-                .normal_size
-                .take()
+                .mini
+                .take_restore_for_close()
                 .unwrap_or_else(|| window.inner_size());
             if !window.is_minimized().unwrap_or(false) && size.width > 0 && size.height > 0 {
                 self.placement = Placement {
@@ -3013,10 +3223,9 @@ impl App {
         let paused = self.shared.paused();
         if frame.is_none() {
             self.panel_open = false;
-            if self.normal_size.is_some() {
-                self.mini();
-            }
+            self.exit_mini();
         }
+        self.sync_mini();
         let idle = frame.is_none().then(|| self.idle());
         let banner = self
             .shared
@@ -3048,16 +3257,12 @@ impl App {
         };
         let shell = Shell::new(dw as f32, dh as f32, scale);
         let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
+        let hide_chrome = self.mini.hides_live_chrome(&shell, fullscreen);
         self.camera_visible = false;
         let next_banner = match (&frame, &live, &technical) {
-            // Full screen, or a window too narrow for a sidebar: the picture takes everything it
-            // can and the pills fade away once the mouse and the keys rest.
-            (Some(f), _, Some(technical))
-                if fullscreen
-                    || self.normal_size.is_some()
-                    || !shell.wide()
-                    || shell.height < Shell::MIN_LIVE_HEIGHT * scale =>
-            {
+            // Full screen, mini mode, or a window too narrow for a sidebar: the picture takes
+            // everything it can and the pills fade away once the mouse and the keys rest.
+            (Some(f), _, Some(technical)) if hide_chrome => {
                 Blit::fill(
                     &f.pixels,
                     f.width as usize,
@@ -3465,7 +3670,10 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.refresh();
             }
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.refresh(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.sync_mini();
+                self.refresh();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x as f32, position.y as f32));
                 self.sync_banner_cursor();
@@ -3556,14 +3764,13 @@ impl ApplicationHandler<UserEvent> for App {
                 match Self::preview_key(&logical_key, mods) {
                     Some('m') => self.mini(),
                     Some('d')
-                        if self.normal_size.is_none()
-                            && self.shared.frame().is_some()
-                            && self.window.as_ref().is_some_and(|(w, _)| {
-                                let size = w.inner_size().to_logical::<f32>(w.scale_factor());
-                                w.fullscreen().is_none()
-                                    && size.width >= Shell::WIDE_ENOUGH
-                                    && size.height >= Shell::MIN_LIVE_HEIGHT
-                            }) =>
+                        if self.window.as_ref().is_some_and(|(w, _)| {
+                            self.can_toggle_panel(
+                                w.inner_size(),
+                                w.scale_factor(),
+                                w.fullscreen().is_some(),
+                            )
+                        }) =>
                     {
                         self.panel_open = !self.panel_open
                     }
@@ -3574,9 +3781,6 @@ impl ApplicationHandler<UserEvent> for App {
                     .as_ref()
                     .is_some_and(|(w, _)| w.fullscreen().is_some());
                 let toggle = Self::fullscreen_toggle(&logical_key, mods, fullscreen);
-                if toggle == Some(true) && self.normal_size.is_some() {
-                    self.mini();
-                }
                 self.refresh();
                 if let (Some(enter), Some((window, _))) = (toggle, &self.window) {
                     window.set_fullscreen(if enter {
@@ -3626,6 +3830,191 @@ mod tests {
                 "{key:?} with {mods:?}"
             );
         }
+    }
+
+    #[test]
+    fn mini_mode_tracks_actual_window_size_and_async_resizes() {
+        let shared = Arc::new(Shared::new("code".into(), None));
+        shared.connect(Link::Wifi);
+        shared.set_frame(Some(Arc::new(Frame {
+            width: 16,
+            height: 9,
+            pixels: vec![INK; 16 * 9],
+        })));
+        let mut app = App::new(shared, None, None);
+        let t0 = Instant::now();
+
+        // Tiled Wayland/Hyprland: compositor ignores request_inner_size synchronously and returns
+        // the unchanged tiled size. Mini must not activate, hide UI, pin on top, or block D.
+        let tiled = PhysicalSize::new(950, 1040);
+        let tiled_shell = Shell::new(tiled.width as f32, tiled.height as f32, 1.0);
+        assert_eq!(app.mini.on_enter(tiled, Some(tiled), tiled, 1.0, t0), None);
+        assert!(!app.mini.is_active());
+        assert!(!app.mini.hides_live_chrome(&tiled_shell, false));
+        assert!(app.can_toggle_panel(tiled, 1.0, false));
+        assert_eq!(app.mini.exit(t0), None);
+
+        // Narrow tiled window that still refuses to shrink must not activate mini either.
+        let narrow_tiled = PhysicalSize::new(600, 1040);
+        assert_eq!(
+            app.mini
+                .on_enter(narrow_tiled, Some(narrow_tiled), narrow_tiled, 1.0, t0),
+            None
+        );
+        assert!(!app.mini.is_active());
+
+        // Floating Wayland: compositor shrinks synchronously -> active mini, hides chrome, blocks
+        // D, and M restores the saved normal size and Normal window level.
+        let normal = PhysicalSize::new(960, 540);
+        let mini_size = PhysicalSize::new(384, 216);
+        let mini_shell = Shell::new(mini_size.width as f32, mini_size.height as f32, 1.0);
+        assert_eq!(
+            app.mini
+                .on_enter(normal, Some(mini_size), mini_size, 1.0, t0),
+            Some(WindowLevel::AlwaysOnTop)
+        );
+        assert!(app.mini.is_active());
+        assert!(app.mini.hides_live_chrome(&mini_shell, false));
+        assert!(!app.can_toggle_panel(mini_size, 1.0, false));
+        assert_eq!(app.mini.exit(t0), Some((normal, true)));
+        assert!(!app.mini.is_active());
+
+        // Manual resize while in mini:
+        // 1) Resizing within compact bounds keeps mini exitable and restores the original size.
+        assert_eq!(
+            app.mini
+                .on_enter(normal, Some(mini_size), mini_size, 1.0, t0),
+            Some(WindowLevel::AlwaysOnTop)
+        );
+        let manual_small = PhysicalSize::new(480, 270);
+        assert_eq!(app.mini.on_resize(manual_small, 1.0, false, t0), None);
+        assert!(app.mini.is_active());
+        assert_eq!(app.mini.exit(t0), Some((normal, true)));
+
+        // 2) Manually enlarging to a full-UI size (or tiling back) leaves mini and clears AlwaysOnTop.
+        assert_eq!(
+            app.mini
+                .on_enter(normal, Some(mini_size), mini_size, 1.0, t0),
+            Some(WindowLevel::AlwaysOnTop)
+        );
+        let manual_large = PhysicalSize::new(900, 600);
+        let large_shell = Shell::new(manual_large.width as f32, manual_large.height as f32, 1.0);
+        assert_eq!(
+            app.mini.on_resize(manual_large, 1.0, false, t0),
+            Some(WindowLevel::Normal)
+        );
+        assert!(!app.mini.is_active());
+        assert!(!app.mini.hides_live_chrome(&large_shell, false));
+        assert!(app.can_toggle_panel(manual_large, 1.0, false));
+
+        // Async Wayland compositor without TILED state: shrinks immediately, then overrides via
+        // configure back to tiled size -> cleanly leaves mini and restores UI/D.
+        assert_eq!(
+            app.mini
+                .on_enter(tiled, Some(mini_size), mini_size, 1.0, t0),
+            Some(WindowLevel::AlwaysOnTop)
+        );
+        assert_eq!(
+            app.mini
+                .on_resize(tiled, 1.0, false, t0 + Duration::from_millis(16)),
+            Some(WindowLevel::Normal)
+        );
+        assert!(!app.mini.is_active());
+        assert!(app.can_toggle_panel(tiled, 1.0, false));
+
+        // Async resize (X11/Windows/macOS): request_inner_size returns None; UI and D stay
+        // available while pending, stale/intermediate large resizes do not break pending, and the
+        // eventual mini resize activates mini and pins AlwaysOnTop.
+        assert_eq!(app.mini.on_enter(normal, None, normal, 1.0, t0), None);
+        assert!(!app.mini.is_active());
+        assert!(app.can_toggle_panel(normal, 1.0, false));
+        assert_eq!(
+            app.mini
+                .on_resize(normal, 1.0, false, t0 + Duration::from_millis(10)),
+            None
+        );
+        assert_eq!(
+            app.mini.on_resize(
+                PhysicalSize::new(780, 440),
+                1.0,
+                false,
+                t0 + Duration::from_millis(20),
+            ),
+            None
+        );
+        assert_eq!(
+            app.mini
+                .on_resize(mini_size, 1.0, false, t0 + Duration::from_millis(30)),
+            Some(WindowLevel::AlwaysOnTop)
+        );
+        assert!(app.mini.is_active());
+        assert_eq!(app.mini.take_restore_for_close(), Some(normal));
+        assert!(!app.mini.is_active());
+
+        // Async tiling WM that ignores the request: a single-axis tile shrink does not trigger
+        // mini, close keeps the current size, and pending expires cleanly after the timeout.
+        assert_eq!(app.mini.on_enter(tiled, None, tiled, 1.0, t0), None);
+        assert_eq!(
+            app.mini.on_resize(
+                PhysicalSize::new(680, 1040),
+                1.0,
+                false,
+                t0 + Duration::from_millis(40),
+            ),
+            None
+        );
+        assert!(!app.mini.is_active());
+        assert_eq!(
+            app.mini
+                .on_resize(mini_size, 1.0, false, t0 + Mini::PENDING_TIMEOUT),
+            None
+        );
+        assert!(!app.mini.is_active());
+        assert_eq!(app.mini.on_enter(tiled, None, tiled, 1.0, t0), None);
+        assert_eq!(app.mini.take_restore_for_close(), None);
+
+        // Synchronous inner_size update with None return (Windows/macOS) activates immediately.
+        assert_eq!(
+            app.mini.on_enter(normal, None, mini_size, 1.0, t0),
+            Some(WindowLevel::AlwaysOnTop)
+        );
+        assert!(app.mini.is_active());
+
+        // Minimising (0x0) leaves active mini untouched; external fullscreen exits it.
+        assert_eq!(
+            app.mini.on_resize(PhysicalSize::new(0, 0), 1.0, false, t0),
+            None
+        );
+        assert!(app.mini.is_active());
+        assert_eq!(
+            app.mini
+                .on_resize(PhysicalSize::new(1920, 1080), 1.0, true, t0),
+            Some(WindowLevel::Normal)
+        );
+        assert!(!app.mini.is_active());
+
+        assert_eq!(app.mini.after_fullscreen.take(), Some(normal));
+
+        // HiDPI / fractional scaling keeps logical thresholds consistent.
+        let hidpi_tiled = PhysicalSize::new(1425, 1560);
+        let hidpi_mini = PhysicalSize::new(576, 324);
+        assert_eq!(
+            app.mini
+                .on_enter(hidpi_tiled, Some(hidpi_tiled), hidpi_tiled, 1.5, t0),
+            None
+        );
+        assert_eq!(
+            app.mini
+                .on_enter(hidpi_tiled, Some(hidpi_mini), hidpi_mini, 1.5, t0),
+            Some(WindowLevel::AlwaysOnTop)
+        );
+        assert_eq!(
+            app.mini
+                .on_resize(PhysicalSize::new(768, 432), 2.0, false, t0),
+            None
+        );
+        assert!(app.mini.is_active());
+        assert_eq!(app.mini.exit(t0), Some((hidpi_tiled, true)));
     }
 
     #[test]
@@ -3865,6 +4254,7 @@ mod tests {
             ("live-wide", 960, 540, false),
             ("live-controls", 960, 540, false),
             ("live-full", 960, 540, true),
+            ("live-mini", 384, 216, true),
             ("live-short", 760, 300, false),
             ("live-narrow", 480, 360, true),
             ("live-image", 960, 540, false),
