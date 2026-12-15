@@ -1,0 +1,296 @@
+#!/usr/bin/env node
+// Deterministic PR policy checks moved up from AGENTS.md / review-checklist.md:
+// 1. Sensitive paths (security, pairing, TLS, WebRTC, packaging, releases, CI) require
+//    the `needs-maintainer` label and forbid GitHub auto-merge.
+// 2. Added lines in tests must not introduce blind sleep / Start-Sleep polling unless
+//    explicitly justified with `sleep-ok: <reason>`.
+// 3. Scripts must not introduce blanket `pkill`/`killall` against `akuku` or `adb`.
+// 4. PRs touching code/packaging/CI must declare a `Final tested SHA:` matching HEAD.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const SENSITIVE_EXACT = new Set([
+  'src/crypto.rs',
+  'src/rtc.rs',
+  'src/server.rs',
+  'src/setup.rs',
+  'src/update.rs',
+  'src/iphone.rs',
+  'src/adb.rs',
+  'src/fast.rs',
+  'src/tools.rs',
+  'site/install.sh',
+  'scripts/public-check.sh',
+  'scripts/pr-policy.mjs',
+]);
+
+const SENSITIVE_PREFIXES = ['packaging/', '.github/', '.claude/hooks/'];
+
+const CODE_PREFIXES = [
+  'src/',
+  'camera/',
+  'packaging/',
+  '.github/',
+  'scripts/',
+  '.agents/skills/verify-akuku/',
+];
+const CODE_EXACT = new Set(['Cargo.toml', 'Cargo.lock']);
+
+export function isSensitivePath(path) {
+  return SENSITIVE_EXACT.has(path) || SENSITIVE_PREFIXES.some((p) => path.startsWith(p));
+}
+
+export function isCodePath(path) {
+  return CODE_EXACT.has(path) || CODE_PREFIXES.some((p) => path.startsWith(p));
+}
+
+export function isTestFile(path) {
+  return (
+    path.startsWith('packaging/test-') ||
+    (path.startsWith('.agents/skills/verify-akuku/') && /\.(mjs|sh)$/.test(path))
+  );
+}
+
+export function isScriptFile(path) {
+  if (path === 'scripts/pr-policy.mjs' || path === 'scripts/pr-policy.test.mjs') return false;
+  return (
+    path === 'site/install.sh' ||
+    path.startsWith('packaging/') ||
+    path.startsWith('scripts/') ||
+    path.startsWith('.agents/')
+  );
+}
+
+// Parses unified diff (`git diff -U0`) into added lines with their new-file line numbers.
+export function parseAddedLines(diffText) {
+  const out = [];
+  let file = null;
+  let lineNo = 0;
+  for (const raw of diffText.split('\n')) {
+    if (raw.startsWith('+++ b/')) {
+      file = raw.slice(6);
+      continue;
+    }
+    if (raw.startsWith('+++ /dev/null')) {
+      file = null;
+      continue;
+    }
+    const hunk = raw.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      lineNo = Number(hunk[1]);
+      continue;
+    }
+    if (!file) continue;
+    if (raw.startsWith('+') && !raw.startsWith('+++')) {
+      out.push({ file, lineNo, text: raw.slice(1) });
+      lineNo += 1;
+    } else if (!raw.startsWith('-') && !raw.startsWith('\\')) {
+      lineNo += 1;
+    }
+  }
+  return out;
+}
+
+export function cargoVersionChanged(addedLines, readFile) {
+  const cargoAdded = addedLines.filter((l) => l.file === 'Cargo.toml');
+  if (cargoAdded.length === 0) return false;
+  const content = readFile('Cargo.toml');
+  if (!content) return false;
+  let inPackage = false;
+  const packageLines = new Set();
+  for (const [idx, line] of content.split('\n').entries()) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[')) {
+      inPackage = trimmed === '[package]';
+    } else if (inPackage) {
+      packageLines.add(idx + 1);
+    }
+  }
+  return cargoAdded.some(
+    (l) => packageLines.has(l.lineNo) && /^\s*version\s*=\s*"/.test(l.text),
+  );
+}
+
+export function phoneSecurityChanged(diffText) {
+  let file = null;
+  const pattern = /\b(?:RTCPeerConnection|DirectSocket|requiresConfirmation|isTrusted|trustedFingerprints|untrust)\b|ice-ufrag|ice-pwd/;
+  for (const raw of diffText.split('\n')) {
+    if (raw.startsWith('+++ b/')) {
+      file = raw.slice(6);
+      continue;
+    }
+    if (raw.startsWith('+++ /dev/null')) {
+      file = null;
+      continue;
+    }
+    if (file !== 'src/phone.html') continue;
+    if ((raw.startsWith('+') && !raw.startsWith('+++')) || (raw.startsWith('-') && !raw.startsWith('---'))) {
+      if (pattern.test(raw.slice(1))) return true;
+    }
+  }
+  return false;
+}
+
+function firstCfgTestLine(content) {
+  const lines = content.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^\s*#\[cfg\(test\)\]/.test(lines[i])) return i + 1;
+  }
+  return Infinity;
+}
+
+function hasBlindSleep(file, text) {
+  if (/sleep-ok:\s*\S/.test(text)) return false;
+  const trimmed = text.trim();
+  if (trimmed.startsWith('//') || trimmed.startsWith('#')) return false;
+  if (/\b(?:thread::sleep|tokio::time::sleep|time\.sleep|Start-Sleep)\b/.test(text)) {
+    return true;
+  }
+  if (/\bawait\s+sleep\s*\(/.test(text)) {
+    return true;
+  }
+  if (file.endsWith('.sh') && /(?:^\s*|[;&|]\s*)sleep\s+[0-9]/.test(text)) {
+    return true;
+  }
+  return false;
+}
+
+function hasBlanketKill(text) {
+  const trimmed = text.trim();
+  if (trimmed.startsWith('#') || trimmed.startsWith('//')) return false;
+  return /\b(?:pkill|killall)\b[^\n]*\b(?:akuku|adb)\b/.test(text);
+}
+
+export function checkPolicy({
+  changedFiles,
+  diffText,
+  readFile,
+  labels = null,
+  autoMerge = false,
+  prBody = null,
+  headSha = null,
+}) {
+  const errors = [];
+  const added = parseAddedLines(diffText);
+
+  // 1. Sensitive paths -> needs-maintainer label and no auto-merge.
+  const sensitive = changedFiles.filter(isSensitivePath);
+  if (cargoVersionChanged(added, readFile)) {
+    sensitive.push('Cargo.toml (version bump)');
+  }
+  if (phoneSecurityChanged(diffText)) {
+    sensitive.push('src/phone.html (WebRTC/pairing)');
+  }
+  if (sensitive.length > 0 && labels !== null) {
+    if (!labels.includes('needs-maintainer')) {
+      errors.push(
+        `sensitive paths changed (${sensitive.join(', ')}): add the 'needs-maintainer' label and a one-line comment explaining why`,
+      );
+    }
+    if (autoMerge) {
+      errors.push(
+        `sensitive paths changed (${sensitive.join(', ')}): auto-merge is not allowed; disable auto-merge and let the maintainer merge`,
+      );
+    }
+  }
+
+  // 2. No blind sleep / Start-Sleep in added test lines.
+  const cfgTestCache = new Map();
+  for (const { file, lineNo, text } of added) {
+    let checkSleep = isTestFile(file);
+    if (!checkSleep && (file.startsWith('src/') || file.startsWith('camera/')) && file.endsWith('.rs')) {
+      if (!cfgTestCache.has(file)) {
+        const content = readFile(file);
+        cfgTestCache.set(file, content ? firstCfgTestLine(content) : Infinity);
+      }
+      checkSleep = lineNo >= cfgTestCache.get(file);
+    }
+    if (checkSleep && hasBlindSleep(file, text)) {
+      errors.push(
+        `${file}:${lineNo}: blind sleep in test (${text.trim()}); wait on state/event instead, or add 'sleep-ok: <reason>' if timing itself is under test`,
+      );
+    }
+    if (isScriptFile(file) && hasBlanketKill(text)) {
+      errors.push(
+        `${file}:${lineNo}: blanket pkill/killall of akuku/adb is forbidden (never kill the maintainer's Akuku or a foreign adb)`,
+      );
+    }
+  }
+
+  // 3. Final tested SHA matches HEAD when PR touches code/packaging/CI.
+  if (prBody !== null && headSha && changedFiles.some(isCodePath)) {
+    const m = prBody.match(/Final tested SHA:\s*`?([0-9a-fA-F]{7,40})`?/);
+    if (!m) {
+      errors.push(
+        `PR body must include 'Final tested SHA: <sha>' matching ${headSha.slice(0, 7)} (re-verify on the final pushed commit)`,
+      );
+    } else if (!headSha.toLowerCase().startsWith(m[1].toLowerCase())) {
+      errors.push(
+        `Final tested SHA (${m[1]}) does not match PR head (${headSha.slice(0, 7)}); re-verify and update the PR body`,
+      );
+    }
+  }
+
+  return errors;
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  let base;
+  let head;
+  if (args[0] === '--range' && args[1] && args[2]) {
+    [, base, head] = args;
+  } else {
+    console.error('usage: scripts/pr-policy.mjs --range <base-sha> <head-sha>');
+    process.exit(2);
+  }
+
+  const changedFiles = execFileSync('git', ['diff', '--name-only', '--no-renames', `${base}...${head}`], {
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean);
+
+  const diffText = execFileSync('git', ['diff', '-U0', `${base}...${head}`], {
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+  });
+
+  const readFile = (path) => {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+
+  let labels = null;
+  if (process.env.PR_LABELS !== undefined) {
+    const raw = process.env.PR_LABELS.trim();
+    labels = raw.startsWith('[') ? JSON.parse(raw) : raw.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+  }
+  const autoMerge = process.env.PR_AUTO_MERGE === 'true';
+  const prBody = process.env.PR_BODY !== undefined ? process.env.PR_BODY : null;
+  const headSha = process.env.PR_HEAD_SHA || head;
+
+  const errors = checkPolicy({
+    changedFiles,
+    diffText,
+    readFile,
+    labels,
+    autoMerge,
+    prBody,
+    headSha,
+  });
+
+  if (errors.length > 0) {
+    for (const e of errors) console.error(`pr-policy: ${e}`);
+    process.exit(1);
+  }
+  console.log(`pr-policy: ok (${changedFiles.length} file(s) checked)`);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main();
+}
