@@ -275,6 +275,18 @@ framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::aroun
 framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: out.name_tag(&shared, &decoded, view); ==> if view.is_none() { out.name_tag(&shared, &decoded, view); }
 framing-name-tag-whole ;; cargo:framing_view_tells_the_name_tag_where_the_whole_picture_went ;; src/output.rs: (Some(part), place, Self::uncropped(part, place, sw, sh)) ==> (Some(part), place, Placement::whole(place))
 name-tag-past-crop ;; cargo:sign_follows_the_face_under_an_auto_framing_crop ;; src/nametag.rs: if !(ox..ox + tw).contains(&cx) || !(oy..oy + th).contains(&cy) { ==> if false {
+stun-skips-hmac ;; cargo:stun_verify_before_accept ;; src/rtc.rs: if !stun.verify(creds.pass.as_bytes(), |key, payloads| { ==> if false && !stun.verify(creds.pass.as_bytes(), |key, payloads| {
+fingerprint-bad-base64 ;; cargo:fingerprint_encoding ;; src/rtc.rs: out.push(ALPHABET[(n >> (18 - 6 * i)) as usize & 63] as char); ==> out.push(ALPHABET[(n >> (18 - 6 * i)) as usize & 31] as char);
+rate-limit-ignored ;; cargo:rate_limiter_per_ip ;; src/rtc.rs: if q.len() >= RATE_LIMIT { ==> if false && q.len() >= RATE_LIMIT {
+token-accepts-empty ;; cargo:token_verify_constant_time ;; src/server.rs: if expected.is_empty() || provided.is_empty() { ==> if false && (expected.is_empty() || provided.is_empty()) {
+per-ip-limit-ignored ;; cargo:http_headers_ws_auth_and_limits ;; src/server.rs: if *entry >= self.per_ip_limit { ==> if false && *entry >= self.per_ip_limit {
+cert-renewal-margin-ignored ;; cargo:cert_validity_window_and_auto_renewal ;; src/setup.rs: && now_secs.saturating_add(RENEW_MARGIN_SECS) < not_after ==> && now_secs < not_after
+mic-dir-not-0700 ;; cargo:create_private_dir_uses_0700_and_unique_paths ;; src/audio.rs: fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)) ==> fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
+unsafe-camera-id-accepted ;; cargo:rejects_unsafe_camera_ids_without_corrupting_previous_camera ;; src/cameras.rs: if !crate::tools::is_safe_token(id) { ==> if false && !crate::tools::is_safe_token(id) {
+safe-token-allows-long ;; cargo:safe_token_whitelist ;; src/tools.rs: && value.len() <= 64 ==> && value.len() <= 128
+size-allows-odd-width ;; cargo:parse_size_validates_bounds_parity_and_overflow ;; src/main.rs: || !w.is_multiple_of(2) ==> || false
+seqlock-odd-seq ;; cargo:concurrent_seqlock_never_returns_torn_frame ;; camera/src/frame.rs:         Read::Frame { seq } ==>         Read::Frame { seq: seq | 1 }
+picture-swaps-rb ;; cargo:bars_convert_to_every_format_with_the_right_colours_and_orientation ;; camera/src/picture.rs: out[..3].copy_from_slice(&[b, g, r]); ==> out[..3].copy_from_slice(&[r, g, b]);
 LIST
 )
 
@@ -302,9 +314,12 @@ mutant_bin() {
 rust_mutant() {
   local id=$1 test=${2#cargo:} file=${3%%: *} edit=${3#*: } out=$4 s
   local path=$ROOT/$file target=${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}
+  local pkg_args=()
+  [[ $file == camera/* ]] && pkg_args=(-p akuku-camera)
+  local cargo_args=(--release --locked --config 'profile.release.lto=false' -q --manifest-path "$ROOT/Cargo.toml")
   git -C "$ROOT" diff --quiet -- "$file" || { echo "FAIL: [mutant/$id] $file has uncommitted changes; not touching it"; return 1; }
   if [[ ! -f $target/baseline-ok ]]; then
-    CARGO_TARGET_DIR=$target cargo test --release --locked -q --manifest-path "$ROOT/Cargo.toml" > "$out/cargo-baseline.log" 2>&1 \
+    CARGO_TARGET_DIR=$target cargo test "${cargo_args[@]}" > "$out/cargo-baseline.log" 2>&1 \
       || { echo "FAIL: [mutant/$id] cargo test fails without any mutation (baseline)"; return 1; }
     touch "$target/baseline-ok"
   fi
@@ -312,7 +327,7 @@ rust_mutant() {
   trap 'cp "$out/$id.orig" "$path"' EXIT INT TERM
   replace_once "$path" "${edit%% ==> *}" "${edit#* ==> }" \
     || { cp "$out/$id.orig" "$path"; trap - EXIT INT TERM; echo "FAIL: [mutant/$id] $file no longer has: ${edit%% ==> *}"; return 1; }
-  CARGO_TARGET_DIR=$target cargo test --release --locked -q --manifest-path "$ROOT/Cargo.toml" "$test" > "$out/$id.log" 2>&1; s=$?
+  CARGO_TARGET_DIR=$target cargo test "${cargo_args[@]}" "${pkg_args[@]}" "$test" > "$out/$id.log" 2>&1; s=$?
   cp "$out/$id.orig" "$path"; trap - EXIT INT TERM
   if grep -q 'could not compile' "$out/$id.log"; then echo "FAIL: [mutant/$id] the mutated code does not compile"; return 1; fi
   # Red counts only when the named test failed and no other test did.
