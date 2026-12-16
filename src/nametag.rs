@@ -165,6 +165,15 @@ impl Scan {
         })
     }
 
+    /// In preview coordinates, point away from the first turn or tilt.
+    pub fn arrow(&self) -> i8 {
+        if matches!(self.step, 2 | 4) {
+            -self.direction as i8
+        } else {
+            0
+        }
+    }
+
     fn observe(&mut self, faces: &[Face], now: Instant) -> bool {
         // A brief detector dropout can pause the hold. Never capture on an
         // empty frame, or carry a hold across a second person entering.
