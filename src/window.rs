@@ -3335,6 +3335,7 @@ impl App {
     }
 
     fn close(&mut self) {
+        self.shared.tag.stop_learning();
         if let Some((window, _)) = self.window.take() {
             let size = self
                 .mini
