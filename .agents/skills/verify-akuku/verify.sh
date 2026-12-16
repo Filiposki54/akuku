@@ -275,6 +275,7 @@ framing-skips-edge ;; cargo:framing_keeps_the_smaller_face_at_the_edge ;; src/fr
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
 framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: out.name_tag(&shared, &decoded, view); ==> if view.is_none() { out.name_tag(&shared, &decoded, view); }
 framing-name-tag-whole ;; cargo:framing_view_tells_the_name_tag_where_the_whole_picture_went ;; src/output.rs: (Some(part), place, Self::uncropped(part, place, sw, sh)) ==> (Some(part), place, Placement::whole(place))
+scan-repeats-side ;; cargo:scan_requires_distinct_held_poses ;; src/nametag.rs: value * self.direction >= 0. ==> false
 name-tag-past-crop ;; cargo:sign_follows_the_face_under_an_auto_framing_crop ;; src/nametag.rs: if !(ox..ox + tw).contains(&cx) || !(oy..oy + th).contains(&cy) { ==> if false {
 stun-skips-hmac ;; cargo:stun_verify_before_accept ;; src/rtc.rs: if !stun.verify(creds.pass.as_bytes(), |key, payloads| { ==> if false && !stun.verify(creds.pass.as_bytes(), |key, payloads| {
 fingerprint-bad-base64 ;; cargo:fingerprint_encoding ;; src/rtc.rs: out.push(ALPHABET[(n >> (18 - 6 * i)) as usize & 63] as char); ==> out.push(ALPHABET[(n >> (18 - 6 * i)) as usize & 31] as char);

@@ -1960,6 +1960,104 @@ enum CameraTab {
     Tag,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct ScanView {
+    status: String,
+    holding: bool,
+    // Side to point to, or zero to offer either side. Tilts point at forehead height.
+    arrows: Option<(i8, bool)>,
+}
+
+impl ScanView {
+    fn new(scan: crate::nametag::Scan, text: &Text) -> Self {
+        let countdown = scan.countdown();
+        let prompt = match scan.faces {
+            0 => text.tag_missing,
+            1 if scan.retry => text.tag_retry,
+            1 => [
+                text.tag_face_learning,
+                text.tag_turn,
+                text.tag_turn_back,
+                text.tag_tilt,
+                text.tag_tilt_back,
+            ][scan.step],
+            _ => text.tag_many,
+        };
+        let label = match countdown {
+            Some(seconds) => format!("{}  {seconds}", text.tag_hold),
+            None => prompt.to_owned(),
+        };
+        Self {
+            status: format!("{}/{}  {label}", scan.step + 1, crate::nametag::SAMPLES),
+            holding: countdown.is_some(),
+            arrows: (countdown.is_none() && scan.faces == 1 && !scan.retry && scan.step != 0)
+                .then(|| (scan.arrow(), scan.step >= 3)),
+        }
+    }
+
+    /// Draw on the window after the video blit. The virtual camera never sees the guide.
+    fn draw(&self, c: &mut Canvas, preview: &Rect, frame: &Frame, scale: f32) {
+        let fit = (preview.w / frame.width as f32).min(preview.h / frame.height as f32);
+        let (w, h) = (frame.width as f32 * fit, frame.height as f32 * fit);
+        let (cx, cy) = (preview.x + preview.w * 0.5, preview.y + preview.h * 0.5);
+        let ry = (h * 0.35).min(w * 0.38);
+        let rx = ry * 0.76;
+        if ry < 30.0 {
+            return;
+        }
+        let unit = scale.min(ry / 95.);
+        let ink = if self.holding { 0x85_ff_a5 } else { WHITE };
+        // Closely spaced dots form a smooth stroke with a dark rim on bright backgrounds.
+        let steps = (std::f32::consts::TAU * ry).ceil() as usize;
+        for (radius, color) in [(3.0, PILL), (1.7, ink)] {
+            for i in 0..steps {
+                let (sin, cos) = (std::f32::consts::TAU * i as f32 / steps as f32).sin_cos();
+                c.circle(cx + rx * cos, cy + ry * sin, radius * unit, (color, 1.0));
+            }
+        }
+        let font = &draw::fonts().bold;
+        if let Some((side, tilt)) = self.arrows {
+            let y = if tilt { cy - ry * 0.68 } else { cy };
+            for (sign, label) in [(-1, "←"), (1, "→")] {
+                if side != 0 && side != sign {
+                    continue;
+                }
+                let x = cx + sign as f32 * (rx + 28.0 * unit);
+                c.circle(x, y, 19.0 * unit, (PILL, 0.88));
+                let size = 24.0 * unit;
+                c.text(
+                    font,
+                    size,
+                    x - draw::measure(font, size, label) / 2.0,
+                    y + size * 0.32,
+                    (WHITE, 1.0),
+                    label,
+                );
+            }
+        }
+        let size =
+            (16.0 * unit).min((preview.w - 24.0 * unit) / draw::measure(font, 1.0, &self.status));
+        let width = draw::measure(font, size, &self.status);
+        let y = cy + ry + 26.0 * unit;
+        c.round_rect(
+            cx - width / 2.0 - 12.0 * unit,
+            y - 17.0 * unit,
+            width + 24.0 * unit,
+            34.0 * unit,
+            17.0 * unit,
+            (PILL, 0.92),
+        );
+        c.text(
+            font,
+            size,
+            cx - width / 2.0,
+            y + size * 0.34,
+            (ink, 1.0),
+            &self.status,
+        );
+    }
+}
+
 /// What the name tag tab shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct TagView {
@@ -1968,7 +2066,7 @@ struct TagView {
     editing: Option<String>,
     on: bool,
     owner: bool,
-    learning: Option<u8>,
+    learning: Option<ScanView>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1985,6 +2083,7 @@ enum CameraAction {
     TagEdit,
     TagOnOff,
     TagLearn,
+    TagCancel,
     TagForget,
 }
 
@@ -2606,6 +2705,32 @@ impl Live {
             if row > 0 {
                 c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
             }
+            if row == 2
+                && let Some(scan) = &tag.learning
+            {
+                let bw =
+                    (draw::measure(&f.bold, unit * 0.4, t.tag_cancel) + unit).max(90.0 * scale);
+                let status = scan.status.as_str();
+                let font_size =
+                    size.min(size * (w - bw - 8.0 * scale) / draw::measure(&f.bold, size, status));
+                c.text(
+                    &f.bold,
+                    font_size,
+                    x,
+                    mid + font_size * 0.34,
+                    (ink, 1.0),
+                    status,
+                );
+                self.button(
+                    c,
+                    buttons,
+                    Rect::new(right - bw, mid - unit / 2.0, bw, unit),
+                    t.tag_cancel,
+                    CameraAction::TagCancel,
+                    false,
+                );
+                continue;
+            }
             let label = [t.tag_nick, t.tag_show, t.tag_face][row];
             c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), label);
             let field = Rect::new(right - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit);
@@ -2653,18 +2778,13 @@ impl Live {
                     buttons,
                 ),
                 _ => {
-                    let (status, action, label) = match (tag.learning, tag.owner) {
-                        (Some(n), _) => (
-                            format!("{} {n}/{}", t.tag_face_learning, crate::nametag::SAMPLES),
-                            None,
-                            "",
-                        ),
-                        (None, true) => (
+                    let (status, action, label) = match tag.owner {
+                        true => (
                             t.tag_face_known.to_owned(),
                             Some(CameraAction::TagForget),
                             t.tag_forget,
                         ),
-                        (None, false) => (
+                        false => (
                             t.tag_face_any.to_owned(),
                             Some(CameraAction::TagLearn),
                             t.tag_learn,
@@ -2749,6 +2869,13 @@ impl Live {
             c.h,
             &preview,
         );
+        if self.panel_open
+            && self.tab == CameraTab::Tag
+            && !paused
+            && let Some(scan) = &self.tag.learning
+        {
+            scan.draw(c, &preview, frame, scale);
+        }
         Pills::draw(c, &preview, scale, technical, paused, 1.0, self.text);
     }
 
@@ -3208,6 +3335,7 @@ impl App {
     }
 
     fn close(&mut self) {
+        self.shared.tag.stop_learning();
         if let Some((window, _)) = self.window.take() {
             let size = self
                 .mini
@@ -3556,7 +3684,7 @@ impl App {
                     editing: self.nick_edit.clone(),
                     on: tag.on,
                     owner: tag.owner.is_some(),
-                    learning: tag.learning,
+                    learning: tag.learning.map(|scan| ScanView::new(scan, self.text)),
                 }
             },
         }
@@ -3645,6 +3773,9 @@ impl App {
         let shell = Shell::new(dw as f32, dh as f32, scale);
         let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
         let hide_chrome = self.mini.hides_live_chrome(&shell, fullscreen);
+        if hide_chrome || !self.panel_open || self.tab != CameraTab::Tag || paused {
+            self.shared.tag.stop_learning();
+        }
         self.camera_visible = false;
         self.theme_rect = if hide_chrome && frame.is_some() {
             None
@@ -4173,6 +4304,7 @@ impl ApplicationHandler<UserEvent> for App {
                             }
                             CameraAction::TagOnOff => self.shared.tag.set_on(!was_on),
                             CameraAction::TagLearn => self.shared.tag.learn(),
+                            CameraAction::TagCancel => self.shared.tag.stop_learning(),
                             CameraAction::TagForget => {
                                 if let Err(e) = self.shared.tag.forget() {
                                     eprintln!("Could not forget the face: {e}");
@@ -4746,6 +4878,7 @@ mod tests {
             ("live-image-framing", 960, 540, false),
             ("live-tag", 960, 540, false),
             ("live-tag-edit", 960, 540, false),
+            ("live-tag-scan", 960, 540, false),
             ("live-tag-owner", 960, 540, false),
         ] {
             live.panel_open = matches!(name, "live-controls" | "live-image" | "live-image-framing")
@@ -4758,7 +4891,11 @@ mod tests {
                     editing: (name == "live-tag-edit").then(|| "Mikoł".into()),
                     on: true,
                     owner: name == "live-tag-owner",
-                    learning: None,
+                    learning: (name == "live-tag-scan").then(|| ScanView {
+                        status: format!("3/5  {}  2", live.text.tag_hold),
+                        holding: true,
+                        arrows: None,
+                    }),
                 };
             }
             if name.starts_with("live-image") {
