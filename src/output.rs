@@ -820,6 +820,7 @@ impl VideoOut {
         }
         self.sink.fill_idle();
         self.renderer = Renderer::default();
+        shared.tag.stop_learning();
         self.framing.restart();
     }
 
@@ -838,6 +839,7 @@ impl VideoOut {
     ) -> bool {
         let paused = shared.paused() && shared.link() != Link::None;
         if paused && (paused != self.paused || self.cover_at.elapsed() >= IDLE_TICK) {
+            shared.tag.stop_learning();
             self.paused = true;
             self.cover_at = Instant::now();
             self.show_cover(shared);

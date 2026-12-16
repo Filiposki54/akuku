@@ -1968,7 +1968,7 @@ struct TagView {
     editing: Option<String>,
     on: bool,
     owner: bool,
-    learning: Option<u8>,
+    learning: Option<(usize, usize, Option<u64>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1985,6 +1985,7 @@ enum CameraAction {
     TagEdit,
     TagOnOff,
     TagLearn,
+    TagCancel,
     TagForget,
 }
 
@@ -2606,6 +2607,51 @@ impl Live {
             if row > 0 {
                 c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
             }
+            if row == 2
+                && let Some((step, faces, countdown)) = tag.learning
+            {
+                let bw =
+                    (draw::measure(&f.bold, unit * 0.4, t.tag_cancel) + unit).max(90.0 * scale);
+                let prompt = match faces {
+                    0 => t.tag_missing,
+                    1 => [
+                        t.tag_face_learning,
+                        t.tag_turn,
+                        t.tag_turn_back,
+                        t.tag_tilt,
+                        t.tag_tilt_back,
+                    ][step],
+                    _ => t.tag_many,
+                };
+                let mut status = format!("{}/{}  {prompt}", step + 1, crate::nametag::SAMPLES);
+                if let Some(seconds) = countdown {
+                    status = format!(
+                        "{}/{}  {}  {seconds}",
+                        step + 1,
+                        crate::nametag::SAMPLES,
+                        t.tag_hold
+                    );
+                }
+                let font_size =
+                    size.min(size * (w - bw - 8.0 * scale) / draw::measure(&f.bold, size, &status));
+                c.text(
+                    &f.bold,
+                    font_size,
+                    x,
+                    mid + font_size * 0.34,
+                    (ink, 1.0),
+                    &status,
+                );
+                self.button(
+                    c,
+                    buttons,
+                    Rect::new(right - bw, mid - unit / 2.0, bw, unit),
+                    t.tag_cancel,
+                    CameraAction::TagCancel,
+                    false,
+                );
+                continue;
+            }
             let label = [t.tag_nick, t.tag_show, t.tag_face][row];
             c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), label);
             let field = Rect::new(right - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit);
@@ -2653,18 +2699,13 @@ impl Live {
                     buttons,
                 ),
                 _ => {
-                    let (status, action, label) = match (tag.learning, tag.owner) {
-                        (Some(n), _) => (
-                            format!("{} {n}/{}", t.tag_face_learning, crate::nametag::SAMPLES),
-                            None,
-                            "",
-                        ),
-                        (None, true) => (
+                    let (status, action, label) = match tag.owner {
+                        true => (
                             t.tag_face_known.to_owned(),
                             Some(CameraAction::TagForget),
                             t.tag_forget,
                         ),
-                        (None, false) => (
+                        false => (
                             t.tag_face_any.to_owned(),
                             Some(CameraAction::TagLearn),
                             t.tag_learn,
@@ -3556,7 +3597,9 @@ impl App {
                     editing: self.nick_edit.clone(),
                     on: tag.on,
                     owner: tag.owner.is_some(),
-                    learning: tag.learning,
+                    learning: tag
+                        .learning
+                        .map(|scan| (scan.step, scan.faces, scan.countdown())),
                 }
             },
         }
@@ -4161,6 +4204,15 @@ impl ApplicationHandler<UserEvent> for App {
                         .filter(|a| drag.is_some() || Some(a) == self.camera_hit().as_ref())
                     {
                         // Read before the nick is kept: keeping a first nick switches the sign on.
+                        if matches!(
+                            action,
+                            CameraAction::Close
+                                | CameraAction::Toggle
+                                | CameraAction::Mini
+                                | CameraAction::Tab(_)
+                        ) {
+                            self.shared.tag.stop_learning();
+                        }
                         let was_on = self.shared.tag.get().on;
                         if action != CameraAction::TagEdit {
                             self.finish_nick(true);
@@ -4173,6 +4225,7 @@ impl ApplicationHandler<UserEvent> for App {
                             }
                             CameraAction::TagOnOff => self.shared.tag.set_on(!was_on),
                             CameraAction::TagLearn => self.shared.tag.learn(),
+                            CameraAction::TagCancel => self.shared.tag.stop_learning(),
                             CameraAction::TagForget => {
                                 if let Err(e) = self.shared.tag.forget() {
                                     eprintln!("Could not forget the face: {e}");
@@ -4746,6 +4799,7 @@ mod tests {
             ("live-image-framing", 960, 540, false),
             ("live-tag", 960, 540, false),
             ("live-tag-edit", 960, 540, false),
+            ("live-tag-scan", 960, 540, false),
             ("live-tag-owner", 960, 540, false),
         ] {
             live.panel_open = matches!(name, "live-controls" | "live-image" | "live-image-framing")
@@ -4758,7 +4812,7 @@ mod tests {
                     editing: (name == "live-tag-edit").then(|| "Mikoł".into()),
                     on: true,
                     owner: name == "live-tag-owner",
-                    learning: None,
+                    learning: (name == "live-tag-scan").then_some((2, 1, Some(2))),
                 };
             }
             if name.starts_with("live-image") {

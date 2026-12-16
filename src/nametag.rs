@@ -40,13 +40,13 @@ const TURN_AFTER: f32 = 55.0;
 /// same person p5 0.62, different people max 0.30.
 pub const MATCH: f32 = 0.45;
 /// Faces averaged into the remembered embedding.
-pub const SAMPLES: u8 = 8;
-const SAMPLE_EVERY: Duration = Duration::from_millis(250);
+pub const SAMPLES: usize = 5;
+const STEADY: Duration = Duration::from_secs(2);
 /// A tracked face is embedded again after this long, in case someone else took its place.
 const RECHECK: Duration = Duration::from_millis(500);
 const MAX_NICK: usize = 24;
 /// Learning gives up after this long without enough faces.
-const LEARN_FOR: Duration = Duration::from_secs(15);
+const LEARN_FOR: Duration = Duration::from_secs(60);
 
 /// Proof-of-concept measurements, off unless `AKUKU_TAG_TIMING` is set: average times per
 /// step to stderr every 5 s, and with `AKUKU_TAG_TIMING=pos` the sign's corner on every frame.
@@ -132,6 +132,72 @@ impl Timing {
     }
 }
 
+/// The first turn and tilt choose their own direction, even on a mirrored preview.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scan {
+    started: Instant,
+    pub step: usize,
+    pub faces: usize,
+    direction: f32,
+    since: Option<Instant>,
+    last: Instant,
+}
+
+impl Scan {
+    fn new(now: Instant) -> Self {
+        Self {
+            started: now,
+            step: 0,
+            faces: 0,
+            direction: 0.,
+            since: None,
+            last: now,
+        }
+    }
+
+    pub fn countdown(&self) -> Option<u64> {
+        self.since.map(|start| {
+            STEADY
+                .as_secs()
+                .saturating_sub((self.last - start).as_secs())
+        })
+    }
+
+    fn observe(&mut self, faces: &[Face], now: Instant) -> bool {
+        if now - self.last > Duration::from_millis(500) {
+            self.since = None;
+        }
+        self.last = now;
+        self.faces = faces.len();
+        let [face] = faces else {
+            self.since = None;
+            return false;
+        };
+        let [(lx, ly), (rx, ry), (nx, ny), _] = face.points;
+        let (dx, dy) = (rx - lx, ry - ly);
+        // Project the nose onto the eye line in eye spacings. Rolling the
+        // head alone should not count as turning it.
+        let yaw = ((nx - lx) * dx + (ny - ly) * dy) / (dx * dx + dy * dy) - 0.5;
+        let roll = dy.atan2(dx).to_degrees();
+        let value = if self.step <= 2 { yaw } else { roll };
+        let in_pose = match self.step {
+            0 => yaw.abs() < 0.12 && roll.abs() < 8.,
+            1 | 2 => yaw.abs() >= 0.20 && roll.abs() < 12.,
+            _ => yaw.abs() < 0.18 && (15.0..45.0).contains(&roll.abs()),
+        };
+        let first = matches!(self.step, 1 | 3);
+        if !in_pose || (!first && self.step != 0 && value * self.direction >= 0.) {
+            self.since = None;
+            return false;
+        }
+        if first && self.direction != value.signum() {
+            self.direction = value.signum();
+            self.since = None;
+        }
+        now - *self.since.get_or_insert(now) >= STEADY
+    }
+}
+
 /// What the user set, shared between the window, the output thread and the worker.
 #[derive(Clone, Default, PartialEq)]
 pub struct TagState {
@@ -139,7 +205,7 @@ pub struct TagState {
     pub on: bool,
     pub owner: Option<Embedding>,
     /// Faces collected so far while learning the owner's face.
-    pub learning: Option<u8>,
+    pub learning: Option<Scan>,
 }
 
 #[derive(Default)]
@@ -161,7 +227,7 @@ impl Tag {
             s.nick = nick.trim_end_matches('\n').chars().take(MAX_NICK).collect();
         }
         if std::env::var_os("AKUKU_TAG_LEARN").is_some() {
-            s.learning = Some(0);
+            s.learning = Some(Scan::new(Instant::now()));
         }
         s.owner = fs::read(dir.join(Self::FACE_FILE))
             .ok()
@@ -176,7 +242,14 @@ impl Tag {
     }
 
     pub fn get(&self) -> TagState {
-        self.state.lock().unwrap().clone()
+        let mut state = self.state.lock().unwrap();
+        if state
+            .learning
+            .is_some_and(|scan| scan.started.elapsed() >= LEARN_FOR)
+        {
+            state.learning = None;
+        }
+        state.clone()
     }
 
     fn dir(&self) -> Option<PathBuf> {
@@ -222,12 +295,15 @@ impl Tag {
 
     /// Starts collecting the owner's face. The worker fills it in from the next frames.
     pub fn learn(&self) {
-        self.state.lock().unwrap().learning = Some(0);
+        self.state.lock().unwrap().learning = Some(Scan::new(Instant::now()));
     }
 
-    fn set_owner(&self, owner: Embedding) {
+    fn set_owner(&self, scan: Scan, owner: Embedding) {
         {
             let mut s = self.state.lock().unwrap();
+            if s.learning != Some(scan) || scan.started.elapsed() >= LEARN_FOR {
+                return;
+            }
             s.owner = Some(owner);
             s.learning = None;
         }
@@ -254,13 +330,14 @@ impl Tag {
         Ok(())
     }
 
-    fn stop_learning(&self) {
+    pub fn stop_learning(&self) {
         self.state.lock().unwrap().learning = None;
     }
 
-    fn learned(&self, count: u8) {
-        if let Some(n) = self.state.lock().unwrap().learning.as_mut() {
-            *n = count;
+    fn progress(&self, previous: Scan, scan: Scan) {
+        let mut state = self.state.lock().unwrap();
+        if state.learning == Some(previous) {
+            state.learning = Some(scan);
         }
     }
 }
@@ -352,8 +429,7 @@ impl Worker {
         let mut embedder: Option<Embedder> = None;
         let mut tracks: Vec<Track> = Vec::new();
         let mut samples: Vec<Embedding> = Vec::new();
-        let mut sampled = Instant::now() - SAMPLE_EVERY;
-        let mut learn_since: Option<Instant> = None;
+        let mut session = None;
         let mut scaler = Scaler::default();
         loop {
             let picture = {
@@ -392,33 +468,36 @@ impl Worker {
             } else if !needs_embedder {
                 embedder = None;
             }
-            if tag.learning.is_none() {
-                learn_since = None;
+            let started = tag.learning.map(|scan| scan.started);
+            if session != started {
                 samples.clear();
-            } else if learn_since.get_or_insert_with(Instant::now).elapsed() >= LEARN_FOR {
-                shared.tag.stop_learning();
-                learn_since = None;
-                samples.clear();
+                session = started;
             }
             let largest = faces.iter().max_by(|a, b| a.area().total_cmp(&b.area()));
             let mut chosen = largest.copied();
-            // Learning takes only frames with a single face, so nobody else gets averaged in.
-            let alone = faces.first().filter(|_| faces.len() == 1);
             if let Some(embedder) = &embedder {
-                if let (Some(n), Some(face)) = (tag.learning, alone)
-                    && sampled.elapsed() >= SAMPLE_EVERY
-                    && let Ok(e) = embedder.embed(&picture, &[*face])
-                {
-                    samples.extend(e);
-                    sampled = Instant::now();
-                    if samples.len() >= usize::from(SAMPLES) {
+                if let Some(previous) = tag.learning {
+                    let mut scan = previous;
+                    if scan.observe(&faces, Instant::now()) {
+                        scan.since = None;
+                        if let Ok(result) = embedder.embed(&picture, &faces)
+                            && let [sample] = result.as_slice()
+                            && samples
+                                .first()
+                                .is_none_or(|first| Embedder::similarity(first, sample) >= MATCH)
+                        {
+                            samples.push(*sample);
+                            scan.step += 1;
+                        }
+                    }
+                    if scan.step == SAMPLES {
                         let mut mean = [0.0; DIM];
                         for s in samples.drain(..) {
                             mean.iter_mut().zip(s).for_each(|(m, v)| *m += v);
                         }
-                        shared.tag.set_owner(Embedder::normalized(mean));
+                        shared.tag.set_owner(previous, Embedder::normalized(mean));
                     } else {
-                        shared.tag.learned(n.max(samples.len() as u8));
+                        shared.tag.progress(previous, scan);
                     }
                 }
                 if let Some(owner) = tag.owner {
@@ -437,7 +516,6 @@ impl Worker {
                 }
             } else {
                 tracks.clear();
-                samples.clear();
                 // A remembered face that cannot be checked must not put the nick on a stranger.
                 if tag.owner.is_some() {
                     chosen = None;
@@ -1050,17 +1128,79 @@ mod tests {
     }
 
     #[test]
+    fn scan_requires_distinct_held_poses() {
+        let start = Instant::now();
+        let mut now = start;
+        let mut scan = Scan::new(start);
+        let pose = |yaw: f32, roll: f32| Face {
+            score: 1.,
+            x: 0.,
+            y: 0.,
+            w: 100.,
+            h: 100.,
+            points: [
+                (0., 0.),
+                (40., roll),
+                (20. + yaw - roll * 0.6, 24. + roll * 0.5),
+                (20., 45.),
+            ],
+        };
+        let front = pose(0., 0.);
+        let turn = pose(12., 0.);
+        let tilt = pose(0., 16.);
+        let mut feed = |scan: &mut Scan, faces: &[Face]| {
+            now += Duration::from_millis(250);
+            scan.observe(faces, now)
+        };
+        for missing in [&[][..], &[front, front][..]] {
+            for _ in 0..8 {
+                assert!(!feed(&mut scan, &[front]));
+            }
+            assert_eq!(scan.countdown(), Some(1));
+            assert!(!feed(&mut scan, missing));
+            assert_eq!(scan.countdown(), None);
+        }
+        for face in [front, turn, pose(-12., 0.), tilt, pose(0., -16.)] {
+            for _ in 0..8 {
+                assert!(!feed(&mut scan, &[face]));
+            }
+            assert!(feed(&mut scan, &[face]));
+            scan.step += 1;
+            scan.since = None;
+            if scan.step < SAMPLES {
+                for _ in 0..16 {
+                    assert!(!feed(&mut scan, &[face]));
+                }
+            }
+        }
+        assert_eq!(scan.step, SAMPLES);
+
+        let tag = Tag::default();
+        tag.learn();
+        let old = tag.get().learning.unwrap();
+        tag.stop_learning();
+        tag.learn();
+        tag.set_owner(old, [0.5; DIM]);
+        assert!(tag.get().owner.is_none());
+        assert_eq!(tag.get().learning.unwrap().step, 0);
+        tag.state.lock().unwrap().learning = Some(Scan::new(start - LEARN_FOR));
+        assert!(tag.get().learning.is_none());
+    }
+
+    #[test]
     fn forgetting_deletes_the_face_and_keeps_it_when_it_cannot() {
         let dir = std::env::temp_dir().join(format!("akuku-tag-test-{}", std::process::id()));
         let tag = Tag::default();
         tag.load(&dir);
-        tag.set_owner([0.5; DIM]);
+        tag.learn();
+        tag.set_owner(tag.get().learning.unwrap(), [0.5; DIM]);
         let file = dir.join(Tag::FACE_FILE);
         assert_eq!(fs::read(&file).unwrap().len(), DIM * 4);
         tag.forget().unwrap();
         assert!(!file.exists() && tag.get().owner.is_none());
         // A face file that cannot be removed: the window must keep saying it is remembered.
-        tag.set_owner([0.5; DIM]);
+        tag.learn();
+        tag.set_owner(tag.get().learning.unwrap(), [0.5; DIM]);
         fs::remove_file(&file).unwrap();
         fs::create_dir(&file).unwrap();
         assert!(tag.forget().is_err());
