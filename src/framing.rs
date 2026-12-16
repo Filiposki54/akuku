@@ -405,12 +405,32 @@ impl Model {
 
     /// The faces in `input`, in the pixels of the picture it was made from.
     fn faces(&self, input: &Input) -> TractResult<Vec<Rect>> {
+        let mut faces = self.detect(input, false)?;
+        // BlazeFace can miss a smaller face beside the right edge even when
+        // it finds both people in the reflected image. Keep the primary box
+        // unchanged so a solo speaker's crop does not move on the retry.
+        if faces.len() == 1 {
+            for other in self.detect(input, true)? {
+                if faces.iter().all(|face| face.overlap(&other) < SAME_FACE) {
+                    faces.push(other);
+                }
+            }
+        }
+        Ok(faces)
+    }
+
+    fn detect(&self, input: &Input, mirror: bool) -> TractResult<Vec<Rect>> {
         let (ox, oy) = ((SIDE - input.w) / 2, (SIDE - input.h) / 2);
         let tensor = tract_ndarray::Array4::from_shape_fn((1, SIDE, SIDE, 3), |(_, y, x, c)| {
             if x < ox || y < oy || x >= ox + input.w || y >= oy + input.h {
                 return -1.0;
             }
-            f32::from(input.rgb[((y - oy) * input.w + x - ox) * 3 + c]) / 127.5 - 1.0
+            let col = if mirror {
+                input.w - 1 - (x - ox)
+            } else {
+                x - ox
+            };
+            f32::from(input.rgb[((y - oy) * input.w + col) * 3 + c]) / 127.5 - 1.0
         });
         let out = self.plan.run(tvec!(Tensor::from(tensor).into()))?;
         let boxes = out[0].to_plain_array_view::<f32>()?;
@@ -428,10 +448,15 @@ impl Model {
             }
             let (cx, cy) = (boxes[[0, i, 0]] + ax * side, boxes[[0, i, 1]] + ay * side);
             let (w, h) = (boxes[[0, i, 2]], boxes[[0, i, 3]]);
+            let cx = if mirror {
+                input.w as f32 - (cx - ox as f32)
+            } else {
+                cx - ox as f32
+            };
             found.push((
                 score,
                 Rect {
-                    x: (cx - w / 2.0 - ox as f32) * sx,
+                    x: (cx - w / 2.0) * sx,
                     y: (cy - h / 2.0 - oy as f32) * sy,
                     w: w * sx,
                     h: h * sy,
@@ -462,6 +487,59 @@ mod tests {
             y: cy - side / 2.0,
             w: side,
             h: side,
+        }
+    }
+
+    fn scene(small: Option<usize>, mirror: bool) -> Video {
+        let pgm = include_bytes!("../.agents/skills/verify-akuku/face.pgm");
+        let pixels = &pgm[pgm.len() - 256 * 256..];
+        let mut frame = Video::new(Pixel::YUV420P, 640, 360);
+        frame.data_mut(0).fill(96);
+        frame.data_mut(1).fill(128);
+        frame.data_mut(2).fill(128);
+        let stride = frame.stride(0);
+        let data = frame.data_mut(0);
+        let mut paste = |left: usize, side: usize| {
+            for y in 0..side {
+                for x in 0..side {
+                    let col = if mirror { 639 - left - x } else { left + x };
+                    data[(180 - side / 2 + y) * stride + col] =
+                        pixels[(y * 256 / side) * 256 + x * 256 / side];
+                }
+            }
+        };
+        paste(0, 256);
+        if let Some(left) = small {
+            paste(left, 192);
+        }
+        frame
+    }
+
+    #[test]
+    fn framing_keeps_the_smaller_face_at_the_edge() {
+        let model = Model::load().unwrap();
+        let mut scaler = Scaler::default();
+        for mirror in [false, true] {
+            for small in [Some(440), Some(352), None] {
+                let frame = scene(small, mirror);
+                let input = Input::new(&mut scaler, &frame).unwrap();
+                let faces = model.faces(&input).unwrap();
+                let crop = Rect::around(&faces, (640., 360.), WIDE);
+                if let Some(left) = small {
+                    assert_eq!(faces.len(), 2, "{mirror} {left}: {faces:?}");
+                    for x in [128., left as f32 + 96.] {
+                        let x = if mirror { 640. - x } else { x };
+                        assert!(
+                            faces.iter().any(|f| f.x <= x && x <= f.x + f.w),
+                            "{faces:?}"
+                        );
+                        assert!(crop.x <= x && x <= crop.x + crop.w, "{crop:?}");
+                    }
+                } else {
+                    assert_eq!(faces.len(), 1);
+                    assert!(crop.w < 640., "{crop:?}");
+                }
+            }
         }
     }
 
