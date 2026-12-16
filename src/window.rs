@@ -1968,7 +1968,7 @@ struct TagView {
     editing: Option<String>,
     on: bool,
     owner: bool,
-    learning: Option<(usize, usize, Option<u64>)>,
+    learning: Option<(usize, usize, Option<u64>, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2608,12 +2608,13 @@ impl Live {
                 c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
             }
             if row == 2
-                && let Some((step, faces, countdown)) = tag.learning
+                && let Some((step, faces, countdown, retry)) = tag.learning
             {
                 let bw =
                     (draw::measure(&f.bold, unit * 0.4, t.tag_cancel) + unit).max(90.0 * scale);
                 let prompt = match faces {
                     0 => t.tag_missing,
+                    1 if retry => t.tag_retry,
                     1 => [
                         t.tag_face_learning,
                         t.tag_turn,
@@ -3599,7 +3600,7 @@ impl App {
                     owner: tag.owner.is_some(),
                     learning: tag
                         .learning
-                        .map(|scan| (scan.step, scan.faces, scan.countdown())),
+                        .map(|scan| (scan.step, scan.faces, scan.countdown(), scan.retry)),
                 }
             },
         }
@@ -3688,6 +3689,9 @@ impl App {
         let shell = Shell::new(dw as f32, dh as f32, scale);
         let whole = Rect::new(0.0, 0.0, dw as f32, dh as f32);
         let hide_chrome = self.mini.hides_live_chrome(&shell, fullscreen);
+        if hide_chrome || !self.panel_open || self.tab != CameraTab::Tag || paused {
+            self.shared.tag.stop_learning();
+        }
         self.camera_visible = false;
         self.theme_rect = if hide_chrome && frame.is_some() {
             None
@@ -4204,15 +4208,6 @@ impl ApplicationHandler<UserEvent> for App {
                         .filter(|a| drag.is_some() || Some(a) == self.camera_hit().as_ref())
                     {
                         // Read before the nick is kept: keeping a first nick switches the sign on.
-                        if matches!(
-                            action,
-                            CameraAction::Close
-                                | CameraAction::Toggle
-                                | CameraAction::Mini
-                                | CameraAction::Tab(_)
-                        ) {
-                            self.shared.tag.stop_learning();
-                        }
                         let was_on = self.shared.tag.get().on;
                         if action != CameraAction::TagEdit {
                             self.finish_nick(true);
@@ -4812,7 +4807,7 @@ mod tests {
                     editing: (name == "live-tag-edit").then(|| "Mikoł".into()),
                     on: true,
                     owner: name == "live-tag-owner",
-                    learning: (name == "live-tag-scan").then_some((2, 1, Some(2))),
+                    learning: (name == "live-tag-scan").then_some((2, 1, Some(2), false)),
                 };
             }
             if name.starts_with("live-image") {

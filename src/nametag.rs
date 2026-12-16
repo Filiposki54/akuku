@@ -138,6 +138,7 @@ pub struct Scan {
     started: Instant,
     pub step: usize,
     pub faces: usize,
+    pub retry: bool,
     direction: f32,
     since: Option<Instant>,
     last: Instant,
@@ -148,7 +149,8 @@ impl Scan {
         Self {
             started: now,
             step: 0,
-            faces: 0,
+            faces: 1,
+            retry: false,
             direction: 0.,
             since: None,
             last: now,
@@ -164,7 +166,13 @@ impl Scan {
     }
 
     fn observe(&mut self, faces: &[Face], now: Instant) -> bool {
-        if now - self.last > Duration::from_millis(500) {
+        // A brief detector dropout can pause the hold. Never capture on an
+        // empty frame, or carry a hold across a second person entering.
+        let gap = now - self.last;
+        if faces.is_empty() && gap <= Duration::from_millis(300) {
+            return false;
+        }
+        if gap > Duration::from_millis(400) {
             self.since = None;
         }
         self.last = now;
@@ -188,11 +196,15 @@ impl Scan {
         let first = matches!(self.step, 1 | 3);
         if !in_pose || (!first && self.step != 0 && value * self.direction >= 0.) {
             self.since = None;
+            self.retry = false;
             return false;
         }
         if first && self.direction != value.signum() {
             self.direction = value.signum();
             self.since = None;
+        }
+        if self.retry {
+            return false;
         }
         now - *self.since.get_or_insert(now) >= STEADY
     }
@@ -488,6 +500,9 @@ impl Worker {
                         {
                             samples.push(*sample);
                             scan.step += 1;
+                        } else {
+                            scan.retry = true;
+                            scan.direction = previous.direction;
                         }
                     }
                     if scan.step == SAMPLES {
@@ -1157,6 +1172,10 @@ mod tests {
                 assert!(!feed(&mut scan, &[front]));
             }
             assert_eq!(scan.countdown(), Some(1));
+            if missing.is_empty() {
+                assert!(!feed(&mut scan, missing));
+                assert_eq!(scan.countdown(), Some(1));
+            }
             assert!(!feed(&mut scan, missing));
             assert_eq!(scan.countdown(), None);
         }
