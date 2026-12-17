@@ -4,8 +4,7 @@ Akuku shows up in other apps as a camera named **Akuku**:
 
 - **Windows:** the installer registers `akuku-camera.dll` (64-bit) and `akuku-camera32.dll` (32-bit)
   DirectShow video sources machine-wide in `HKLM` (through `IFilterMapper2::RegisterFilter`, so the
-  registration carries `FilterData`); if the elevated step is declined, it falls back to per-user `HKCU`
-  registration. It also registers a Media Foundation virtual camera, so the Camera app and
+  registration carries `FilterData`). It also registers a Media Foundation virtual camera, so the Camera app and
   other Store apps list Akuku too. The DirectShow camera offers YUY2, I420, NV12, RGB24 and RGB32. While
   the Akuku program is not running, the cameras show a picture that says to open Akuku.
 - **Linux:** Akuku writes the picture to a `v4l2loopback` device. The install command loads the module with

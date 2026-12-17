@@ -832,6 +832,26 @@ mod download {
             Some(out)
         }
 
+        /// Computes the SHA-256 digest of an already-open file from offset 0.
+        #[cfg(any(all(windows, target_arch = "x86_64"), test))]
+        pub(super) fn hash_file(file: &mut std::fs::File) -> io::Result<[u8; 32]> {
+            use std::io::Seek;
+            file.seek(io::SeekFrom::Start(0))?;
+            let mut hasher = Crypto::sha256();
+            let mut buf = [0u8; 16 << 10];
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+            let digest = hasher.finish();
+            let mut out = [0u8; 32];
+            out.copy_from_slice(digest.as_ref());
+            Ok(out)
+        }
+
         /// Writes bytes from `write_body` into a brand-new `dest` file while computing SHA-256,
         /// then verifies the digest against `manifest` for `expected_file`. Any failure or
         /// mismatch removes `dest` before returning `Err`.
@@ -840,12 +860,18 @@ mod download {
             manifest: &str,
             expected_file: &str,
             write_body: impl FnOnce(&mut HashingWriter<std::fs::File>) -> Result<(), String>,
-        ) -> Result<(), String> {
+        ) -> Result<[u8; 32], String> {
             let expected = Self::parse(manifest, expected_file)
                 .ok_or_else(|| "could not parse release checksum".to_string())?;
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                // Disallow concurrent writers or deletes while the installer is written.
+                opts.share_mode(0);
+            }
+            let file = opts
                 .open(dest)
                 .map_err(|_| "could not create update file".to_string())?;
             let mut writer = HashingWriter::new(file);
@@ -865,7 +891,7 @@ mod download {
                 let _ = std::fs::remove_file(dest);
                 return Err("download checksum mismatch".to_string());
             }
-            Ok(())
+            Ok(expected)
         }
     }
 
@@ -1150,7 +1176,7 @@ impl Updater {
         asset: &str,
         dest: &Path,
         notify: &Notify,
-    ) -> Result<(), String> {
+    ) -> Result<[u8; 32], String> {
         let sum_url = Self::asset_url(version, &format!("{asset}.sha256"));
         let mut sum_buf = Vec::new();
         download::Transfer::get(
@@ -1241,25 +1267,88 @@ impl Updater {
                 "could not lock update folder".to_string()
             })?;
         let setup_path = dir.join("AkukuSetup.exe");
-        if let Err(e) = Self::fetch_verified(shared, version, "AkukuSetup.exe", &setup_path, notify)
+        let expected_digest =
+            match Self::fetch_verified(shared, version, "AkukuSetup.exe", &setup_path, notify) {
+                Ok(digest) => digest,
+                Err(e) => {
+                    drop(lock);
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return Err(e);
+                }
+            };
+        // Hold a FILE_SHARE_READ-only handle across re-hashing and ShellExecuteExW so no
+        // unprivileged process can modify, rename, or replace AkukuSetup.exe before elevation.
+        const FILE_SHARE_READ: u32 = 1;
+        let mut pinned = match std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&setup_path)
         {
+            Ok(file) => file,
+            Err(_) => {
+                drop(lock);
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err("could not lock downloaded installer".to_string());
+            }
+        };
+        let actual_digest = match download::Checksum::hash_file(&mut pinned) {
+            Ok(digest) => digest,
+            Err(_) => {
+                drop(pinned);
+                drop(lock);
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err("could not verify downloaded installer".to_string());
+            }
+        };
+        if actual_digest != expected_digest {
+            drop(pinned);
             drop(lock);
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(e);
+            return Err("download checksum mismatch".to_string());
         }
         if !shared.begin_update_commit(version.clone()) {
+            drop(pinned);
             drop(lock);
             let _ = std::fs::remove_dir_all(&dir);
             return Err("update cancelled".to_string());
         }
         notify();
-        if let Err(e) = std::process::Command::new(&setup_path).spawn() {
+        if let Err(e) = Self::launch_windows_installer(&setup_path) {
+            drop(pinned);
             drop(lock);
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(format!("could not launch installer: {e}"));
+            return Err(e);
         }
+        drop(pinned);
         drop(lock);
         Ok(())
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn launch_windows_installer(setup_path: &Path) -> Result<(), String> {
+        use windows::Win32::Foundation::ERROR_CANCELLED;
+        use windows::Win32::UI::Shell::{
+            SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::{HRESULT, HSTRING, PCWSTR, w};
+
+        let file = HSTRING::from(setup_path.as_os_str());
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: w!("runas"),
+            lpFile: PCWSTR(file.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+            if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                "installer elevation cancelled".to_string()
+            } else {
+                format!("could not launch installer: {e}")
+            }
+        })
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -1672,11 +1761,16 @@ mod tests {
 
         // Matching payload succeeds and keeps the verified file on disk.
         let good = dir.join("good.bin");
-        Checksum::write_verified_file(&good, &manifest, "AkukuSetup.exe", |w| {
+        let digest = Checksum::write_verified_file(&good, &manifest, "AkukuSetup.exe", |w| {
             w.write_all(b"abc").map_err(|e| e.to_string())
         })
         .expect("matching checksum should pass");
         assert_eq!(std::fs::read(&good).unwrap(), b"abc");
+        let mut reopened = std::fs::File::open(&good).unwrap();
+        assert_eq!(Checksum::hash_file(&mut reopened).unwrap(), digest);
+        std::fs::write(&good, b"tampered").unwrap();
+        let mut tampered = std::fs::File::open(&good).unwrap();
+        assert_ne!(Checksum::hash_file(&mut tampered).unwrap(), digest);
 
         // Tampered payload fails and deletes the unverified file before returning.
         let bad = dir.join("bad.bin");

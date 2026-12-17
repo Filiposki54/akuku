@@ -179,19 +179,13 @@ fn handle_signals(_: Arc<shared::Shared>) {}
 #[cfg(windows)]
 fn camera_command() -> Option<i32> {
     use akuku_camera::VirtualCamera;
-    use akuku_camera::users::Users;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let program = std::env::current_exe().ok()?;
     let result = match args.as_slice() {
         ["--install-camera"] => VirtualCamera::install(&program),
         ["--remove-camera"] => VirtualCamera::remove(&program),
-        ["--camera-machine", "install", sid] if Users::is_sid(sid) => {
-            VirtualCamera::register_machine(&program, sid)
-        }
-        ["--camera-machine", "remove", sid] if Users::is_sid(sid) => {
-            VirtualCamera::unregister_machine(sid)
-        }
+        ["--launch-unelevated"] => VirtualCamera::launch_unelevated(&program),
         _ => return None,
     };
     attach_console();
@@ -215,6 +209,8 @@ fn main() {
         std::process::exit(1)
     });
     update::Updater::cleanup_temp(&setup.state_dir);
+    #[cfg(windows)]
+    akuku_camera::VirtualCamera::cleanup_legacy_user_install();
     let shared = Arc::new(shared::Shared::new(setup.token.clone(), setup.wifi.clone()));
     shared.set_size(
         cfg.size

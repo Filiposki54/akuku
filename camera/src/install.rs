@@ -1,60 +1,96 @@
+use std::path::Path;
+
+#[cfg(windows)]
 use std::ffi::c_void;
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::path::PathBuf;
+#[cfg(windows)]
 use std::process::Command;
+#[cfg(windows)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(windows)]
 use windows::Win32::Foundation::{
-    CloseHandle, E_FAIL, ERROR_FILE_NOT_FOUND, FALSE, HANDLE, HLOCAL, HMODULE, LocalFree, TRUE,
-    WAIT_OBJECT_0,
+    CloseHandle, E_ACCESSDENIED, E_FAIL, ERROR_FILE_NOT_FOUND, FALSE, HANDLE, HLOCAL, HMODULE,
+    LocalFree, TRUE,
 };
+#[cfg(windows)]
 use windows::Win32::Media::DirectShow::{
     IFilterMapper2, MERIT_DO_NOT_USE, REGFILTER2, REGFILTER2_0, REGFILTER2_0_0, REGFILTERPINS,
     REGPINTYPES,
 };
+#[cfg(windows)]
 use windows::Win32::Media::KernelStreaming::KSCATEGORY_VIDEO_CAMERA;
+#[cfg(windows)]
 use windows::Win32::Media::MediaFoundation::{
     CLSID_FilterMapper2, CLSID_VideoInputDeviceCategory, IMFVirtualCamera, MEDIATYPE_Video,
     MF_VERSION, MFStartup, MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser,
     MFVirtualCameraLifetime, MFVirtualCameraLifetime_System, MFVirtualCameraType,
     MFVirtualCameraType_SoftwareCameraSource,
 };
+#[cfg(windows)]
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+#[cfg(windows)]
+use windows::Win32::Security::{
+    DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ADJUST_DEFAULT,
+    TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
+    TOKEN_USER, TokenElevation, TokenPrimary, TokenUser,
+};
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
+#[cfg(windows)]
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
+#[cfg(windows)]
 use windows::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
     GetModuleFileNameW, GetModuleHandleExW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32,
     LoadLibraryExW,
 };
+#[cfg(windows)]
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
-    RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW,
-    RegSetValueExW,
+    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW,
 };
+#[cfg(windows)]
 use windows::Win32::System::Threading::{
-    CREATE_NO_WINDOW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken,
-    WaitForSingleObject,
+    CREATE_NO_WINDOW, CreateProcessWithTokenW, GetCurrentProcess, LOGON_WITH_PROFILE, OpenProcess,
+    OpenProcessToken, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
 };
+#[cfg(windows)]
 use windows::Win32::UI::Shell::{
-    FOLDERID_ProgramFiles, FOLDERID_System, FOLDERID_SystemX86, KF_FLAG_DEFAULT,
-    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
+    FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_ProgramFiles, FOLDERID_Programs,
+    FOLDERID_System, FOLDERID_SystemX86, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+#[cfg(windows)]
 use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Result, s, w};
 
+#[cfg(windows)]
 use crate::com::ComApartment;
+#[cfg(windows)]
 use crate::users::Users;
 
+const PROGRAM: &str = "akuku.exe";
+#[cfg(windows)]
 const DLL: &str = "akuku-camera.dll";
+#[cfg(windows)]
 const DLL32: &str = "akuku-camera32.dll";
+#[cfg(windows)]
 const USERS: &str = "Users";
+#[cfg(windows)]
+const LEGACY_UNINST: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Akuku";
+#[cfg(windows)]
 const VIDEO_INPUT_CATEGORY: &str = "{860BB310-5D01-11d0-BD3B-00A0C911CE86}";
 
+#[cfg(windows)]
 type CreateVirtualCamera = unsafe extern "system" fn(
     MFVirtualCameraType,
     MFVirtualCameraLifetime,
@@ -69,8 +105,10 @@ type CreateVirtualCamera = unsafe extern "system" fn(
 /// DirectShow COM filter registration (`DllRegisterServer` / `DllUnregisterServer`).
 /// Uses `IFilterMapper2::RegisterFilter` into `HKLM` so every app, including elevated apps and
 /// apps that require `FilterData`, sees the Akuku camera.
+#[cfg(windows)]
 pub struct DirectShow;
 
+#[cfg(windows)]
 impl DirectShow {
     pub fn register() -> Result<()> {
         let dll = Self::module_path()?;
@@ -199,128 +237,205 @@ impl DirectShow {
         }
         Ok(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
     }
-
-    fn has_filter_data(view: &str) -> bool {
-        let key = format!(
-            "Software\\Classes\\{view}\\{VIDEO_INPUT_CATEGORY}\\Instance\\{}",
-            crate::CLSID_TEXT
-        );
-        Registry::has_binary(&key, "FilterData")
-    }
 }
 
-/// Machine-wide camera installation.
+/// Machine-wide camera installation from the ACL-protected `Program Files\Akuku` directory.
 ///
-/// The elevated step copies `akuku-camera.dll` (and `akuku-camera32.dll` when present) to
-/// Program Files and registers the 64-bit and 32-bit DirectShow filters in `HKLM` via `regsvr32`
-/// (`IFilterMapper2::RegisterFilter` with `FilterData`). It also registers the Media Foundation
-/// source and adds the per-user virtual camera.
+/// The installer runs elevated (`RequestExecutionLevel admin`) and invokes `akuku.exe` directly
+/// from `Program Files\Akuku` without self-elevation (`runas`) or copying DLLs out of a
+/// user-writable directory.
 pub struct VirtualCamera;
 
 impl VirtualCamera {
-    /// Registers the DirectShow filters in `HKLM` and adds the Media Foundation camera.
+    /// True when `file` is directly inside `expected_dir` with exact filename `expected_name`.
+    /// Expects canonicalized absolute drive paths (with or without Windows `\\?\` verbatim
+    /// prefix); rejects UNC paths, relative paths, traversal segments, subdirectories, and
+    /// prefix lookalikes such as `C:\Program Files\AkukuEvil`.
+    pub fn is_trusted_file(file: &Path, expected_dir: &Path, expected_name: &str) -> bool {
+        let Some((file_drive, file_parts)) = Self::split_drive_path(file) else {
+            return false;
+        };
+        let Some((dir_drive, dir_parts)) = Self::split_drive_path(expected_dir) else {
+            return false;
+        };
+        if dir_parts.is_empty()
+            || !file_drive.eq_ignore_ascii_case(&dir_drive)
+            || file_parts.len() != dir_parts.len() + 1
+        {
+            return false;
+        }
+        let Some((name, parent)) = file_parts.split_last() else {
+            return false;
+        };
+        parent
+            .iter()
+            .zip(&dir_parts)
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            && name.eq_ignore_ascii_case(expected_name)
+    }
+
+    /// True when `program` is `akuku.exe` directly inside `expected_dir`.
+    pub fn is_trusted_program(program: &Path, expected_dir: &Path) -> bool {
+        Self::is_trusted_file(program, expected_dir, PROGRAM)
+    }
+
+    fn split_drive_path(path: &Path) -> Option<(u8, Vec<&str>)> {
+        let raw = path.to_str()?;
+        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+        if stripped.starts_with(r"\\") || stripped.starts_with("//") {
+            return None;
+        }
+        let bytes = stripped.as_bytes();
+        if bytes.len() < 3
+            || !bytes[0].is_ascii_alphabetic()
+            || bytes[1] != b':'
+            || !matches!(bytes[2], b'\\' | b'/')
+        {
+            return None;
+        }
+        let drive = bytes[0];
+        let mut parts = Vec::new();
+        for part in stripped[3..].split(['\\', '/']) {
+            if part.is_empty() {
+                continue;
+            }
+            if part == "." || part == ".." {
+                return None;
+            }
+            parts.push(part);
+        }
+        Some((drive, parts))
+    }
+}
+
+#[cfg(windows)]
+impl VirtualCamera {
+    /// Registers the 64-bit and 32-bit DirectShow filters in `HKLM`, registers the Media
+    /// Foundation source, and starts the virtual camera. Caller must run elevated from
+    /// `Program Files\Akuku`.
     pub fn install(program: &Path) -> Result<()> {
         let create = Self::api().ok_or_else(|| Error::new(E_FAIL, "Akuku needs Windows 11"))?;
+        let dir = Self::verified_machine_dir(program)?;
         let sid = Self::current_user()?;
-        let dll = program.with_file_name(DLL);
-        let dll32 = program.with_file_name(DLL32);
-        let need_32 = dll32.is_file();
-        let dshow_ready = DirectShow::has_filter_data("CLSID")
-            && (!need_32 || DirectShow::has_filter_data("WOW6432Node\\CLSID"))
-            && Self::machine_copy_matches(&dll, DLL)
-            && (!need_32 || Self::machine_copy_matches(&dll32, DLL32));
-        let mf_ready = Self::machine_dll().is_some() && Self::users().contains(&sid);
         // Clear legacy HKCU keys before RegisterFilter runs: IFilterMapper2 writes through
         // HKEY_CLASSES_ROOT, which redirects to HKCU if the key already exists there.
         DirectShow::clear_user_keys();
-        if !dshow_ready || !mf_ready {
-            Self::elevated(program, "install", &sid)?;
-        }
-        unsafe { Self::camera(create)?.Start(None)? };
-        Ok(())
-    }
-
-    pub fn remove(program: &Path) -> Result<()> {
-        if let Some(create) = Self::api() {
-            // Removing a camera that is already gone fails, which is fine.
-            let _ = Self::camera(create).and_then(|camera| unsafe { camera.Remove() });
-        }
-        let has_machine = Registry::get(&Self::class_key(), None).is_some()
-            || Registry::get(
-                &format!("Software\\Classes\\CLSID\\{}", crate::CLSID_TEXT),
-                None,
-            )
-            .is_some()
-            || Registry::get(
-                &format!(
-                    "Software\\Classes\\WOW6432Node\\CLSID\\{}",
-                    crate::CLSID_TEXT
-                ),
-                None,
-            )
-            .is_some();
-        if has_machine {
-            Self::elevated(program, "remove", &Self::current_user()?)?;
-        }
-        DirectShow::clear_user_keys();
-        Ok(())
-    }
-
-    /// The elevated half: copies the camera DLLs to Program Files, registers the 64-bit and
-    /// 32-bit DirectShow filters via `regsvr32`, and registers the Media Foundation source.
-    pub fn register_machine(program: &Path, sid: &str) -> Result<()> {
-        let dir = Self::machine_dir()?;
-        std::fs::create_dir_all(&dir).map_err(io)?;
         Files::sweep(&dir);
 
-        let target = Self::copy_dll(&program.with_file_name(DLL), &dir, DLL)?;
-        Self::regsvr32(false, false, &target)?;
+        let dll = Self::verified_dll(&dir, DLL)?;
+        Self::regsvr32(false, false, &dll)?;
 
-        let source32 = program.with_file_name(DLL32);
-        if source32.is_file() {
-            let target32 = Self::copy_dll(&source32, &dir, DLL32)?;
-            Self::regsvr32(true, false, &target32)?;
+        if dir.join(DLL32).is_file() {
+            let dll32 = Self::verified_dll(&dir, DLL32)?;
+            Self::regsvr32(true, false, &dll32)?;
         }
 
         let key = Self::class_key();
+        let mut users = Self::users().with(&sid);
+        if let Some(shell_sid) = Self::shell_user() {
+            users = users.with(&shell_sid);
+        }
         Registry::set(&key, None, crate::NAME)?;
-        Registry::set(&key, Some(USERS), &Self::users().with(sid).text())?;
+        Registry::set(&key, Some(USERS), &users.text())?;
         Registry::set(
             &format!("{key}\\InprocServer32"),
             None,
-            &target.to_string_lossy(),
+            &dll.to_string_lossy(),
         )?;
         Registry::set(
             &format!("{key}\\InprocServer32"),
             Some("ThreadingModel"),
             "Both",
-        )
+        )?;
+        unsafe { Self::camera(create)?.Start(None)? };
+        Ok(())
     }
 
-    /// The elevated half of removal. The sources stay registered while another user has them.
-    pub fn unregister_machine(sid: &str) -> Result<()> {
-        let users = Self::users().without(sid);
-        if !users.is_empty() {
-            return Registry::set(&Self::class_key(), Some(USERS), &users.text());
+    /// Unregisters the virtual camera and DirectShow filters during per-machine uninstall.
+    /// Caller must run elevated from `Program Files\Akuku`.
+    pub fn remove(program: &Path) -> Result<()> {
+        let dir = Self::verified_machine_dir(program)?;
+        if let Some(create) = Self::api() {
+            // Removing a camera that is already gone fails, which is fine.
+            let _ = Self::camera(create).and_then(|camera| unsafe { camera.Remove() });
         }
-        let dir = Self::machine_dir()?;
-        let dll = dir.join(DLL);
-        if dll.is_file() {
+        if let Ok(dll) = Self::verified_dll(&dir, DLL) {
             let _ = Self::regsvr32(false, true, &dll);
+            Files::remove(&dll);
         }
-        let dll32 = dir.join(DLL32);
-        if dll32.is_file() {
+        if let Ok(dll32) = Self::verified_dll(&dir, DLL32) {
             let _ = Self::regsvr32(true, true, &dll32);
+            Files::remove(&dll32);
         }
         DirectShow::clear_machine_keys();
-        Registry::delete(&Self::class_key())?;
+        let _ = Registry::delete(&Self::class_key());
+        DirectShow::clear_user_keys();
         Files::sweep(&dir);
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                Files::remove(&entry.path());
-            }
+        Ok(())
+    }
+
+    /// Launches `Program Files\Akuku\akuku.exe` using the non-elevated desktop shell's primary
+    /// token so an elevated installer never leaves the desktop app running as Administrator.
+    pub fn launch_unelevated(program: &Path) -> Result<()> {
+        let dir = Self::verified_machine_dir(program)?;
+        let shell = unsafe { GetShellWindow() };
+        if shell.0.is_null() {
+            return Err(Error::new(E_FAIL, "no desktop shell available"));
         }
-        Files::remove(&dir);
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(shell, Some(&mut pid)) };
+        if pid == 0 {
+            return Err(Error::new(E_FAIL, "desktop shell pid unavailable"));
+        }
+
+        let shell_proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)? };
+        let mut shell_token = HANDLE::default();
+        let opened = unsafe { OpenProcessToken(shell_proc, TOKEN_DUPLICATE, &mut shell_token) };
+        let _ = unsafe { CloseHandle(shell_proc) };
+        opened?;
+
+        let mut primary = HANDLE::default();
+        let duplicated = unsafe {
+            DuplicateTokenEx(
+                shell_token,
+                TOKEN_ASSIGN_PRIMARY
+                    | TOKEN_DUPLICATE
+                    | TOKEN_QUERY
+                    | TOKEN_ADJUST_DEFAULT
+                    | TOKEN_ADJUST_SESSIONID,
+                None,
+                SecurityImpersonation,
+                TokenPrimary,
+                &mut primary,
+            )
+        };
+        let _ = unsafe { CloseHandle(shell_token) };
+        duplicated?;
+
+        let exe = HSTRING::from(dir.join(PROGRAM).as_os_str());
+        let cwd = HSTRING::from(dir.as_os_str());
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let mut info = PROCESS_INFORMATION::default();
+        let created = unsafe {
+            CreateProcessWithTokenW(
+                primary,
+                LOGON_WITH_PROFILE,
+                PCWSTR(exe.as_ptr()),
+                None,
+                PROCESS_CREATION_FLAGS(0),
+                None,
+                PCWSTR(cwd.as_ptr()),
+                &startup,
+                &mut info,
+            )
+        };
+        let _ = unsafe { CloseHandle(primary) };
+        created?;
+        let _ = unsafe { CloseHandle(info.hProcess) };
+        let _ = unsafe { CloseHandle(info.hThread) };
         Ok(())
     }
 
@@ -329,13 +444,190 @@ impl VirtualCamera {
         Users::parse(&Registry::get(&Self::class_key(), Some(USERS)).unwrap_or_default())
     }
 
-    fn copy_dll(source: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
-        let target = dir.join(name);
-        if target.exists() {
-            Files::set_aside(&target)?;
+    /// Cleans up a confirmed legacy per-user install (`%LOCALAPPDATA%\Programs\Akuku`, per-user
+    /// shortcuts, `HKCU` uninstall entry, and `HKCU` DirectShow camera keys) from the
+    /// non-elevated user process on startup.
+    ///
+    /// Running strictly when unprivileged and launched from `Program Files\Akuku` avoids elevated
+    /// filesystem deletes inside user-writable directories (TOCTOU/junction risks) and targets the
+    /// actual signed-in user even after over-the-shoulder UAC elevation.
+    pub fn cleanup_legacy_user_install() {
+        let Ok(program) = std::env::current_exe() else {
+            return;
+        };
+        if Self::verified_machine_dir(&program).is_err() || Self::is_elevated() {
+            return;
         }
-        std::fs::copy(source, &target).map_err(io)?;
-        Ok(target)
+        // Always clear legacy HKCU DirectShow keys for the signed-in user so they never shadow
+        // machine-wide HKLM registrations carrying FilterData.
+        DirectShow::clear_user_keys();
+
+        let has_legacy_uninst =
+            Registry::get_in(HKEY_CURRENT_USER, LEGACY_UNINST, Some("DisplayVersion")).is_some();
+        let legacy_dir = Self::known_folder(&FOLDERID_LocalAppData)
+            .ok()
+            .map(|dir| dir.join("Programs").join("Akuku"))
+            .filter(|dir| {
+                std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_dir())
+                    && (dir.join(PROGRAM).is_file() || dir.join("uninstall.exe").is_file())
+            });
+        if !has_legacy_uninst && legacy_dir.is_none() {
+            return;
+        }
+
+        let _ = Registry::delete_in(HKEY_CURRENT_USER, LEGACY_UNINST);
+        if let Ok(programs) = Self::known_folder(&FOLDERID_Programs) {
+            let _ = std::fs::remove_file(programs.join("Akuku.lnk"));
+        }
+        if let Ok(desktop) = Self::known_folder(&FOLDERID_Desktop) {
+            let _ = std::fs::remove_file(desktop.join("Akuku.lnk"));
+        }
+        if let Some(dir) = legacy_dir {
+            Self::stop_legacy_adb(&dir);
+            Self::remove_legacy_files(&dir);
+        }
+    }
+
+    fn stop_legacy_adb(dir: &Path) {
+        if !dir.join("adb.exe").is_file() {
+            return;
+        }
+        let Ok(system) = Self::known_folder(&FOLDERID_System) else {
+            return;
+        };
+        let ps = system
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        let _ = Command::new(ps)
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .env("AKUKU_DIR", dir)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-Process adb -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $env:AKUKU_DIR 'adb.exe') } | ForEach-Object { $_.Kill(); $_.WaitForExit(5000) | Out-Null }",
+            ])
+            .status();
+    }
+
+    /// Removes only known Akuku files from a confirmed legacy per-user folder and removes empty
+    /// directories non-recursively so unrelated user files are preserved.
+    /// Keep `KNOWN_FILES`, `KNOWN_PREFIXES`, and `KNOWN_LICENSES` aligned with `packaging/windows.sh`.
+    fn remove_legacy_files(dir: &Path) {
+        const KNOWN_FILES: &[&str] = &[
+            "akuku.exe",
+            "akuku-camera.dll",
+            "akuku-camera32.dll",
+            "uninstall.exe",
+            "akuku.ico",
+            "LICENSE",
+            "THIRD-PARTY.md",
+            "adb.exe",
+            "AdbWinApi.dll",
+            "AdbWinUsbApi.dll",
+            "scrcpy.exe",
+            "scrcpy-server",
+            "SDL3.dll",
+            "libusb-1.0.dll",
+        ];
+        const KNOWN_PREFIXES: &[&str] = &[
+            "akuku-camera-",
+            "akuku-camera32-",
+            "avcodec-",
+            "avformat-",
+            "avutil-",
+            "swresample-",
+            "swscale-",
+        ];
+        const KNOWN_LICENSES: &[&str] = &[
+            "GPL-3.0.txt",
+            "LGPL-2.1.txt",
+            "LGPL-3.0.txt",
+            "scrcpy-Apache-2.0.txt",
+            "SDL3-zlib.txt",
+            "OFL-DelaGothicOne.txt",
+            "OFL-DMMono.txt",
+            "OFL-Inter.txt",
+            "OFL-NotoSansJP.txt",
+            "LICENSE-BlazeFace.txt",
+            "android-platform-tools-NOTICE.txt",
+            "RUST-LIBRARIES.txt",
+        ];
+
+        let licenses = dir.join("licenses");
+        if std::fs::symlink_metadata(&licenses).is_ok_and(|meta| meta.file_type().is_dir()) {
+            for name in KNOWN_LICENSES {
+                let _ = std::fs::remove_file(licenses.join(name));
+            }
+            let _ = std::fs::remove_dir(&licenses);
+        }
+        for name in KNOWN_FILES {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                let is_known_dll = (name.ends_with(".dll") || name.ends_with(".old"))
+                    && KNOWN_PREFIXES.iter().any(|prefix| name.starts_with(prefix));
+                if is_known_dll {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        let _ = std::fs::remove_dir(dir);
+    }
+
+    fn is_elevated() -> bool {
+        unsafe {
+            let mut token = HANDLE::default();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+                return true;
+            }
+            let mut elevation = TOKEN_ELEVATION::default();
+            let mut len = 0u32;
+            let got = GetTokenInformation(
+                token,
+                TokenElevation,
+                Some((&mut elevation as *mut TOKEN_ELEVATION).cast()),
+                size_of::<TOKEN_ELEVATION>() as u32,
+                &mut len,
+            );
+            let _ = CloseHandle(token);
+            got.is_err() || elevation.TokenIsElevated != 0
+        }
+    }
+
+    /// Verifies that `program` resolves to `Program Files\Akuku\akuku.exe` (following symlinks
+    /// and junctions via `canonicalize`) and returns the clean non-verbatim directory path.
+    fn verified_machine_dir(program: &Path) -> Result<PathBuf> {
+        let dir = Self::machine_dir()?;
+        let canon_dir = std::fs::canonicalize(&dir).map_err(io)?;
+        let canon_prog = std::fs::canonicalize(program).map_err(io)?;
+        if !Self::is_trusted_program(&canon_prog, &canon_dir) {
+            return Err(Error::new(
+                E_ACCESSDENIED,
+                "Akuku camera registration is only allowed from Program Files\\Akuku",
+            ));
+        }
+        Ok(dir)
+    }
+
+    /// Verifies that `dir\name` resolves to a real file directly inside `dir` (not a symlink or
+    /// junction escaping `Program Files\Akuku`) and returns the clean non-verbatim DLL path.
+    fn verified_dll(dir: &Path, name: &str) -> Result<PathBuf> {
+        let path = dir.join(name);
+        let canon_dir = std::fs::canonicalize(dir).map_err(io)?;
+        let canon_dll = std::fs::canonicalize(&path).map_err(io)?;
+        if !Self::is_trusted_file(&canon_dll, &canon_dir, name) {
+            return Err(Error::new(
+                E_ACCESSDENIED,
+                format!("refusing to register untrusted {name}"),
+            ));
+        }
+        Ok(path)
     }
 
     fn regsvr32(wow64: bool, unregister: bool, dll: &Path) -> Result<()> {
@@ -368,17 +660,45 @@ impl VirtualCamera {
         unsafe {
             let mut token = HANDLE::default();
             OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
-            let mut buf = [0u64; 64];
-            let mut len = 0;
-            let got = GetTokenInformation(
+            let sid = Self::token_user_sid(token);
+            CloseHandle(token).ok();
+            sid
+        }
+    }
+
+    fn shell_user() -> Option<String> {
+        unsafe {
+            let shell = GetShellWindow();
+            if shell.0.is_null() {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(shell, Some(&mut pid));
+            if pid == 0 {
+                return None;
+            }
+            let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut token = HANDLE::default();
+            let opened = OpenProcessToken(proc, TOKEN_QUERY, &mut token);
+            let _ = CloseHandle(proc);
+            opened.ok()?;
+            let sid = Self::token_user_sid(token).ok();
+            let _ = CloseHandle(token);
+            sid
+        }
+    }
+
+    unsafe fn token_user_sid(token: HANDLE) -> Result<String> {
+        let mut buf = [0u64; 64];
+        let mut len = 0;
+        unsafe {
+            GetTokenInformation(
                 token,
                 TokenUser,
                 Some(buf.as_mut_ptr().cast()),
                 (buf.len() * 8) as u32,
                 &mut len,
-            );
-            CloseHandle(token).ok();
-            got?;
+            )?;
             let user = &*(buf.as_ptr() as *const TOKEN_USER);
             let mut text = PWSTR::null();
             ConvertSidToStringSidW(user.User.Sid, &mut text)?;
@@ -389,7 +709,7 @@ impl VirtualCamera {
     }
 
     fn api() -> Option<CreateVirtualCamera> {
-        // System32 only: the install folder, next to akuku.exe, is writable by the user.
+        // System32 only: never resolve system DLLs from the application directory.
         let module =
             unsafe { LoadLibraryExW(w!("mfsensorgroup.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
                 .ok()?;
@@ -428,8 +748,8 @@ impl VirtualCamera {
         Ok(PathBuf::from(root.map_err(|_| Error::from(E_FAIL))?))
     }
 
-    /// Program Files from the shell, not from the environment: the elevated step copies the
-    /// DLLs the Frame Server and video apps load here, and a user can set environment variables.
+    /// Program Files from the shell, not from the environment: a user can set environment
+    /// variables, while `SHGetKnownFolderPath` resolves the real ACL-protected directory.
     fn machine_dir() -> Result<PathBuf> {
         Ok(Self::known_folder(&FOLDERID_ProgramFiles)?.join("Akuku"))
     }
@@ -437,58 +757,17 @@ impl VirtualCamera {
     fn class_key() -> String {
         format!("Software\\Classes\\CLSID\\{}", crate::SOURCE_CLSID_TEXT)
     }
-
-    fn machine_dll() -> Option<PathBuf> {
-        Registry::get(&format!("{}\\InprocServer32", Self::class_key()), None)
-            .map(PathBuf::from)
-            .filter(|p| p.is_file())
-    }
-
-    fn machine_copy_matches(source: &Path, name: &str) -> bool {
-        let read = |path: &Path| std::fs::read(path).ok();
-        let Ok(dir) = Self::machine_dir() else {
-            return false;
-        };
-        let copy = dir.join(name);
-        copy.is_file() && read(&copy).zip(read(source)).is_some_and(|(a, b)| a == b)
-    }
-
-    fn elevated(program: &Path, action: &str, sid: &str) -> Result<()> {
-        let file = HSTRING::from(program.as_os_str());
-        let args = HSTRING::from(format!("--camera-machine {action} {sid}"));
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOCLOSEPROCESS,
-            lpVerb: w!("runas"),
-            lpFile: PCWSTR(file.as_ptr()),
-            lpParameters: PCWSTR(args.as_ptr()),
-            nShow: SW_HIDE.0,
-            ..Default::default()
-        };
-        unsafe {
-            ShellExecuteExW(&mut info)?;
-            let process = info.hProcess;
-            let waited = WaitForSingleObject(process, INFINITE);
-            let mut code = 1u32;
-            GetExitCodeProcess(process, &mut code).ok();
-            CloseHandle(process).ok();
-            if waited != WAIT_OBJECT_0 || code != 0 {
-                return Err(Error::new(
-                    E_FAIL,
-                    format!("the elevated camera {action} failed ({code})"),
-                ));
-            }
-        }
-        Ok(())
-    }
 }
 
+#[cfg(windows)]
 fn io(e: std::io::Error) -> Error {
     Error::new(E_FAIL, e.to_string())
 }
 
+#[cfg(windows)]
 struct Files;
 
+#[cfg(windows)]
 impl Files {
     /// A video app may hold the old DLL loaded. Windows lets a loaded DLL be renamed.
     fn set_aside(path: &Path) -> Result<()> {
@@ -543,17 +822,23 @@ impl Files {
     }
 }
 
+#[cfg(windows)]
 struct Registry;
 
+#[cfg(windows)]
 impl Registry {
     fn get(key: &str, name: Option<&str>) -> Option<String> {
+        Self::get_in(HKEY_LOCAL_MACHINE, key, name)
+    }
+
+    fn get_in(root: HKEY, key: &str, name: Option<&str>) -> Option<String> {
         let key = HSTRING::from(key);
         let name = name.map(HSTRING::from);
         let mut buf = [0u16; 8192];
         let mut len = (buf.len() * 2) as u32;
         let rc = unsafe {
             RegGetValueW(
-                HKEY_LOCAL_MACHINE,
+                root,
                 &key,
                 name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())),
                 RRF_RT_REG_SZ,
@@ -564,24 +849,6 @@ impl Registry {
         };
         rc.is_ok()
             .then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
-    }
-
-    fn has_binary(key: &str, name: &str) -> bool {
-        let key = HSTRING::from(key);
-        let name = HSTRING::from(name);
-        let mut len = 0u32;
-        let rc = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                &key,
-                &name,
-                RRF_RT_REG_BINARY,
-                None,
-                None,
-                Some(&mut len),
-            )
-        };
-        rc.is_ok() && len > 0
     }
 
     fn set(key: &str, name: Option<&str>, value: &str) -> Result<()> {
@@ -629,5 +896,70 @@ impl Registry {
         } else {
             rc.ok()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::VirtualCamera;
+
+    #[test]
+    fn trusted_install_path_rejects_untrusted_locations_and_traversals() {
+        let dir = Path::new(r"C:\Program Files\Akuku");
+        let verbatim_dir = Path::new(r"\\?\C:\Program Files\Akuku");
+
+        for ok in [
+            r"C:\Program Files\Akuku\akuku.exe",
+            r"\\?\C:\Program Files\Akuku\akuku.exe",
+            r"c:\program files\akuku\AKUKU.EXE",
+            r"C:/Program Files/Akuku/akuku.exe",
+        ] {
+            assert!(
+                VirtualCamera::is_trusted_program(Path::new(ok), dir),
+                "expected trusted: {ok}"
+            );
+            assert!(
+                VirtualCamera::is_trusted_program(Path::new(ok), verbatim_dir),
+                "expected trusted against verbatim dir: {ok}"
+            );
+        }
+
+        assert!(VirtualCamera::is_trusted_file(
+            Path::new(r"\\?\C:\Program Files\Akuku\akuku-camera.dll"),
+            verbatim_dir,
+            "akuku-camera.dll"
+        ));
+        assert!(!VirtualCamera::is_trusted_file(
+            Path::new(r"\\?\C:\Program Files\Akuku\evil.dll"),
+            verbatim_dir,
+            "akuku-camera.dll"
+        ));
+
+        for bad in [
+            r"C:\Temp\Programs\Akuku\akuku.exe",
+            r"C:\Program Files\AkukuEvil\akuku.exe",
+            r"C:\Program Files\Akuku\sub\akuku.exe",
+            r"C:\Program Files\Akuku\..\Temp\akuku.exe",
+            r"C:\Program Files\Akuku\.\akuku.exe",
+            r"C:\Program Files\Akuku\other.exe",
+            r"D:\Program Files\Akuku\akuku.exe",
+            r"\\server\share\Program Files\Akuku\akuku.exe",
+            r"\\?\UNC\server\share\Program Files\Akuku\akuku.exe",
+            r"Program Files\Akuku\akuku.exe",
+            r"C:Program Files\Akuku\akuku.exe",
+            r"",
+        ] {
+            assert!(
+                !VirtualCamera::is_trusted_program(Path::new(bad), dir),
+                "expected untrusted: {bad}"
+            );
+        }
+
+        assert!(!VirtualCamera::is_trusted_program(
+            Path::new(r"C:\akuku.exe"),
+            Path::new(r"C:\")
+        ));
     }
 }

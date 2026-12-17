@@ -68,13 +68,13 @@ class Results:
 
 
 class Install:
-    """Akuku installed the way a user installs it, into a scratch folder."""
+    """Akuku installed into Program Files the way a user installs it."""
 
     def __init__(self, dist, work):
-        self.dir = work / "akuku"
+        self.dir = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Akuku"
         setup = work / "AkukuSetup.exe"
         shutil.copy(dist / "AkukuSetup.exe", setup)
-        code = subprocess.run([str(setup), "/S", f"/D={self.dir}"]).returncode
+        code = subprocess.run([str(setup), "/S"]).returncode
         print(f"installer: exit={code}")
 
     VIEWS = {"64-bit": (winreg.KEY_WOW64_64KEY, "akuku-camera.dll"), "32-bit": (winreg.KEY_WOW64_32KEY, "akuku-camera32.dll")}

@@ -289,6 +289,7 @@ safe-token-allows-long ;; cargo:safe_token_whitelist ;; src/tools.rs: && value.l
 size-allows-odd-width ;; cargo:parse_size_validates_bounds_parity_and_overflow ;; src/main.rs: || !w.is_multiple_of(2) ==> || false
 seqlock-odd-seq ;; cargo:concurrent_seqlock_never_returns_torn_frame ;; camera/src/frame.rs:         Read::Frame { seq } ==>         Read::Frame { seq: seq | 1 }
 picture-swaps-rb ;; cargo:bars_convert_to_every_format_with_the_right_colours_and_orientation ;; camera/src/picture.rs: out[..3].copy_from_slice(&[b, g, r]); ==> out[..3].copy_from_slice(&[r, g, b]);
+camera-install-untrusted-path ;; cargo:trusted_install_path_rejects_untrusted_locations_and_traversals ;; camera/src/install.rs:             || file_parts.len() != dir_parts.len() + 1 ==>             || false
 LIST
 )
 

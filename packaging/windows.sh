@@ -67,7 +67,11 @@ if [ -n "$LEAKS" ]; then echo "build path leaked into the program" >&2; exit 1; 
 python3 -c 'import shutil,sys; shutil.make_archive(sys.argv[1],"zip",sys.argv[2],sys.argv[3])' "$OUT/$EXE-windows-x64" "$(dirname "$D")" "$EXE"
 (cd "$OUT" && sha256sum "$EXE-windows-x64.zip" | tee "$EXE-windows-x64.zip.sha256")
 VERSION=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)
-CAMERA_CLSID=$(sed -n 's/^pub const CLSID_TEXT: &str = "\(.*\)";/\1/p' camera/src/lib.rs)
-"${MAKENSIS:-makensis}" -V3 -DSRC="$D" -DVERSION="$VERSION" -DCAMERA_CLSID="$CAMERA_CLSID" -DOUT="$OUT/AkukuSetup.exe" packaging/akuku.nsi
+NSIS_VER=$("${MAKENSIS:-makensis}" -VERSION)
+echo "makensis version: $NSIS_VER"
+# NSIS < 3.09 extracts elevated installer plugins to user-writable %TEMP% (CVE-2023-37378).
+python3 -c 'import re, sys; m = re.match(r"v?(\d+)\.(\d+)", sys.argv[1]); sys.exit(0 if m and (int(m[1]), int(m[2])) >= (3, 9) else 1)' "$NSIS_VER" \
+  || { echo "makensis >= 3.09 required for elevated installers (got $NSIS_VER)" >&2; exit 1; }
+"${MAKENSIS:-makensis}" -V3 -DSRC="$D" -DVERSION="$VERSION" -DOUT="$OUT/AkukuSetup.exe" packaging/akuku.nsi
 (cd "$OUT" && sha256sum AkukuSetup.exe | tee AkukuSetup.exe.sha256)
 cp "$BIN/examples/camera-check.exe" "$OUT/"

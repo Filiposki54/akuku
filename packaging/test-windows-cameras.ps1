@@ -40,19 +40,47 @@ function Grab($name) {
   [math]::Round($sum / ($bytes.Length / 2), 1)
 }
 
+$installDir = Join-Path $env:ProgramFiles 'Akuku'
+$clsid = '{8915DE76-B430-43EA-BFEB-A51F371DFB48}'
+$legacyDir = Join-Path $env:LOCALAPPDATA 'Programs\Akuku'
+$legacyCam = "HKCU:\Software\Classes\CLSID\$clsid"
+$createdLegacy = $false
+if ($env:GITHUB_ACTIONS -and -not (Test-Path $legacyDir)) {
+  New-Item -ItemType Directory $legacyDir -Force | Out-Null
+  Set-Content "$legacyDir\akuku.exe" 'legacy'
+  New-Item -Path $legacyCam -Force | Out-Null
+  Set-ItemProperty $legacyCam '(default)' 'Akuku'
+  $createdLegacy = $true
+}
+
 Copy-Item (Join-Path $Dist 'AkukuSetup.exe') "$work\AkukuSetup.exe"
-$setup = Start-Process "$work\AkukuSetup.exe" -ArgumentList '/S', "/D=$work\akuku" -Wait -PassThru
+$setup = Start-Process "$work\AkukuSetup.exe" -ArgumentList '/S' -Wait -PassThru
 "installer: exit=$($setup.ExitCode)"
+if ($setup.ExitCode -ne 0) { $fail.Add("installer exited with $($setup.ExitCode)") }
+if ($createdLegacy) {
+  "elevated installer left user-writable legacy dir untouched: $(Test-Path $legacyDir)"
+  "install cleared legacy HKCU camera key: $(-not (Test-Path $legacyCam))"
+  if (-not (Test-Path $legacyDir)) { $fail.Add('elevated installer deleted inside user-writable legacy dir') }
+  if (Test-Path $legacyCam) { $fail.Add('install did not clear legacy HKCU camera key') }
+}
+
+$untrusted = Join-Path $work 'untrusted'
+Copy-Item $installDir $untrusted -Recurse -Force
+$rejected = Start-Process "$untrusted\akuku.exe" -ArgumentList '--install-camera' -WorkingDirectory $untrusted -Wait -PassThru
+"untrusted --install-camera exit: $($rejected.ExitCode)"
+if ($rejected.ExitCode -ne 1) { $fail.Add("untrusted akuku.exe --install-camera exited with $($rejected.ExitCode) instead of 1") }
 
 $listed = @(Devices)
 "directshow after install: $($listed -join ' ; ')"
 if (-not ($listed -match '"Akuku" \(video\)')) { $fail.Add('ffmpeg lists no video device named Akuku') }
-$clsid = '{8915DE76-B430-43EA-BFEB-A51F371DFB48}'
-foreach ($v in 'CLSID', 'WOW6432Node\CLSID') {
+foreach ($entry in @(@{ view = 'CLSID'; dll = 'akuku-camera.dll' }, @{ view = 'WOW6432Node\CLSID'; dll = 'akuku-camera32.dll' })) {
+  $v = $entry.view
   $inst = Get-ItemProperty "HKLM:\Software\Classes\$v\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\$clsid" -ErrorAction SilentlyContinue
-  $ok = [bool]($inst -and $inst.FriendlyName -eq 'Akuku' -and $inst.FilterData -and $inst.FilterData.Length -gt 0)
-  "registry HKLM $v FilterData: $ok"
-  if (-not $ok) { $fail.Add("HKLM $v missing FilterData") }
+  $srv = (Get-ItemProperty "HKLM:\Software\Classes\$v\$clsid\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
+  $wantDll = Join-Path $installDir $entry.dll
+  $ok = [bool]($inst -and $inst.FriendlyName -eq 'Akuku' -and $inst.FilterData -and $inst.FilterData.Length -gt 0 -and $srv -eq $wantDll)
+  "registry HKLM $v FilterData+ProgramFiles: $ok"
+  if (-not $ok) { $fail.Add("HKLM $v missing FilterData or wrong DLL ($srv)") }
 }
 
 $idle = Grab 'without-akuku'
@@ -65,7 +93,7 @@ $grab = Mf grab
 "media foundation without Akuku running: $grab"
 if ($grab -notmatch 'mean luma [\d.]+') { $fail.Add('no frame from the Media Foundation camera without Akuku running') }
 
-$app = Start-Process "$work\akuku\akuku.exe" -ArgumentList '--no-usb' -WorkingDirectory "$work\akuku" -PassThru
+$app = Start-Process "$installDir\akuku.exe" -ArgumentList '--no-usb' -WorkingDirectory $installDir -PassThru
 $deadline = [DateTime]::UtcNow.AddSeconds(30)
 $fed = -1
 do {
@@ -82,15 +110,22 @@ foreach ($spec in '1280x720@30', '1280x720@60', '3840x2160@30') {
   if ($grab -notmatch ([regex]::Escape($spec) + ' .*mean luma [\d.]+')) { $fail.Add("the Media Foundation camera does not deliver $spec") }
 }
 Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+if ($createdLegacy) {
+  Remove-Item $legacyDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 
-Start-Process "$work\akuku\uninstall.exe" -ArgumentList '/S' -Wait
-Start-Sleep 3
+Start-Process "$installDir\uninstall.exe" -ArgumentList '/S' -Wait
+$uninstDeadline = [DateTime]::UtcNow.AddSeconds(30)
+while ((Test-Path $installDir) -and [DateTime]::UtcNow -lt $uninstDeadline) {
+  [Threading.Thread]::Sleep(250)
+}
 $left = @(Devices)
 "directshow after uninstall: $($left -join ' ; ')"
 if ($left -match '"Akuku" \(video\)') { $fail.Add('the Akuku camera is still listed after uninstall') }
 $list = Mf list
 "media foundation after uninstall: $list"
 if ($list -match '"Akuku') { $fail.Add('Media Foundation still lists the Akuku camera after uninstall') }
+if (Test-Path $installDir) { $fail.Add('uninstall left Program Files\Akuku behind') }
 
 New-Item -ItemType Directory -Force 'camera-proof' | Out-Null
 Copy-Item "$work\*.png" 'camera-proof' -ErrorAction SilentlyContinue

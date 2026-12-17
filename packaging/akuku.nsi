@@ -1,18 +1,16 @@
 Unicode true
 ManifestDPIAware true
-RequestExecutionLevel user
+RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 !include FileFunc.nsh
 !include LogicLib.nsh
 !include WinVer.nsh
 
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku"
-!define CAMERA "Software\Classes\CLSID\${CAMERA_CLSID}"
-!define CAMERA_INSTANCE "Software\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\${CAMERA_CLSID}"
 Name "Akuku"
 Caption "Akuku ${VERSION}"
 OutFile "${OUT}"
-InstallDir "$LOCALAPPDATA\Programs\Akuku"
+InstallDir "$PROGRAMFILES64\Akuku"
 BrandingText "Akuku ${VERSION}"
 Icon "${SRC}\akuku.ico"
 UninstallIcon "${SRC}\akuku.ico"
@@ -26,19 +24,23 @@ VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey ProductVersion "${VERSION}"
 VIAddVersionKey LegalCopyright "Filiposki54, MIT license"
 
-!macro RegisterCamera DLL
-  WriteRegStr HKCU "${CAMERA}" "" "Akuku"
-  WriteRegStr HKCU "${CAMERA}\InprocServer32" "" "$INSTDIR\${DLL}"
-  WriteRegStr HKCU "${CAMERA}\InprocServer32" ThreadingModel "Both"
-  WriteRegStr HKCU "${CAMERA_INSTANCE}" FriendlyName "Akuku"
-  WriteRegStr HKCU "${CAMERA_INSTANCE}" CLSID "${CAMERA_CLSID}"
-!macroend
 Function .onInit
   ${WinVerGetBuild} $0
   ${If} $0 < 22000
     MessageBox MB_OK|MB_ICONSTOP "Akuku needs Windows 11." /SD IDOK
     Abort
   ${EndIf}
+  SetRegView 64
+  SetShellVarContext all
+  ; Always install into the ACL-protected Program Files folder so /D= cannot redirect elevated
+  ; execution or camera registration to a user-writable directory.
+  StrCpy $INSTDIR "$PROGRAMFILES64\Akuku"
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
+  SetShellVarContext all
+  StrCpy $INSTDIR "$PROGRAMFILES64\Akuku"
 FunctionEnd
 
 ; The adb server that Akuku started keeps running after Akuku quits and holds adb.exe and its DLLs
@@ -79,49 +81,53 @@ Section
   CreateShortcut "$SMPROGRAMS\Akuku.lnk" "$INSTDIR\akuku.exe" "" "$INSTDIR\akuku.ico" 0
   CreateShortcut "$DESKTOP\Akuku.lnk" "$INSTDIR\akuku.exe" "" "$INSTDIR\akuku.ico" 0
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
-  WriteRegStr HKCU "${UNINST}" DisplayName "Akuku"
-  WriteRegStr HKCU "${UNINST}" DisplayVersion "${VERSION}"
-  WriteRegStr HKCU "${UNINST}" Publisher "Filiposki54"
-  WriteRegStr HKCU "${UNINST}" DisplayIcon "$INSTDIR\akuku.ico"
-  WriteRegStr HKCU "${UNINST}" InstallLocation "$INSTDIR"
-  WriteRegStr HKCU "${UNINST}" URLInfoAbout "https://filiposki54.github.io/akuku/"
-  WriteRegStr HKCU "${UNINST}" UninstallString '"$INSTDIR\uninstall.exe"'
-  WriteRegStr HKCU "${UNINST}" QuietUninstallString '"$INSTDIR\uninstall.exe" /S'
-  WriteRegDWORD HKCU "${UNINST}" EstimatedSize $0
-  WriteRegDWORD HKCU "${UNINST}" NoModify 1
-  WriteRegDWORD HKCU "${UNINST}" NoRepair 1
-  DeleteRegValue HKCU "Software\Akuku" ObsOffered
-  DeleteRegKey /ifempty HKCU "Software\Akuku"
-  ; Remove any legacy HKCU camera keys so IFilterMapper2 writes to HKLM, not HKCU.
   SetRegView 64
-  DeleteRegKey HKCU "${CAMERA_INSTANCE}"
-  DeleteRegKey HKCU "${CAMERA}"
-  SetRegView 32
-  DeleteRegKey HKCU "${CAMERA_INSTANCE}"
-  DeleteRegKey HKCU "${CAMERA}"
+  WriteRegStr HKLM "${UNINST}" DisplayName "Akuku"
+  WriteRegStr HKLM "${UNINST}" DisplayVersion "${VERSION}"
+  WriteRegStr HKLM "${UNINST}" Publisher "Filiposki54"
+  WriteRegStr HKLM "${UNINST}" DisplayIcon "$INSTDIR\akuku.ico"
+  WriteRegStr HKLM "${UNINST}" InstallLocation "$INSTDIR"
+  WriteRegStr HKLM "${UNINST}" URLInfoAbout "https://filiposki54.github.io/akuku/"
+  WriteRegStr HKLM "${UNINST}" UninstallString '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${UNINST}" QuietUninstallString '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKLM "${UNINST}" EstimatedSize $0
+  WriteRegDWORD HKLM "${UNINST}" NoModify 1
+  WriteRegDWORD HKLM "${UNINST}" NoRepair 1
+  ; Remove any legacy HKCU uninstall entry right away so the pre-0.9 uninstaller cannot be
+  ; launched from Apps & features and wipe the new Program Files\Akuku install before Akuku starts.
+  ; Filesystem/shortcut cleanup still runs only from non-elevated akuku.exe on first start.
+  DeleteRegKey HKCU "${UNINST}"
+  ; Per-user legacy cleanup (%LOCALAPPDATA%\Programs\Akuku, per-user shortcuts, HKCU uninstall
+  ; and HKCU camera keys) runs from the non-elevated akuku.exe on first start so the elevated
+  ; installer never deletes inside user-writable directories or targets the wrong account under
+  ; over-the-shoulder UAC.
   ClearErrors
   ExecWait '"$INSTDIR\akuku.exe" --install-camera' $0
-  ; Fall back to per-user HKCU DirectShow only if HKLM registration did not happen (e.g. UAC declined).
-  SetRegView 64
-  ReadRegStr $1 HKLM "${CAMERA_INSTANCE}" FriendlyName
-  ${If} $1 == ""
-    SetRegView 64
-    !insertmacro RegisterCamera "akuku-camera.dll"
-    ; 32-bit apps, such as the 32-bit Discord, read the 32-bit view and load a 32-bit DLL.
-    SetRegView 32
-    !insertmacro RegisterCamera "akuku-camera32.dll"
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    ${If} ${Errors}
+      StrCpy $0 1
+    ${EndIf}
+    SetErrorLevel $0
+    Abort "Could not register the Akuku camera."
   ${EndIf}
 SectionEnd
 
 Function .onInstSuccess
   IfSilent done
   ; Video apps list cameras when they start, so one that is already open misses the new camera.
-  nsExec::Exec 'cmd /c tasklist /NH | findstr /I /B /C:"Discord.exe" /C:"Zoom.exe" /C:"ms-teams.exe" /C:"Teams.exe"'
+  ; Use full $SYSDIR paths and /d (disable AutoRun) because the installer runs elevated.
+  nsExec::Exec '"$SYSDIR\cmd.exe" /d /c ""$SYSDIR\tasklist.exe" /NH | "$SYSDIR\findstr.exe" /I /B /C:"Discord.exe" /C:"Zoom.exe" /C:"ms-teams.exe" /C:"Teams.exe""'
   Pop $0
   ${If} $0 == 0
     MessageBox MB_OK|MB_ICONINFORMATION "Discord, Zoom or Teams is open. Quit it fully and open it again to see the Akuku camera. For Discord, right-click its icon next to the clock and choose Quit Discord."
   ${EndIf}
-  Exec '"$INSTDIR\akuku.exe"'
+  ; Launch Akuku with the non-elevated desktop shell token; never leave the app running as Admin.
+  nsExec::Exec '"$INSTDIR\akuku.exe" --launch-unelevated'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_OK|MB_ICONINFORMATION "Akuku is installed. Open it from the Start menu or Desktop."
+  ${EndIf}
   done:
 FunctionEnd
 
@@ -134,13 +140,12 @@ Section Uninstall
   SetOutPath "$TEMP"
   Delete "$SMPROGRAMS\Akuku.lnk"
   Delete "$DESKTOP\Akuku.lnk"
-  ExecWait '"$INSTDIR\akuku.exe" --remove-camera'
-  SetRegView 64
-  DeleteRegKey HKCU "${CAMERA_INSTANCE}"
-  DeleteRegKey HKCU "${CAMERA}"
-  SetRegView 32
-  DeleteRegKey HKCU "${CAMERA_INSTANCE}"
-  DeleteRegKey HKCU "${CAMERA}"
+  ClearErrors
+  ExecWait '"$INSTDIR\akuku.exe" --remove-camera' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    SetErrorLevel 1
+  ${EndIf}
   RMDir /r /REBOOTOK "$INSTDIR"
-  DeleteRegKey HKCU "${UNINST}"
+  DeleteRegKey HKLM "${UNINST}"
 SectionEnd
