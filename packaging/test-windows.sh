@@ -32,7 +32,7 @@ rm -f "$SHARE"/test-windows.txt "$SHARE"/test-windows-*.png 2>/dev/null || { ech
 
 PS="\$ProgressPreference = 'SilentlyContinue'
 \$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"$SHARE_WIN\\test-windows.ps1\"'
-\$p = New-ScheduledTaskPrincipal -UserId \$env:USERNAME -LogonType Interactive
+\$p = New-ScheduledTaskPrincipal -UserId \$env:USERNAME -LogonType Interactive -RunLevel Highest
 Stop-ScheduledTask -TaskName akuku-test -ErrorAction SilentlyContinue
 Register-ScheduledTask -TaskName akuku-test -Action \$a -Principal \$p -Force | Out-Null
 Start-ScheduledTask -TaskName akuku-test"

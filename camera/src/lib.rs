@@ -2,6 +2,7 @@
 extern crate self as akuku_camera;
 
 pub mod frame;
+pub mod install;
 pub mod picture;
 pub mod users;
 #[cfg(test)]
@@ -12,12 +13,9 @@ mod com;
 #[cfg(windows)]
 mod filter;
 #[cfg(windows)]
-mod install;
-#[cfg(windows)]
 mod shm;
 #[cfg(windows)]
 mod source;
-#[cfg(windows)]
 pub use install::VirtualCamera;
 #[cfg(windows)]
 pub use shm::{Channel, Mapping, ReaderMapping, Registration, WriterMapping};

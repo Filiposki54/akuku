@@ -24,6 +24,7 @@ import http.server
 import json
 import os
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -68,13 +69,13 @@ class Results:
 
 
 class Install:
-    """Akuku installed the way a user installs it, into a scratch folder."""
+    """Akuku installed into Program Files the way a user installs it."""
 
     def __init__(self, dist, work):
-        self.dir = work / "akuku"
+        self.dir = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Akuku"
         setup = work / "AkukuSetup.exe"
         shutil.copy(dist / "AkukuSetup.exe", setup)
-        code = subprocess.run([str(setup), "/S", f"/D={self.dir}"]).returncode
+        code = subprocess.run([str(setup), "/S"]).returncode
         print(f"installer: exit={code}")
 
     VIEWS = {"64-bit": (winreg.KEY_WOW64_64KEY, "akuku-camera.dll"), "32-bit": (winreg.KEY_WOW64_32KEY, "akuku-camera32.dll")}
@@ -122,8 +123,32 @@ class Install:
         # The uninstaller copies itself to a temporary folder and returns before that copy is done.
         subprocess.run([str(self.dir / "uninstall.exe"), "/S"])
         end = time.time() + 60
-        while time.time() < end and (self.dir.exists() or any(self.cameras(bits) for bits in self.VIEWS)):
+        while time.time() < end and (self.unexpected_leftovers() or any(self.cameras(bits) for bits in self.VIEWS)):
             time.sleep(1)
+
+    def remaining_files(self):
+        if not self.dir.exists():
+            return []
+        return sorted(p.name for p in self.dir.iterdir())
+
+    def unexpected_leftovers(self):
+        """Files remaining in Program Files\\Akuku that are not locked camera DLLs renamed aside
+        and scheduled for delete-on-reboot in PendingFileRenameOperations."""
+        remaining = self.remaining_files()
+        if not remaining:
+            return []
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager") as k:
+                pending = {re.sub(r"^\*\d+", "", p).lower() for p in winreg.QueryValueEx(k, "PendingFileRenameOperations")[0]}
+        except FileNotFoundError:
+            pending = set()
+        bad = []
+        for name in remaining:
+            is_old_dll = (name.startswith("akuku-camera-") or name.startswith("akuku-camera32-")) and name.endswith(".old")
+            scheduled = rf"\??\{self.dir / name}".lower() in pending
+            if not (is_old_dll and scheduled):
+                bad.append(name)
+        return bad
 
 
 class Check:
@@ -351,7 +376,23 @@ class Run:
 
         print("--- after uninstall")
         self.install.uninstall()
-        r.check(not self.install.dir.exists(), f"install folder after uninstall: {'left behind' if self.install.dir.exists() else 'removed'}", "uninstall left the install folder")
+        bad = self.install.unexpected_leftovers()
+        remaining = self.install.remaining_files()
+        if bad:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager") as k:
+                    pending = winreg.QueryValueEx(k, "PendingFileRenameOperations")[0]
+            except FileNotFoundError:
+                pending = []
+            print(f"PendingFileRenameOperations: {pending!r}", flush=True)
+        status = (
+            "removed"
+            if not remaining
+            else f"scheduled .old only ({', '.join(remaining)})"
+            if not bad
+            else f"left behind ({', '.join(bad)})"
+        )
+        r.check(not bad, f"install folder after uninstall: {status}", f"uninstall left unexpected files: {', '.join(bad)}")
         for check, bits in ((self.check64, "64-bit"), (self.check32, "32-bit")):
             ok, out = check.run("list")
             r.check(not ok and '"Akuku"' not in out, out, f"{bits} apps still list Akuku after uninstall")
