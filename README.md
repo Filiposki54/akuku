@@ -72,6 +72,14 @@ restarts. The QR code and video sent to other apps keep their original colors.
 
 Treat the QR code like a password: whoever has it and is on your network can connect as the camera.
 
+**Windows 11 single-user PCs:** the Media Foundation virtual camera uses a single machine-wide
+shared memory buffer (`Global\AkukuFrameServer`) because Windows runs it inside the Camera Frame
+Server service. If multiple local accounts install Akuku on the same PC, all installed accounts
+share read and write access to that buffer (so another installed account can view or overwrite the
+camera feed, and two accounts streaming at once may mix frames). Use Akuku on single-user Windows
+PCs, or only with accounts that trust each other. See
+[camera compatibility](docs/camera-compatibility.md#another-windows-user-account-camera-app).
+
 ## Linux
 
 The install command ([`site/install.sh`](site/install.sh)) works on Arch, Debian/Ubuntu, Fedora (with
@@ -132,4 +140,4 @@ portable Linux package with its own FFmpeg libraries. The third one builds the W
 
 ## License
 
-[MIT](LICENSE). Bundled components: [THIRD-PARTY.md](THIRD-PARTY.md).
+[MIT](LICENSE). Bundled components: [THIRD-PARTY.md](THIRD-PARTY.md). Security policy: [SECURITY.md](SECURITY.md).

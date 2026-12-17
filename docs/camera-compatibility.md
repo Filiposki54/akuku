@@ -35,7 +35,7 @@ missing or an entry is wrong, open an issue with the app name, its version and y
 | Windows Camera app | ✅ works | — | CI `windows-camera` lists the Media Foundation camera with `MFEnumDeviceSources` and grabs frames with and without Akuku running; the Camera app itself is not opened in CI. See [Windows Camera app](#the-windows-camera-app-does-not-show-akuku). |
 | 32-bit Windows apps | ✅ works | — | The installer ships and registers `akuku-camera32.dll` in the 32-bit registry view. CI `windows-apps` builds a 32-bit checker, lists the camera from a 32-bit process and grabs frames in every format, also while a 64-bit process holds the camera at the same time. See [32-bit apps](#a-32-bit-app-does-not-show-akuku-windows). |
 | Two apps at once | ⚠️ known issue | ❔ untested | Windows: the DirectShow camera `Akuku` works in several apps at once; CI `windows-apps` has Chrome and Firefox read it at the same time. The Media Foundation camera serves one app at a time, checked by hand in Windows 11 with Edge and Chrome ([#77](https://github.com/Filiposki54/akuku/issues/77)). See [Two apps at once](#two-apps-cannot-use-akuku-at-the-same-time-windows). Linux: not checked. |
-| Apps in another Windows user account | ⚠️ known issue | — | The DirectShow filters are registered machine-wide in `HKLM`, so every account lists the camera there. The Media Foundation camera (Camera app) is per-user: run AkukuSetup.exe in that account to add it. Not CI-tested across accounts. |
+| Apps in another Windows user account | ⚠️ known issue | — | The DirectShow filters are registered machine-wide in `HKLM`, so every account lists the camera there. The Media Foundation camera (Camera app) is per-user (run AkukuSetup.exe in that account to add it), but its frame buffer (`Global\AkukuFrameServer`) is shared machine-wide among all installed accounts; Akuku on Windows 11 is intended for single-user PCs (or accounts that trust each other). See [Another Windows user account](#another-windows-user-account-camera-app). Not CI-tested across accounts. |
 | Flatpak apps | — | ⚠️ known issue | The sandbox must allow camera devices. See [Flatpak and Snap](#flatpak-and-snap-apps-linux). |
 | Snap apps | — | ⚠️ known issue | The snap's `camera` interface must be connected. See [Flatpak and Snap](#flatpak-and-snap-apps-linux). |
 
@@ -85,9 +85,27 @@ another Windows account; see the next section.
 
 ### Another Windows user account (Camera app)
 
+On Windows 11, Akuku is intended for **single-user PCs** (or local accounts that fully trust each
+other).
+
 The DirectShow camera is registered machine-wide in `HKLM`, so every account lists it in browsers and
-call apps. The Media Foundation camera that the Camera app reads is per-user: run AkukuSetup.exe in the
-other account once to register it there.
+call apps, and its frame buffer (`Local\AkukuCamera`) is scoped to the current user session. The Media
+Foundation camera that the Camera app and Store apps read is registered per user: running
+AkukuSetup.exe in another account adds it there.
+
+However, the Media Foundation camera runs inside the Windows Camera Frame Server service (session 0),
+which cannot access per-session `Local\` shared memory. Because of that, it uses a single machine-wide
+shared memory buffer (`Global\AkukuFrameServer`) whose ACL grants read and write access to every local
+account that has installed Akuku (as well as Windows system accounts and administrators). On a
+multi-user PC where more than one local account installs Akuku:
+
+- Any installed account can read frames currently sent to the Media Foundation camera or write its own
+  frames to that buffer (the camera creates the mapping when an app opens it, and a running Akuku
+  attaches to `Global\AkukuFrameServer` within about a second).
+- If two accounts run Akuku at the same time, both write to the same buffer and frames may mix.
+
+Only install Akuku in multiple Windows accounts on the same PC if those accounts belong to the same
+person or fully trust each other.
 
 ### Akuku is listed but shows “open Akuku” (Windows)
 
