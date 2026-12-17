@@ -114,10 +114,24 @@ if ($createdLegacy) {
   Remove-Item $legacyDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function UnexpectedLeftovers($dir) {
+  if (-not (Test-Path $dir)) { return @() }
+  $remaining = @(Get-ChildItem $dir -Force | ForEach-Object { $_.Name })
+  if ($remaining.Count -eq 0) { return @() }
+  $pending = @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations)
+  return @($remaining | Where-Object {
+    $isOldDll = $_ -match '^akuku-camera(32)?-\d+\.old$'
+    $scheduled = $pending -contains "\??\$(Join-Path $dir $_)"
+    -not ($isOldDll -and $scheduled)
+  })
+}
+
 Start-Process "$installDir\uninstall.exe" -ArgumentList '/S' -Wait
 $uninstDeadline = [DateTime]::UtcNow.AddSeconds(30)
-while ((Test-Path $installDir) -and [DateTime]::UtcNow -lt $uninstDeadline) {
+$unexpected = UnexpectedLeftovers $installDir
+while ($unexpected.Count -gt 0 -and [DateTime]::UtcNow -lt $uninstDeadline) {
   [Threading.Thread]::Sleep(250)
+  $unexpected = UnexpectedLeftovers $installDir
 }
 $left = @(Devices)
 "directshow after uninstall: $($left -join ' ; ')"
@@ -125,7 +139,13 @@ if ($left -match '"Akuku" \(video\)') { $fail.Add('the Akuku camera is still lis
 $list = Mf list
 "media foundation after uninstall: $list"
 if ($list -match '"Akuku') { $fail.Add('Media Foundation still lists the Akuku camera after uninstall') }
-if (Test-Path $installDir) { $fail.Add('uninstall left Program Files\Akuku behind') }
+if (Test-Path $installDir) {
+  $remaining = @(Get-ChildItem $installDir -Force | ForEach-Object { $_.Name })
+  "remaining in Program Files\Akuku after uninstall: $($remaining -join ' ')"
+}
+if ($unexpected.Count -gt 0) {
+  $fail.Add("uninstall left unexpected files in Program Files\Akuku: $($unexpected -join ', ')")
+}
 
 New-Item -ItemType Directory -Force 'camera-proof' | Out-Null
 Copy-Item "$work\*.png" 'camera-proof' -ErrorAction SilentlyContinue

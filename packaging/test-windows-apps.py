@@ -122,8 +122,32 @@ class Install:
         # The uninstaller copies itself to a temporary folder and returns before that copy is done.
         subprocess.run([str(self.dir / "uninstall.exe"), "/S"])
         end = time.time() + 60
-        while time.time() < end and (self.dir.exists() or any(self.cameras(bits) for bits in self.VIEWS)):
+        while time.time() < end and (self.unexpected_leftovers() or any(self.cameras(bits) for bits in self.VIEWS)):
             time.sleep(1)
+
+    def remaining_files(self):
+        if not self.dir.exists():
+            return []
+        return sorted(p.name for p in self.dir.iterdir())
+
+    def unexpected_leftovers(self):
+        """Files remaining in Program Files\\Akuku that are not locked camera DLLs renamed aside
+        and scheduled for delete-on-reboot in PendingFileRenameOperations."""
+        remaining = self.remaining_files()
+        if not remaining:
+            return []
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager") as k:
+                pending = {p.lower() for p in winreg.QueryValueEx(k, "PendingFileRenameOperations")[0]}
+        except FileNotFoundError:
+            pending = set()
+        bad = []
+        for name in remaining:
+            is_old_dll = (name.startswith("akuku-camera-") or name.startswith("akuku-camera32-")) and name.endswith(".old")
+            scheduled = rf"\??\{self.dir / name}".lower() in pending
+            if not (is_old_dll and scheduled):
+                bad.append(name)
+        return bad
 
 
 class Check:
@@ -351,7 +375,16 @@ class Run:
 
         print("--- after uninstall")
         self.install.uninstall()
-        r.check(not self.install.dir.exists(), f"install folder after uninstall: {'left behind' if self.install.dir.exists() else 'removed'}", "uninstall left the install folder")
+        bad = self.install.unexpected_leftovers()
+        remaining = self.install.remaining_files()
+        status = (
+            "removed"
+            if not remaining
+            else f"scheduled .old only ({', '.join(remaining)})"
+            if not bad
+            else f"left behind ({', '.join(bad)})"
+        )
+        r.check(not bad, f"install folder after uninstall: {status}", f"uninstall left unexpected files: {', '.join(bad)}")
         for check, bits in ((self.check64, "64-bit"), (self.check32, "32-bit")):
             ok, out = check.run("list")
             r.check(not ok and '"Akuku"' not in out, out, f"{bits} apps still list Akuku after uninstall")
