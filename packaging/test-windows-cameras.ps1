@@ -118,7 +118,7 @@ function UnexpectedLeftovers($dir) {
   if (-not (Test-Path $dir)) { return @() }
   $remaining = @(Get-ChildItem $dir -Force | ForEach-Object { $_.Name })
   if ($remaining.Count -eq 0) { return @() }
-  $pending = @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations)
+  $pending = @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | ForEach-Object { $_ -replace '^\*\d+', '' })
   return @($remaining | Where-Object {
     $isOldDll = $_ -match '^akuku-camera(32)?-\d+\.old$'
     $scheduled = $pending -contains "\??\$(Join-Path $dir $_)"

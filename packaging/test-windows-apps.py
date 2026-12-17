@@ -24,6 +24,7 @@ import http.server
 import json
 import os
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -138,7 +139,7 @@ class Install:
             return []
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager") as k:
-                pending = {p.lower() for p in winreg.QueryValueEx(k, "PendingFileRenameOperations")[0]}
+                pending = {re.sub(r"^\*\d+", "", p).lower() for p in winreg.QueryValueEx(k, "PendingFileRenameOperations")[0]}
         except FileNotFoundError:
             pending = set()
         bad = []
