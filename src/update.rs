@@ -1331,7 +1331,7 @@ impl Updater {
             SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
         };
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        use windows::core::{HRESULT, HSTRING, PCWSTR, w};
+        use windows::core::{Error, HSTRING, PCWSTR, w};
 
         let file = HSTRING::from(setup_path.as_os_str());
         let mut info = SHELLEXECUTEINFOW {
@@ -1343,7 +1343,7 @@ impl Updater {
             ..Default::default()
         };
         unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
-            if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+            if e.code() == Error::from(ERROR_CANCELLED).code() {
                 "installer elevation cancelled".to_string()
             } else {
                 format!("could not launch installer: {e}")
