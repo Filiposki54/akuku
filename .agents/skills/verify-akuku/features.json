@@ -78,6 +78,6 @@
     {"id": "install.windows", "what": "AkukuSetup.exe builds and registers the camera", "bugs": ["#12", "#31"],
      "checks": ["job/build/windows", "job/build/windows-camera", "cargo/camera/src/install.rs::trusted_install_path_rejects_untrusted_locations_and_traversals"]},
     {"id": "security.server", "what": "Pairing token, origin checks, rate limits and replay guard on the computer", "bugs": ["#26", "#27"],
-     "checks": ["cargo/src/server.rs::origin_check", "cargo/src/server.rs::http_headers_ws_auth_and_limits", "cargo/src/rtc.rs::replay_guard_rejects_duplicate_trans_id", "cargo/src/rtc.rs::rate_limiter_per_ip", "cargo/src/setup.rs::cert_validity_window_and_auto_renewal"]}
+     "checks": ["cargo/src/server.rs::origin_check", "cargo/src/server.rs::http_headers_ws_auth_and_limits", "cargo/src/rtc.rs::replay_guard_rejects_duplicate_trans_id", "cargo/src/rtc.rs::known_session_stun_replay_rejected_for_new_clients", "cargo/src/rtc.rs::stale_unverified_pending_clients_evicted_for_new_peer", "cargo/src/rtc.rs::rate_limiter_per_ip", "cargo/src/setup.rs::cert_validity_window_and_auto_renewal"]}
   ]
 }
