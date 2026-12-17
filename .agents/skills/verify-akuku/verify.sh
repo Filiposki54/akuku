@@ -202,6 +202,7 @@ no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 150
 no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
 broken-link-silent ;; broken-link ;; status('This link is broken. Scan the QR code on your computer again.', 'warn'); ==> status('Connecting…');
 no-token-silent ;; no-token ;; if (!token) { ==> if (false) {
+remote-ws-fallback ;; same-host-ws-guard ;; target ? (!parsedTarget || !print) : !DirectSocket.allowsSameHostWs() ==> target && (!parsedTarget || !print)
 dead-1080p ;; quality ;; $('#r1080').onclick = () => profile(false, true); ==> $('#r1080').onclick = () => {};
 dead-lens ;; lens-switch ;; if (b.getAttribute('aria-checked') !== 'true') chooseLens(b.dataset.id); ==> ;
 dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
