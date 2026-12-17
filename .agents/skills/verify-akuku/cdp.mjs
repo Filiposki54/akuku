@@ -39,9 +39,10 @@ export async function phoneTab(port, { timeoutMs = 30_000, pid } = {}) {
 }
 
 // Opens a new tab and loads url in it. Page.navigate keeps the #fragment, which /json/new would drop.
-export async function openTab(port, url) {
+export async function openTab(port, url, setup) {
   const res = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' });
   const tab = await connect(port, await res.json());
+  if (setup) await setup(tab);
   await tab.navigate(url);
   return tab;
 }
@@ -54,9 +55,13 @@ async function connect(port, target) {
   });
   let id = 0;
   const pending = new Map();
+  const handlers = new Map();
   ws.addEventListener('message', (e) => {
     const m = JSON.parse(e.data);
-    if (m.id === undefined) return;
+    if (m.id === undefined) {
+      handlers.get(m.method)?.(m.params);
+      return;
+    }
     const done = pending.get(m.id);
     pending.delete(m.id);
     done?.(m.error ? Promise.reject(new Error(`${m.error.message}`)) : m.result);
@@ -72,6 +77,7 @@ async function connect(port, target) {
   };
   return {
     send,
+    on: (method, fn) => handlers.set(method, fn),
     eval: evaluate,
     shot: async (path) => writeFileSync(path, Buffer.from((await send('Page.captureScreenshot')).data, 'base64')),
     navigate: async (url) => {

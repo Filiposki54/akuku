@@ -352,6 +352,70 @@ await check('no-token', async () => {
     await p.tab.close();
   }
 });
+await check('same-host-ws-guard', async () => {
+  const pageB64 = readFileSync(`${run}/cam/index.html`).toString('base64');
+  const fileUrl = `${pathToFileURL(`${run}/cam/index.html`).href}#t=abc`;
+  const cases = [
+    ['https://filiposki54.github.io/akuku/cam/#t=abc', null],
+    ['https://filiposki54.github.io/akuku/cam/#t=abc&d=', null],
+    ['https://localhost.evil.example/cam/#t=abc', null],
+    ['https://127.0.0.1.evil.example/cam/#t=abc', null],
+    ['http://192.0.2.10:8443/#t=abc', null],
+    [fileUrl, null],
+    ['http://localhost:8765/#t=abc', 'ws://localhost:8765/ws?t=abc'],
+    ['http://127.0.0.1:8765/#t=abc', 'ws://127.0.0.1:8765/ws?t=abc'],
+    ['http://[::1]:8765/#t=abc', 'ws://[::1]:8765/ws?t=abc'],
+    ['https://192.0.2.10:8443/#t=abc', 'wss://192.0.2.10:8443/ws?t=abc'],
+  ];
+  const spy = `window.__wsUrls = []; window.WebSocket = class {
+    constructor(u) { window.__wsUrls.push(String(u)); this.readyState = 0; }
+    close() { this.readyState = 3; }
+    send() {}
+  };`;
+  const bad = [];
+  for (const [targetUrl, wantWs] of cases) {
+    const label = targetUrl.startsWith('file:') ? 'file:<phone.html>#t=abc' : targetUrl;
+    const tab = await openTab(port, targetUrl, async (t) => {
+      await t.send('Page.enable');
+      await t.send('Page.addScriptToEvaluateOnNewDocument', { source: spy });
+      if (!targetUrl.startsWith('file:')) {
+        await t.send('Fetch.enable', { patterns: [{ urlPattern: 'http://*' }, { urlPattern: 'https://*' }] });
+        t.on('Fetch.requestPaused', (req) => {
+          const isDoc = req.resourceType === 'Document';
+          t.send('Fetch.fulfillRequest', {
+            requestId: req.requestId,
+            responseCode: isDoc ? 200 : 404,
+            responseHeaders: isDoc ? [{ name: 'content-type', value: 'text/html; charset=utf-8' }] : [],
+            body: isDoc ? pageB64 : '',
+          }).catch(() => {});
+        });
+      }
+    });
+    try {
+      const res = await tab.eval(`({
+        broken: DirectSocket.broken,
+        wsNull: ws === null,
+        streamNull: stream === null,
+        status: document.querySelector('#status')?.dataset.key ?? '',
+        urls: window.__wsUrls,
+      })`);
+      if (wantWs === null) {
+        if (!res.broken || !res.wsNull || !res.streamNull || !/link is broken/.test(res.status) || res.urls.length !== 0) {
+          bad.push(`${label}: broken=${res.broken}, wsNull=${res.wsNull}, urls=${JSON.stringify(res.urls)}, status="${res.status}"`);
+        }
+      } else if (res.broken || res.urls.length !== 1 || res.urls[0] !== wantWs) {
+        bad.push(`${label}: expected ${wantWs}, got broken=${res.broken}, urls=${JSON.stringify(res.urls)}`);
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+  const octets = await main.tab.eval(`typeof DirectSocket.allowsSameHostWs === 'function'
+    && !DirectSocket.allowsSameHostWs('256.0.0.1', 'https:')
+    && !DirectSocket.allowsSameHostWs('01.2.3.4', 'https:')`);
+  if (!octets) bad.push('invalid IPv4 octets accepted');
+  return [bad.length === 0, bad.length === 0 ? `${cases.length} origins checked (remote/file/http-ip blocked, USB/https-ip allowed)` : bad.join('; ')];
+});
 
 // --- the computer goes away and comes back
 await check('stale-live', async () => {
