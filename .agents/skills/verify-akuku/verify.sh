@@ -289,6 +289,12 @@ safe-token-allows-long ;; cargo:safe_token_whitelist ;; src/tools.rs: && value.l
 size-allows-odd-width ;; cargo:parse_size_validates_bounds_parity_and_overflow ;; src/main.rs: || !w.is_multiple_of(2) ==> || false
 seqlock-odd-seq ;; cargo:concurrent_seqlock_never_returns_torn_frame ;; camera/src/frame.rs:         Read::Frame { seq } ==>         Read::Frame { seq: seq | 1 }
 picture-swaps-rb ;; cargo:bars_convert_to_every_format_with_the_right_colours_and_orientation ;; camera/src/picture.rs: out[..3].copy_from_slice(&[b, g, r]); ==> out[..3].copy_from_slice(&[r, g, b]);
+known-ufrag-mismatch ;; cargo:known_session_stun_replay_rejected_for_new_clients ;; src/rtc.rs: && stun_ufrag.is_none_or(|u| c.remote_ufrag == u) ==> && true
+known-reuse-addr-order ;; cargo:known_session_stun_replay_rejected_for_new_clients ;; src/rtc.rs: .rposition(|c| c.rtc.accepts(&input) ==> .position(|c| c.rtc.accepts(&input)
+replay-ufrag-ignored ;; cargo:known_session_stun_replay_rejected_for_new_clients ;; src/rtc.rs: if !ufrag.is_empty() && self.ufrags.iter().any(|existing| existing == ufrag) { ==> if false && !ufrag.is_empty() && self.ufrags.iter().any(|existing| existing == ufrag) {
+stale-pending-not-evicted ;; cargo:stale_unverified_pending_clients_evicted_for_new_peer ;; src/rtc.rs: && now.saturating_duration_since(c.started) >= PENDING_GRACE ==> && false
+connected-pending-evicted ;; cargo:stale_unverified_pending_clients_evicted_for_new_peer ;; src/rtc.rs:                     && !c.rtc.is_connected() ==>                     && true
+same-ip-connected-evicted ;; cargo:stale_unverified_pending_clients_evicted_for_new_peer ;; src/rtc.rs: c.session.is_none() && c.peer_ip == ip && !c.rtc.is_connected() ==> c.session.is_none() && c.peer_ip == ip
 LIST
 )
 
