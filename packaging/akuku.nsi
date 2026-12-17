@@ -101,13 +101,14 @@ Section
   ; and HKCU camera keys) runs from the non-elevated akuku.exe on first start so the elevated
   ; installer never deletes inside user-writable directories or targets the wrong account under
   ; over-the-shoulder UAC.
+  ; ${Errors} clears the error flag when tested, and $0 is undefined when ExecWait cannot start
+  ; the program, so a launch failure gets its own branch with a fixed exit code.
   ClearErrors
   ExecWait '"$INSTDIR\akuku.exe" --install-camera' $0
   ${If} ${Errors}
-  ${OrIf} $0 != 0
-    ${If} ${Errors}
-      StrCpy $0 1
-    ${EndIf}
+    SetErrorLevel 1
+    Abort "Could not start Akuku to register the camera."
+  ${ElseIf} $0 != 0
     SetErrorLevel $0
     Abort "Could not register the Akuku camera."
   ${EndIf}
