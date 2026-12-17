@@ -144,6 +144,8 @@ if (Test-Path $installDir) {
   "remaining in Program Files\Akuku after uninstall: $($remaining -join ' ')"
 }
 if ($unexpected.Count -gt 0) {
+  $pending = @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations)
+  "PendingFileRenameOperations: $(($pending | ForEach-Object { "'$_'" }) -join ', ')"
   $fail.Add("uninstall left unexpected files in Program Files\Akuku: $($unexpected -join ', ')")
 }
 

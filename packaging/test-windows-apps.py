@@ -377,6 +377,13 @@ class Run:
         self.install.uninstall()
         bad = self.install.unexpected_leftovers()
         remaining = self.install.remaining_files()
+        if bad:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager") as k:
+                    pending = winreg.QueryValueEx(k, "PendingFileRenameOperations")[0]
+            except FileNotFoundError:
+                pending = []
+            print(f"PendingFileRenameOperations: {pending!r}", flush=True)
         status = (
             "removed"
             if not remaining

@@ -810,14 +810,15 @@ impl Files {
         }
         if gone.is_err() && path.exists() {
             let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-            unsafe {
+            if let Err(e) = unsafe {
                 MoveFileExW(
                     PCWSTR(wide.as_ptr()),
                     PCWSTR::null(),
                     MOVEFILE_DELAY_UNTIL_REBOOT,
                 )
-                .ok()
-            };
+            } {
+                eprintln!("Akuku camera: MoveFileExW({}): {e}", path.display());
+            }
         }
     }
 }
