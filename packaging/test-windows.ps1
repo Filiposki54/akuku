@@ -10,12 +10,13 @@ Get-Process akuku -ErrorAction SilentlyContinue | Stop-Process -Force
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory "$work\cam" -Force | Out-Null
 Copy-Item (Join-Path $dir 'akuku-phone.html') "$work\cam\index.html"
-$exe = Join-Path $work 'akuku\akuku.exe'
-$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Akuku.lnk'
-$uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku'
+$installDir = Join-Path $env:ProgramFiles 'Akuku'
+$exe = Join-Path $installDir 'akuku.exe'
+$menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Akuku.lnk'
+$uninstKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku'
 Log "windows: $([Environment]::OSVersion.Version)"
 Copy-Item (Join-Path $dir 'AkukuSetup.exe') "$work\AkukuSetup.exe"
-$i = Start-Process "$work\AkukuSetup.exe" -ArgumentList '/S',"/D=$work\akuku" -Wait -PassThru
+$i = Start-Process "$work\AkukuSetup.exe" -ArgumentList '/S' -Wait -PassThru
 $ver = (Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue).DisplayVersion
 Log "installer: exit=$($i.ExitCode) start_menu=$(Test-Path $menu) registered_version=$ver"
 if ($i.ExitCode -ne 0) { $fail.Add("installer exit code $($i.ExitCode)") }
@@ -124,7 +125,7 @@ Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $
 Start-Sleep 2
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 Log "stderr: $(Get-Content "$work\err.txt" -Raw -ErrorAction SilentlyContinue)"
-Start-Process "$work\akuku\uninstall.exe" -ArgumentList '/S' -Wait
+Start-Process "$installDir\uninstall.exe" -ArgumentList '/S' -Wait
 for ($n = 0; $n -lt 20 -and ((Test-Path $exe) -or (Test-Path $menu) -or (Test-Path $uninstKey)); $n++) { Start-Sleep 1 }
 $camLeft = @($camKeys | Where-Object { Test-Path $_ }).Count
 Log "uninstall: removed=$(-not (Test-Path $exe)) start_menu=$(Test-Path $menu) registered=$(Test-Path $uninstKey) camera_keys=$camLeft"
