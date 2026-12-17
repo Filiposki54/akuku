@@ -132,4 +132,4 @@ portable Linux package with its own FFmpeg libraries. The third one builds the W
 
 ## License
 
-[MIT](LICENSE). Bundled components: [THIRD-PARTY.md](THIRD-PARTY.md).
+[MIT](LICENSE). Bundled components: [THIRD-PARTY.md](THIRD-PARTY.md). Security policy: [SECURITY.md](SECURITY.md).
