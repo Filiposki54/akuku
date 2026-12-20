@@ -77,6 +77,51 @@ fn android_on_usb() -> bool {
     false
 }
 
+/// Whether adb runs. Akuku looks for it once at start, and while it is missing, again on every
+/// round with an Android phone on USB, so installing android-tools needs no restart and an empty
+/// port costs nothing.
+struct AdbCheck {
+    looked: bool,
+    found: bool,
+}
+
+impl AdbCheck {
+    const fn new() -> Self {
+        AdbCheck {
+            looked: false,
+            found: false,
+        }
+    }
+
+    /// The USB state to show while adb is missing, or `None` once it runs.
+    fn missing(
+        &mut self,
+        phone_on_usb: impl FnOnce() -> bool,
+        runs: impl FnOnce() -> bool,
+    ) -> Option<UsbState> {
+        if self.found {
+            return None;
+        }
+        let phone = phone_on_usb();
+        if (!self.looked || phone) && runs() {
+            self.found = true;
+            if self.looked {
+                println!("USB: adb found");
+            }
+            return None;
+        }
+        if !self.looked {
+            eprintln!("USB: adb not found in PATH, install android-tools (platform-tools)");
+        }
+        self.looked = true;
+        Some(if phone {
+            UsbState::NoAdb
+        } else {
+            UsbState::Absent
+        })
+    }
+}
+
 fn connect(shared: &Shared, serial: &str) -> bool {
     let port = format!("tcp:{}", crate::USB_PORT);
     if Adb::DEFAULT
@@ -112,13 +157,16 @@ fn connect(shared: &Shared, serial: &str) -> bool {
 }
 
 pub fn watch(shared: Arc<Shared>) {
-    if Adb::DEFAULT.run(&["version"]).is_err() {
-        eprintln!("USB disabled: adb not found in PATH (android-tools / platform-tools)");
-        return;
-    }
+    let mut adb = AdbCheck::new();
     let mut ready: HashSet<String> = HashSet::new();
     let mut hinted: HashSet<String> = HashSet::new();
     loop {
+        if let Some(state) = adb.missing(android_on_usb, || Adb::DEFAULT.run(&["version"]).is_ok())
+        {
+            shared.set_usb(state, None);
+            thread::sleep(Duration::from_secs(2));
+            continue;
+        }
         let list = devices().unwrap_or_default();
         ready.retain(|s| {
             list.iter()
@@ -158,5 +206,34 @@ pub fn watch(shared: Arc<Shared>) {
         serials.sort();
         shared.set_usb(state, serials.into_iter().next());
         thread::sleep(Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn looks_for_adb_again_while_an_android_phone_is_plugged_in() {
+        let mut adb = AdbCheck::new();
+        let looks = Cell::new(0);
+        let missing = || {
+            looks.set(looks.get() + 1);
+            false
+        };
+        // At start adb is looked for once, phone or not.
+        assert_eq!(adb.missing(|| false, missing), Some(UsbState::Absent));
+        assert_eq!(looks.get(), 1);
+        // With no Android phone on USB it is not looked for again.
+        assert_eq!(adb.missing(|| false, missing), Some(UsbState::Absent));
+        assert_eq!(looks.get(), 1);
+        // A phone is plugged in: the window says adb is missing, and every round looks again.
+        assert_eq!(adb.missing(|| true, missing), Some(UsbState::NoAdb));
+        assert_eq!(adb.missing(|| true, missing), Some(UsbState::NoAdb));
+        assert_eq!(looks.get(), 3);
+        // android-tools got installed: USB works from the next round on, without a restart.
+        assert_eq!(adb.missing(|| true, || true), None);
+        assert_eq!(adb.missing(|| true, || unreachable!()), None);
     }
 }
