@@ -215,6 +215,7 @@ dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; =
 dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==> $('#o90').onclick = () => {};
 before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7
 mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.state === 'ok') setKey('#sub', text); ==> if (false) setKey('#sub', text);
+usb-error-flashes ;; contract/usb-error-stays-readable ;; if (Status.held) setKey('#sub', Status.held); ==> if (false) setKey('#sub', Status.held);
 jpeg-forever ;; contract/h264-after-restart ;; @c26016a
 forget-keeps-trust ;; forget ;; if (print) DirectSocket.untrust(print); ==> ;
 forget-keeps-code ;; forget ;; Forget.clearAddress(); ==> ;
