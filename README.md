@@ -25,6 +25,7 @@ curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh
 
 Akuku opens by itself when the install is done. Scan the QR code with your phone (same Wi-Fi network)
 and allow the camera.
+When the computer joins another network, the QR code changes. Scan it again.
 
 | | Linux | Windows 11 | macOS |
 | --- | --- | --- | --- |
