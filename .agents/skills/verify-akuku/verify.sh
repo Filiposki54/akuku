@@ -278,6 +278,7 @@ framing-full-stretched ;; cargo:full_view_letterboxes_like_the_whole_picture ;; 
 framing-zoom-unlimited ;; cargo:crop_follows_faces_within_zoom_limits_and_the_picture ;; src/framing.rs: self.w.clamp(full.w / MAX_ZOOM, full.w) ==> self.w.min(full.w)
 framing-dead-zone-wide ;; cargo:dead_zone_ignores_small_moves_and_takes_big_ones ;; src/framing.rs: (ax - bx).abs() <= DEAD_MOVE * self.w ==> (ax - bx).abs() <= self.w
 framing-no-easing ;; cargo:easing_moves_smoothly_and_settles_on_the_aim ;; src/framing.rs: let k = 1.0 - (-dt.max(0.0) / EASE).exp(); ==> let k = 1.0;
+long-word-overflows ;; cargo:wraps_long_text ;; src/draw.rs: if !line.is_empty() && measure(font, size, &next) > max { ==> if false {
 framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; src/output.rs: x * src.plane_width(p) as usize / sw, ==> 0,
 framing-skips-edge ;; cargo:framing_keeps_the_smaller_face_at_the_edge ;; src/framing.rs: self.detect(input, true)? ==> self.detect(input, false)?
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
