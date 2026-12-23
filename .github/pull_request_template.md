@@ -18,6 +18,16 @@
 - Final tested SHA: `<sha>`
 - Commands & results:
 
+## Before / after
+
+<!-- Bug fixes: the same reproduction on the old and the fixed build, with device and conditions. Otherwise `Not a bug fix`. -->
+- Before:
+- After:
+
+## Merge danger
+
+<!-- Can a revert undo it (two-way door) or not (one-way door)? Who is affected if it breaks? This informs the maintainer; it never replaces the `needs-maintainer` rules. -->
+
 ## Tests kept
 
 <!-- Either `none` (with why a temporary proof or types suffice) or the new/updated test name and its mutation. -->
