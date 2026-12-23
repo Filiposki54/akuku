@@ -1673,7 +1673,7 @@ impl Fault {
     }
 
     /// The yellow board `width` pixels wide: the ink "!" in a white disc, the label beside it, the
-    /// headline and then the detail, ellipsized to the one line there is room for.
+    /// headline and then the detail, wrapped so none of it is lost.
     fn board(&self, scale: f32, width: f32) -> Board {
         let s = scale;
         let pad = Self::PAD * s;
@@ -1720,18 +1720,15 @@ impl Fault {
             self.headline,
         );
         board.gap(6.0 * s);
-        let size = 13.0 * s;
-        let detail = draw::ellipsize(Font::Regular.get(), size, &self.detail, width - 2.0 * pad);
-        board.ops.push(Op::Text {
-            font: Font::Regular,
-            size,
-            x: pad,
-            y: board.y + size,
-            tracking: 0.0,
-            color: (GRAPHITE, 1.0),
-            text: detail,
-        });
-        board.y += (size * 1.35).round() + pad;
+        board.text(
+            Font::Regular,
+            13.0 * s,
+            (GRAPHITE, 1.0),
+            Align::Left,
+            pad,
+            &self.detail,
+        );
+        board.gap(pad);
         board.ops.insert(
             0,
             Op::Rect {
