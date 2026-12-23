@@ -1833,7 +1833,16 @@ impl<'a> Stack<'a> {
     fn preview(idle: &Idle, qr: Option<&'a Qr>, scale: f32, area: &Rect, room: f32) -> Stack<'a> {
         let alert = idle.fault.as_ref().map(|fault| {
             let width = Fault::width(scale, area.w);
-            Alert::new(fault, fault.fitted(scale, width, room), width)
+            // A detail of several lines makes the board a little smaller before it costs the code
+            // its place.
+            let beside = room - (Self::MIN_CODE + Self::GAP) * scale;
+            let small = fault.fitted(scale, width, beside);
+            let fitting = if qr.is_some() && small >= scale * 0.8 {
+                small
+            } else {
+                fault.fitted(scale, width, room)
+            };
+            Alert::new(fault, fitting, width)
         });
         // The code is what the person acts on, so it keeps its place and the board sits above it;
         // when the board has eaten the room, a code too small to scan is worse than none.
@@ -1842,7 +1851,7 @@ impl<'a> Stack<'a> {
                 .as_ref()
                 .map_or(0.0, |alert| alert.height() + Self::GAP * scale);
         let code = qr
-            .filter(|_| left >= 200.0 * scale)
+            .filter(|_| left >= Self::MIN_CODE * scale)
             .map(|qr| Code::fitted(qr, scale, area.w, left, idle.scan, idle.colors.preview_text));
         Stack {
             scale,
@@ -1889,6 +1898,8 @@ impl<'a> Stack<'a> {
     }
 
     const GAP: f32 = 22.0;
+    /// The smallest code, with its captions, that a phone still scans.
+    const MIN_CODE: f32 = 200.0;
 
     fn gap(&self) -> f32 {
         Self::GAP * self.scale
