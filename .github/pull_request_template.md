@@ -14,9 +14,19 @@
 
 ## Verification
 
-<!-- Commands run on the final pushed commit SHA (re-run after any review edits). Include before/after proof for bug fixes, and result.txt / phone.txt lines when verify.sh ran. -->
+<!-- Commands run on the final pushed commit SHA (re-run after any review edits), and result.txt / phone.txt lines when verify.sh ran. -->
 - Final tested SHA: `<sha>`
 - Commands & results:
+
+## Before / after
+
+<!-- Bug fixes: the same reproduction on the old and the fixed build, with device and conditions. Otherwise `Not a bug fix`. -->
+- Before:
+- After:
+
+## Merge danger
+
+<!-- Can a revert undo it (two-way door) or not (one-way door)? Who is affected if it breaks? This informs the maintainer; it never replaces the `needs-maintainer` rules. -->
 
 ## Tests kept
 
