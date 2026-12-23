@@ -566,7 +566,8 @@ await check('contract/usb-error-translated', async () => {
   const says = async (error) => {
     await page.computerSays('fast:starting');
     await page.computerSays('fast:err:' + error);
-    return page.tab.eval(`document.querySelector('#sub').textContent`);
+    await page.until((x) => x.live, 20_000);
+    return await page.shown('#sub') && page.tab.eval(`document.querySelector('#sub').textContent`);
   };
   await page.tab.eval(`applyLang('pl')`);
   const raw = await says('[server] ERROR: Camera error: 4'), known = await says('This phone does not offer 4K'), other = await says('adb: no device');

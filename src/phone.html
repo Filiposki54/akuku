@@ -1146,7 +1146,7 @@ function onFast(state, error) {
   if (error) {
     // The phone's own camera is live again in a moment, so the reason has to outlast this status.
     // Akuku up to 0.8.0 sends scrcpy's own line for this one.
-    Status.hold(en('usbErr') + (/Camera error: \d/.test(error) ? en('u2') : error));
+    Status.hold(en('usbErr') + (/^\[server\] ERROR: Camera error(: \d+)?$/.test(error) ? en('u2') : error));
     if (document.body.dataset.state !== 'ok') status(Status.held, 'warn');
   }
   if (!stream || before === 'on' || before === 'starting') startCamera();
