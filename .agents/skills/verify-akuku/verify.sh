@@ -224,6 +224,7 @@ forget-keeps-code ;; forget ;; Forget.clearAddress(); ==> ;
 cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
 silent-4k-in-60 ;; contract/4k-in-60fps-says-30fps ;; @0cb76e8
 4k-offers-60 ;; contract/4k-locks-30fps ;; !online || lock60 || ==> !online ||
+old-computer-4k60 ;; contract/4k-locks-30fps ;; fastMode && H !== 2160 && ==> fastMode &&
 cable-4k60 ;; contract/4k-locks-30fps ;; if (slower) cableSixty = false; ==> ;
 usb-4k60 ;; cargo:uhd_over_usb_stays_at_30_fps ;; src/cameras.rs: lens.fps.min(cap) ==> { let _ = cap; lens.fps }
 qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {

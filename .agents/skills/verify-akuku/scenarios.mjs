@@ -599,7 +599,8 @@ await check('contract/4k-locks-30fps', async () => {
   await page.computerSays('controls?');
   await page.computerSays('usb:1');
   await page.computerSays('lenses:main|m|1|Main|1');
-  await page.computerSays('direct:main,0');
+  // Akuku up to v0.8.0 says 1 in 4K too, for a lens with its own 60 fps.
+  await page.computerSays('direct:main,1');
   await page.computerSays('fast:on');
   await page.computerSays('size:3840x2160');
   const android = await rate();

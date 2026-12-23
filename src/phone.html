@@ -506,7 +506,7 @@ function updateControls() {
   showProfile();
   const online = ws?.readyState === 1;
   const fastMode = fast === 'on' || fast === 'starting';
-  const fastSixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
+  const fastSixty = fastMode && H !== 2160 && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
   const sixty = fastSixty || (cable && cableSixty && !fastMode);
   $('#m30').setAttribute('aria-pressed', !sixty);
   $('#m60').setAttribute('aria-pressed', sixty);
