@@ -1167,7 +1167,7 @@ pub static ES: Text = Text {
         "La cámara del teléfono dejó de funcionar",
         "El teléfono detuvo el modo 60 fps",
         "Este modo solo funciona por cable USB",
-        "Las cámaras aún se están cargando, espera un momento",
+        "Las cámaras se están cargando, inténtalo en un momento",
         "Cámara no encontrada, inténtalo en un momento",
         "Esta cámara no admite 60 fps",
         "4K solo funciona por cable USB",
@@ -1362,15 +1362,15 @@ pub static JA: Text = Text {
     idle_usb_unavailable_err: "USBカメラを利用できません: {err}",
     usb_errors: [
         "スマホの別のアプリがカメラを使用中です",
-        "Androidがカメラへのアクセスをブロックしました",
+        "Androidがカメラをブロックしました",
         "スマホのカメラが停止しました",
-        "スマホが60 fpsモードを停止しました",
-        "このモードはUSBケーブル接続専用です",
-        "カメラを読み込み中です。少し待ってください",
-        "カメラが見つかりません。少し待ってください",
-        "このカメラは60 fpsに対応していません",
-        "4KはUSBケーブル接続専用です",
-        "このスマホは4Kに対応していません",
+        "スマホが60 fpsを停止しました",
+        "USBケーブル接続でのみ利用できます",
+        "カメラを読み込み中です。少し待って再試行してください",
+        "カメラがありません。少し待って再試行してください",
+        "このカメラは60 fpsを利用できません",
+        "4KはUSBケーブル接続でのみ利用できます",
+        "このスマホは4Kを利用できません",
     ],
 
     camera_button: "カメラ",
@@ -1497,10 +1497,14 @@ mod tests {
     #[test]
     fn usb_errors_are_translated_in_the_window_and_on_the_phone() {
         let sources = [include_str!("fast.rs"), include_str!("server.rs")].concat();
+        let explain = sources.split("fn explain").nth(1).unwrap();
+        let explained = explain.split("\n}").next().unwrap().split("\".into()");
+        let explained = explained.filter_map(|s| s.rsplit_once('"').map(|(_, error)| error));
         let worded = sources
             .split("Failed(")
             .skip(1)
-            .filter_map(|s| s.trim_start().strip_prefix('"')?.split('"').next());
+            .filter_map(|s| s.trim_start().strip_prefix('"')?.split('"').next())
+            .chain(explained.filter(|e| !e.trim().is_empty() && !e.contains('\n')));
         for error in worded.chain(EN.usb_errors) {
             assert!(sources.contains(error), "{error} is never sent");
             assert!(
