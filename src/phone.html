@@ -391,6 +391,16 @@ micPerm:'Zezwól stronie na mikrofon.|Permite el micrófono a esta página.|マ�
 inUse:'Kamera zajęta · bez zmiany jakości.|Cámara en uso · misma calidad.|カメラ使用中 · 画質を維持。|Camera in use · keeping the current quality.',
 noApply:'Nie można zmienić tego ustawienia.|No se pudo aplicar el ajuste.|設定を適用できませんでした。|Camera could not apply this setting.',
 usbErr:'Kamera USB niedostępna: |Cámara USB no disponible: |USBカメラ利用不可: |USB camera unavailable: ',
+u0:'Inna aplikacja w telefonie używa kamery|Otra app del teléfono está usando la cámara|スマホの別のアプリがカメラを使用中です|Another app on the phone is using the camera',
+u1:'Android zablokował dostęp do kamery|Android bloqueó el acceso a la cámara|Androidがカメラへのアクセスをブロックしました|Android blocked access to the camera',
+u2:'Kamera w telefonie przestała działać|La cámara del teléfono dejó de funcionar|スマホのカメラが停止しました|The camera on the phone stopped working',
+u3:'Telefon zatrzymał tryb 60 fps|El teléfono detuvo el modo 60 fps|スマホが60 fpsモードを停止しました|The phone stopped the 60 fps mode',
+u4:'Ten tryb działa tylko przez kabel USB|Este modo solo funciona por cable USB|このモードはUSBケーブル接続専用です|This mode works only over a USB cable',
+u5:'Kamery telefonu jeszcze się wczytują, spróbuj za chwilę|Las cámaras aún se están cargando, espera un momento|カメラを読み込み中です。少し待ってください|The phone cameras are still loading, try again in a moment',
+u6:'Nie znaleziono kamery, spróbuj za chwilę|Cámara no encontrada, inténtalo en un momento|カメラが見つかりません。少し待ってください|Camera not found, try again in a moment',
+u7:'Ta kamera nie obsługuje 60 fps|Esta cámara no admite 60 fps|このカメラは60 fpsに対応していません|This camera does not support 60 fps',
+u8:'4K działa tylko przez kabel USB|4K solo funciona por cable USB|4KはUSBケーブル接続専用です|4K works only over a USB cable',
+u9:'Ten telefon nie obsługuje 4K|Este teléfono no ofrece 4K|このスマホは4Kに対応していません|This phone does not offer 4K',
 camErr:'Błąd kamery: |Error de cámara: |カメラエラー: |Could not turn the camera on: ',
 micErr:'Błąd mikrofonu: |Error de micrófono: |マイクエラー: |Could not turn the microphone on: ',
 };
@@ -408,7 +418,7 @@ const tr=text=>{
   for(const s of Object.values(M)){
     const r=s.split('|'),e=r[3];
     if(text===e||(e.endsWith('.')&&text.startsWith(e)))return r[li]||text;
-    if(e.endsWith(': ')&&text.startsWith(e))return(r[li]||e)+text.slice(e.length);
+    if(e.endsWith(': ')&&text.startsWith(e))return(r[li]||e)+tr(text.slice(e.length));
   }
   if(text.endsWith(' is live'))return fmt('fLive',tr(text.slice(0,-8)));
   if(text.endsWith(' is starting…'))return fmt('fStart',tr(text.slice(0,-13)));

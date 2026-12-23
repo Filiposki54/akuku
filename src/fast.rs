@@ -152,6 +152,9 @@ fn explain(log: &str) -> String {
         "Another app on the phone is using the camera".into()
     } else if log.contains("CAMERA_DISABLED") {
         "Android blocked access to the camera".into()
+    } else if let Some(line) = log.lines().rev().find(|l| l.contains("Camera error: ")) {
+        eprintln!("USB: {}", line.trim());
+        "The camera on the phone stopped working".into()
     } else if let Some(line) = log
         .lines()
         .rev()
