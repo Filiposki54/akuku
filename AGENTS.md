@@ -15,6 +15,18 @@ Before opening a PR, check every surface your change can reach: Linux (`v4l2loop
 
 The maintainer asks for features through an engineering bot. GitHub issues are for bug reports from other people and from tester bots.
 
+## Fixing a bug
+
+1. **Reproduce it first**, in conditions equivalent to the report (device type, browser, connection), and record the result. A bug that depends on hardware needs suitable real hardware here and in step 3.
+2. **Find the cause and fix it.**
+3. **Repeat the same reproduction on the finished fix**, then run the checks in [Verify locally](#verify-locally) that apply.
+4. **Get the review when the work is done and proven.** Give the reviewer the original report and the before/after proof. After any review edit, verify the final commit again, including the reproduction.
+5. **Open the PR** with the proof and the merge danger, then follow [Merging](#merging).
+
+If step 1 or 3 is blocked, ask the maintainer or the reporter for the missing device or details. Until both runs exist, do not open a PR, not even a draft; `SKIP` under `Not verified` is only for other checks. If nobody can help, say what is missing and leave the report open.
+
+Keep a needed regression test in the same PR as the fix. If the review found a mistake that a broader test, lint or CI check could catch next time, propose that check to the maintainer as a separate PR.
+
 ## Merging
 
 - For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `linux-camera`, `windows`, `phone-e2e`, `GitGuardian Security Checks` and `public-check`. `macos` is informational.
@@ -41,7 +53,7 @@ The last command starts Akuku, opens the phone page from your working tree on a 
 Proof is not automatically a permanent test:
 
 - **Changed interactions:** The author drives the real UI. Check the effect where the user sees it, undo the change when reversible and try one relevant failure or interruption. Reuse existing scenarios and PR evidence. For hardware-dependent phone changes, follow the [physical phone instructions](.agents/skills/verify-akuku/SKILL.md#physical-phone) before merge, since the phone page ships immediately.
-- **Every bug fix needs a before/after proof** in the PR (fails before the fix, passes after).
+- **Every bug fix needs a before/after proof** in the PR: the same reproduction fails before the fix and passes after. See [Fixing a bug](#fixing-a-bug).
 - **Backend changes** (pairing, TLS, WebRTC, origin/replay, virtual camera, installer, persistence) keep focused permanent tests. Every permanent Rust or phone test gets a mutation that turns it red (`verify.sh mutate`) and a row in `docs/testing.md`; CI camera/package jobs follow `docs/testing.md`.
 - **Frontend/UI changes** are verified by running the real surface and attaching cropped before/after screenshots. New user-visible features get a `features.json` scenario, while cosmetic or layout tweaks do not need brittle unit tests.
 - **Narrow or type-guaranteed fixes** may keep zero permanent tests (`Tests kept: none` in the PR body with a short reason). Do not test what Rust's types already guarantee or test your own mocks.
