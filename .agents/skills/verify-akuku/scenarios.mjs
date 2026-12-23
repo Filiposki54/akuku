@@ -587,6 +587,41 @@ await check('contract/4k-in-60fps-says-30fps', async () => {
   return [sixty === '30 fps' && enabled && no4k && thirty === 'USB' && back,
     `4K in 60 fps mode: "${sixty}" (enabled: ${enabled}), phone without 4K keeps "USB": ${no4k}, at 30 fps: "${thirty}", live again: ${back}`];
 });
+await check('contract/4k-locks-30fps', async () => {
+  // In 4K the 60 fps button silently dropped an Android phone to 1080p, and an iPhone cable tried 4K at 60 fps.
+  const rate = async () => ({
+    locked: await prop('#m60', 'disabled'), tag: await prop('#m60 small', 'textContent'),
+    pressed: await page.tab.eval(`$('#m60').getAttribute('aria-pressed') === 'true'`),
+    sub: await page.tab.eval(`$('#sub').dataset.key`), capture: await page.tab.eval('captureFps()'),
+    desktop: await page.tab.eval(`lastControls.split(';').find((c) => c.startsWith('rate'))`)});
+  const locked = (s) => s.locked && !s.pressed && s.tag === '1080p' && s.capture === 30
+    && /4K · 30 fps/.test(s.sub) && s.desktop === 'rate~30 fps';
+  await page.computerSays('controls?');
+  await page.computerSays('usb:1');
+  await page.computerSays('lenses:main|m|1|Main|1');
+  await page.computerSays('direct:main,0');
+  await page.computerSays('fast:on');
+  await page.computerSays('size:3840x2160');
+  const android = await rate();
+  await page.computerSays('size:1920x1080');
+  const free = !(await prop('#m60', 'disabled')) && (await prop('#m60 small', 'textContent')) === 'USB';
+  await page.computerSays('fast:off');
+  await page.computerSays('direct:');
+  await page.computerSays('usb:0');
+  await page.computerSays('lenses:');
+  await page.computerSays('cable:1');
+  await page.click('#m60');
+  const before = await rate();
+  const says = await prop('#r2160 small', 'textContent');
+  await page.computerSays('size:3840x2160');
+  const iphone = await rate();
+  await page.computerSays('size:1280x720');
+  await page.computerSays('cable:0');
+  const back = (await page.until((x) => x.live, 20_000)).live;
+  return [locked(android) && free && before.pressed && before.capture === 60 && says === '30 fps' && locked(iphone) && back,
+    `Android 4K: ${JSON.stringify(android)}, 60 fps free again at 1080p: ${free}; `
+    + `cable at ${before.capture} fps, 4K button says "${says}", then 4K: ${JSON.stringify(iphone)}, live again: ${back}`];
+});
 // --- Forget this computer: the phone drops the code and the trust, and only a new scan pairs it again
 await check('forget', async () => {
   const p = new Page(await openTab(port, url(2)));
