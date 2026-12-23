@@ -779,6 +779,7 @@ function stopCamera() {
   cameraTools(null);
 }
 
+let missing = 0;
 async function startCamera() {
   if (!token || awaitingTrust || DirectSocket.broken || ws?.readyState !== 1) return;
   $('#start').hidden = true;
@@ -807,10 +808,13 @@ async function startCamera() {
     };
     status(hints[e.name] || en('camErr') + e.message, 'warn');
     $('#start').hidden = false;
+    // Android lists no cameras for a few seconds while its camera service restarts.
+    if (e.name === 'NotFoundError' && missing++ < 10) setTimeout(() => { if (gen === generation) startCamera(); }, 1000);
     return;
   }
   if (gen !== generation) { s.getTracks().forEach(t => t.stop()); return; }
   stream = s;
+  missing = 0;
   const [track] = s.getVideoTracks();
   const settings = track.getSettings();
   const actual = settings.facingMode;

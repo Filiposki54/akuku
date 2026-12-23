@@ -562,6 +562,21 @@ await check('contract/usb-error-stays-readable', async () => {
     && again.status === 'Live on your computer' && again.sub === reason && retried.sub !== reason && back,
     `status "${live.status}", note "${live.sub}" for ${seconds} s, then "${after.sub}"; while live: "${again.status}", note "${again.sub}"; a new try clears it: ${retried.sub !== reason}`];
 });
+await check('contract/camera-comes-back', async () => {
+  // Android lists no cameras while its camera service restarts. The page asked once and stayed off.
+  await page.tab.eval(`(() => {
+    const media = navigator.mediaDevices, open = media.getUserMedia.bind(media);
+    media.getUserMedia = (c) => { return Promise.reject(new DOMException('Requested device not found', 'NotFoundError')); };
+    window.camerasBack = () => { media.getUserMedia = open; };
+  })()`);
+  await page.computerSays('fast:starting');
+  await page.computerSays('fast:err:Camera error: 4');
+  const off = await page.until((x) => /Requested device not found/.test(x.status), 5_000);
+  const offered = await page.shown('#start');
+  await page.tab.eval('camerasBack()');
+  const back = await page.until((x) => x.live, 15_000);
+  return [/not found/.test(off.status) && offered && back.live, `"${off.status}", button shown: ${offered}, then "${back.status}" without a tap`];
+});
 await check('contract/h264-after-restart', async () => {
   // #4: after one encoder failure the page stayed on JPEG until a reload.
   const again = await page.tab.eval(`(async () => { jpegOnly = true; await startCamera(); return jpegOnly; })()`);
