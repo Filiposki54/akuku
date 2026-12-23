@@ -368,7 +368,7 @@ fn start_direct(shared: &Shared, request: &str) {
             if shared.size() == UHD && !l.uhd {
                 shared.set_size(SIZES[1]);
             }
-            cameras::plain(l)
+            cameras::plain(l, shared.size())
         }),
         None => lenses
             .iter()
@@ -412,7 +412,7 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
                         .is_some_and(|d| d.camera_id == lens.id && !d.high_speed) => {}
             Some(lens) => {
                 shared.set_size(UHD);
-                shared.start_direct(cameras::plain(lens));
+                shared.start_direct(cameras::plain(lens, UHD));
             }
             None if shared.usb_serial().is_none() => {
                 shared.set_fast(Fast::Failed("4K works only over a USB cable".into()))
@@ -875,6 +875,32 @@ mod tests {
                 sess.updates().contains(&want.to_string()),
                 "expected {want}"
             );
+        }
+    }
+
+    #[test]
+    fn uhd_over_usb_stays_at_30_fps() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        shared.set_lenses(vec![cameras::Lens {
+            id: "0".into(),
+            kind: Kind::Main,
+            label: "Main".into(),
+            fps: 60,
+            high_speed: false,
+            uhd: true,
+            front: false,
+            sensor: 90,
+        }]);
+        let sess = Session::new(shared.clone(), Link::Usb, 0);
+        for (text, size, fps) in [
+            ("res:3840x2160", UHD, 30),
+            ("lens:0", UHD, 30),
+            ("mode:60", SIZES[1], 60),
+            ("res:3840x2160", UHD, 30),
+        ] {
+            sess.text(text);
+            assert_eq!(shared.size(), size, "{text}");
+            assert_eq!(shared.direct().unwrap().fps, fps, "{text}");
         }
     }
 

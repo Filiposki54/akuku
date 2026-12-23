@@ -610,17 +610,20 @@ await check('contract/4k-locks-30fps', async () => {
   await page.computerSays('usb:0');
   await page.computerSays('lenses:');
   await page.computerSays('cable:1');
-  await page.click('#m60');
-  const before = await rate();
-  const says = await prop('#r2160 small', 'textContent');
-  await page.computerSays('size:3840x2160');
-  const iphone = await rate();
+  // In one step: the fake camera gives 30 fps, and once it opens the page gives up 60 fps by itself.
+  const [before, says, after] = await page.tab.eval(`(() => {
+    $('#m60').click();
+    const before = captureFps(), says = $('#r2160 small').textContent;
+    ws.onmessage({data: 'size:3840x2160'});
+    return [before, says, captureFps()];
+  })()`);
+  const iphone = {...await rate(), capture: after};
   await page.computerSays('size:1280x720');
   await page.computerSays('cable:0');
   const back = (await page.until((x) => x.live, 20_000)).live;
-  return [locked(android) && free && before.pressed && before.capture === 60 && says === '30 fps' && locked(iphone) && back,
+  return [locked(android) && free && before === 60 && says === '30 fps' && locked(iphone) && back,
     `Android 4K: ${JSON.stringify(android)}, 60 fps free again at 1080p: ${free}; `
-    + `cable at ${before.capture} fps, 4K button says "${says}", then 4K: ${JSON.stringify(iphone)}, live again: ${back}`];
+    + `cable at ${before} fps, 4K button says "${says}", then 4K: ${JSON.stringify(iphone)}, live again: ${back}`];
 });
 // --- Forget this computer: the phone drops the code and the trust, and only a new scan pairs it again
 await check('forget', async () => {

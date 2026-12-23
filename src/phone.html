@@ -1093,11 +1093,12 @@ function onSize(text) {
   if (!w || !h) return;
   const changed = w !== W || h !== H;
   W = w; H = h;
-  if (H === 2160) cableSixty = false;
+  const slower = H === 2160 && cableSixty;
+  if (slower) cableSixty = false;
   updateSize();
   const cur = stream?.getVideoTracks()[0]?.getSettings();
   const already = cur && cur.width === W && cur.height === H;
-  if (changed && stream && !already && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
+  if (changed && (slower || stream && !already) && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
 }
 
 // Orientation (rot degrees, flip n/m/v) stays hidden until echoed by the computer.

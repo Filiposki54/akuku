@@ -224,7 +224,8 @@ forget-keeps-code ;; forget ;; Forget.clearAddress(); ==> ;
 cable-no-4k ;; contract/cable-unlocks-4k-60 ;; @1608954
 silent-4k-in-60 ;; contract/4k-in-60fps-says-30fps ;; @0cb76e8
 4k-offers-60 ;; contract/4k-locks-30fps ;; !online || lock60 || ==> !online ||
-cable-4k60 ;; contract/4k-locks-30fps ;; if (H === 2160) cableSixty = false; ==> ;
+cable-4k60 ;; contract/4k-locks-30fps ;; if (slower) cableSixty = false; ==> ;
+usb-4k60 ;; cargo:uhd_over_usb_stays_at_30_fps ;; src/cameras.rs: lens.fps.min(cap) ==> { let _ = cap; lens.fps }
 qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {
 windows-theme-ignored ;; cargo:theme_choice_restores_overrides_and_falls_back_to_system ;; src/window/theme.rs: choice.id() == id ==> choice.id() != id
 theme-pin-ignored ;; cargo:follows_changes_and_keeps_a_local_override ;; src/window/omarchy.rs: let Some(name) = choice.strip_prefix("theme:") ==> let Some(name) = choice.strip_prefix("ignored:")

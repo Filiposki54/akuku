@@ -34,7 +34,7 @@ mode() {
   for _ in $(seq 20); do
     sleep 1
     read -r w h cam got sub <<< "$("$V" eval "$probe" | jq -r .)"
-    (( w >= width && cam <= max && got >= fps )) && { pass "$label: camera ${w}x${h} at $cam fps, computer $got fps, page \"$sub\""; return; }
+    (( w >= width && cam > 0 && cam <= max && got >= fps && got <= max + 5 )) && { pass "$label: camera ${w}x${h} at $cam fps, computer $got fps, page \"$sub\""; return; }
   done
   fail "$label: camera ${w}x${h} at $cam fps, computer $got fps, page \"$sub\""
 }
