@@ -2,7 +2,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::net::Ipv4Addr;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -13,7 +13,8 @@ use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-use crate::shared::{Orientation, PageLink};
+use crate::network::Network;
+use crate::shared::Orientation;
 
 const DAY_SECS: u64 = 86_400;
 const VALID_DAYS: u64 = 365;
@@ -22,10 +23,8 @@ const RENEW_MARGIN_SECS: i64 = 7 * 86_400;
 
 pub struct Setup {
     pub token: String,
-    pub wifi: Option<PageLink>,
-    pub local: Option<PageLink>,
-    pub rtc: Option<crate::rtc::Server>,
-    pub tls: Option<Arc<ServerConfig>>,
+    pub ip: Option<Ipv4Addr>,
+    pub network: Network,
     pub state_dir: PathBuf,
 }
 
@@ -369,15 +368,6 @@ impl PairingCode {
     }
 }
 
-fn lan_ip() -> Option<Ipv4Addr> {
-    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.connect("192.0.2.1:9").ok()?;
-    match sock.local_addr().ok()?.ip() {
-        IpAddr::V4(ip) if ip.is_private() => Some(ip),
-        _ => None,
-    }
-}
-
 fn build_server_config(
     certs: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
@@ -417,7 +407,10 @@ fn try_load_tls(
     build_server_config(certs, key).ok()
 }
 
-fn tls_config(dir: &Path, ip: Ipv4Addr) -> Result<Arc<ServerConfig>, Box<dyn std::error::Error>> {
+pub fn tls_config(
+    dir: &Path,
+    ip: Ipv4Addr,
+) -> Result<Arc<ServerConfig>, Box<dyn std::error::Error>> {
     let dir = dir.join(ip.to_string());
     private_dir(&dir)?;
     let now = SystemTime::now();
@@ -470,37 +463,24 @@ pub fn prepare(ip: Option<Ipv4Addr>) -> Result<Setup, Box<dyn std::error::Error>
     let dir = StateDir::path()?;
     private_dir(&dir)?;
     let token = PairingCode::load(&dir)?;
-    let ip = ip.or_else(lan_ip);
-    let (local, tls) = match ip {
-        Some(ip) => match tls_config(&dir, ip) {
-            Ok(tls) => (Some(PageLink::Served { ip }), Some(tls)),
-            Err(e) => {
-                eprintln!("Wi-Fi fallback disabled, certificate problem: {e}");
-                (None, None)
-            }
-        },
-        None => (None, None),
-    };
+    let ip = ip.or_else(Network::address);
     let rtc = match rtc_cert(&dir) {
-        Ok(cert) => Some(crate::rtc::Server::new(
+        Ok(cert) => Some(Arc::new(crate::rtc::Server::new(
             cert,
             ip.unwrap_or(Ipv4Addr::LOCALHOST),
-        )),
+        ))),
         Err(e) => {
             eprintln!("Direct Wi-Fi disabled, certificate problem: {e}");
             None
         }
     };
-    let wifi = ip
-        .zip(rtc.as_ref())
-        .map(|(ip, r)| r.link(ip))
-        .or_else(|| local.clone());
     Ok(Setup {
         token,
-        wifi,
-        local,
-        rtc,
-        tls,
+        ip,
+        network: Network {
+            state_dir: dir.clone(),
+            rtc,
+        },
         state_dir: dir,
     })
 }
