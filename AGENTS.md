@@ -29,7 +29,7 @@ Keep a needed regression test in the same PR as the fix. If the review found a m
 
 ## Merging
 
-- For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `linux-camera`, `windows`, `phone-e2e`, `GitGuardian Security Checks` and `public-check`. `macos` is informational.
+- For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `linux-camera`, `windows`, `phone-e2e`, `GitGuardian Security Checks` and `public-check`.
 - Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging, releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these.
 - Never use `--admin`. It bypasses the checks.
 - Publish a release only when the maintainer asks for one.
@@ -62,7 +62,7 @@ Proof is not automatically a permanent test:
 
 A check that stays green under its mutation is fixed or deleted, never kept. A step that could not run is reported as `SKIP`, never as `PASS`. The `phone-e2e` workflow fails when a feature has no passing check. It runs this commit's phone page with this commit's Akuku and with the latest release, because Pages publishes the page to every user at once.
 
-GitHub Actions builds Linux, macOS and Windows on every PR. If a check fails for a reason unrelated to the change (for example the Arch image), rerun it once and note the flake in the PR.
+GitHub Actions builds Linux and Windows on every PR. If a check fails for a reason unrelated to the change (for example the Arch image), rerun it once and note the flake in the PR.
 
 ## Code style
 
