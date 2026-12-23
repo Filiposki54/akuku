@@ -458,13 +458,39 @@ function status(text, kind = '') {
   setKey('#status', text);
   document.body.dataset.state = kind;
   $('#sub').hidden = kind !== 'ok';
+  if (kind === 'ok') Status.expire();
 }
 
 class Status {
   // A side warning (the microphone) must not hide that video is live.
   static aside(text) {
-    if (document.body.dataset.state === 'ok') setKey('#sub', text);
+    if (Status.held) Status.next = text;
+    else if (document.body.dataset.state === 'ok') setKey('#sub', text);
     else status(text, 'warn');
+  }
+
+  static held = '';
+  static next = '';
+  static timer = 0;
+
+  // Keeps `text` under the live status for 10 s of live video, whatever else the computer says.
+  // A side warning that comes meanwhile is shown after it.
+  static hold(text) {
+    clearTimeout(Status.timer);
+    Status.timer = 0;
+    Status.held = text;
+    Status.next = '';
+    updateControls();
+    if (document.body.dataset.state === 'ok') Status.expire();
+  }
+
+  static expire() {
+    if (!Status.held || Status.timer) return;
+    Status.timer = setTimeout(() => {
+      const next = Status.next;
+      Status.hold('');
+      if (next) Status.aside(next);
+    }, 10000);
   }
 }
 
@@ -522,7 +548,8 @@ function updateControls() {
   setKey('#fastTitle', sixty ? '60 fps mode' : 'USB camera: ' + (current?.label || '') + (H === 2160 ? ' · 4K' : ''));
   $('#fastDark').hidden = !sixty;
   const sub = `${location.hostname === 'localhost' || cable ? 'USB cable' : 'Wi-Fi'} · ${fastSixty ? '1080p' : H === 2160 ? '4K' : H + 'p'} · ${sixty ? 60 : 30} fps`;
-  setKey('#sub', sub, sub.replace('USB cable', t('cable')));
+  if (Status.held) setKey('#sub', Status.held);
+  else setKey('#sub', sub, sub.replace('USB cable', t('cable')));
 }
 
 function onLenses(text) {
@@ -1011,8 +1038,11 @@ async function syncMic() {
   const sock = ws;
   let s = null;
   try {
+    // This page plays no sound, so it has no echo to cancel, and on Android canceling can nearly mute the voice.
+    // Safari has no noiseSuppression: its noise and gain processing come with echo cancellation, so it stays on there.
+    const echoCancellation = !navigator.mediaDevices.getSupportedConstraints().noiseSuppression;
     s = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, sampleRate: 48000,
-      echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+      echoCancellation, noiseSuppression: true, autoGainControl: true}});
     if (ws !== sock || ws?.readyState !== 1 || !token || !micWanted || micStream || awaitingTrust || DirectSocket.broken || fast === 'on' || fast === 'starting') { s.getTracks().forEach(t => t.stop()); return; }
     micStream = s;
     micCtx = new AudioContext({sampleRate: 48000});
@@ -1100,12 +1130,17 @@ function onFast(state, error) {
   if (state !== before) syncMic();
   if (state !== 'on' && state !== 'starting') leavingFast = false;
   if (state === 'on' || state === 'starting') {
+    Status.hold('');
     stopCamera();
     const what = $('#fastTitle').dataset.key || 'USB camera';
     status(state === 'on' ? what + ' is live' : what + ' is starting…', state === 'on' ? 'ok' : '');
     return;
   }
-  if (error) status(en('usbErr') + error, 'warn');
+  if (error) {
+    // The phone's own camera is live again in a moment, so the reason has to outlast this status.
+    Status.hold(en('usbErr') + error);
+    if (document.body.dataset.state !== 'ok') status(Status.held, 'warn');
+  }
   if (!stream || before === 'on' || before === 'starting') startCamera();
 }
 
@@ -1369,7 +1404,7 @@ function connect() {
     stopCamera(); stopMic(); setPaused(false); $('#dim').hidden = true;
     fast = 'unknown';
     direct = null;
-    updateControls();
+    Status.hold('');
     computerFps = 0;
     if (e.code === 4000) {
       status(en('took'), 'warn');

@@ -17,6 +17,7 @@ const SENSITIVE_EXACT = new Set([
   'src/setup.rs',
   'src/update.rs',
   'src/iphone.rs',
+  'src/network.rs',
   'src/adb.rs',
   'src/fast.rs',
   'src/tools.rs',

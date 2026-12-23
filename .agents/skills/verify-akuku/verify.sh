@@ -93,6 +93,7 @@ doctor() {
 fragment() {
   case ${AKUKU_VERIFY_LINK:-wifi} in
     iphone) grep -A1 '^iPhone: Personal Hotspot found' "$RUN/akuku.log" | grep -o '#t=[^ ]*' | tail -1 ;;
+    latest) grep -o '#t=[^ ]*&d=[^ ]*' "$RUN/akuku.log" | tail -1 ;;
     *) grep -o '#t=[^ ]*' "$RUN/akuku.log" | head -1 ;;
   esac
 }
@@ -106,6 +107,7 @@ phone() {
   # AKUKU_VERIFY_ORIGIN=file keeps the old shortcut, which skips the trust screen.
   if [[ ${AKUKU_VERIFY_ORIGIN:-http} == file ]]; then url="file://$RUN/cam/index.html$frag"
   else url="http://$WEB_HOST:${WEB_PORTS[0]}/cam/index.html$frag"; fi
+  alive chrome && { reap chrome; rm -rf "$RUN/chrome"; }
   for _ in $(seq 50); do cdp_busy || break; sleep 0.1; done
   cdp_busy && fail "port $CDP is already in use by another browser"
   open_chrome "$url"
@@ -217,6 +219,7 @@ dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; =
 dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==> $('#o90').onclick = () => {};
 before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7
 mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.state === 'ok') setKey('#sub', text); ==> if (false) setKey('#sub', text);
+usb-error-flashes ;; contract/usb-error-stays-readable ;; if (Status.held) setKey('#sub', Status.held); ==> if (false) setKey('#sub', Status.held);
 jpeg-forever ;; contract/h264-after-restart ;; @c26016a
 forget-keeps-trust ;; forget ;; if (print) DirectSocket.untrust(print); ==> ;
 forget-keeps-code ;; forget ;; Forget.clearAddress(); ==> ;
@@ -238,6 +241,8 @@ usb-60fps-flag ;; cargo:direct_updates_native_60fps ;; src/server.rs: (d.high_sp
 takeover-session ;; cargo:replaced_session_becomes_inactive ;; src/server.rs: !self.shared.is_active(self.id) ==> { let _ = self.id; false }
 origin-any-host ;; cargo:origin_check ;; src/server.rs: Self::is_ip_authority(origin_authority) && origin_authority ==> origin_authority
 replay-guard ;; cargo:replay_guard_rejects_duplicate_trans_id ;; src/rtc.rs: self.seen.iter().any(|&(existing, _)| existing == id) || self.seen.len() >= MAX_REPLAY_IDS ==> self.seen.len() >= MAX_REPLAY_IDS
+network-stays ;; cargo:follows_the_network_but_keeps_an_address_that_still_works ;; src/network.rs: is_ours(ip)) ==> { let _ = is_ours(ip); true })
+network-follows-vpn ;; cargo:follows_the_network_but_keeps_an_address_that_still_works ;; src/network.rs: is_ours(ip)) ==> { let _ = is_ours(ip); false })
 hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10, 2..=14] ==> [172, 20, 10, 2..=15]
 version-order ;; cargo:compares_release_versions ;; src/update.rs: Version(number()?, number()?, number()?) ==> { let (a, b, c) = (number()?, number()?, number()?); Version(a, c, b) }
 tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
