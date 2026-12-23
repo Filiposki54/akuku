@@ -2166,6 +2166,7 @@ struct Live {
     panel_open: bool,
     tab: CameraTab,
     controls: (u64, String),
+    size_refused: bool,
     framing: bool,
     hover: Option<CameraAction>,
     drag: Option<(&'static str, u16)>,
@@ -2443,7 +2444,14 @@ impl Live {
             })
             .count()
             + usize::from(self.tab == CameraTab::Image);
-        let height = ((panel.bottom() - top) / visible.max(1) as f32).min(60.0 * scale);
+        let mut bottom = panel.bottom();
+        if self.size_refused && self.tab == CameraTab::Stream {
+            let mut why = Board::new(s, w, self.colors.panel_text);
+            why.notice(t.quality_in_use);
+            bottom -= why.height() + 8.0 * s;
+            why.draw(c, x, bottom + 8.0 * s);
+        }
+        let height = ((bottom - top) / visible.max(1) as f32).min(60.0 * scale);
         for &(key, label) in rows {
             let Some(entry) = self
                 .controls
@@ -2882,7 +2890,7 @@ impl Live {
     /// Everything the header and the sidebar show, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{:?} {} {} {} {} {:?} {:?} {} {:?} {:?} {:?}",
+            "{:?} {} {} {} {} {:?} {:?} {} {} {:?} {:?} {:?}",
             self.theme,
             self.panel_open,
             self.ready,
@@ -2890,6 +2898,7 @@ impl Live {
             self.connection,
             self.tab,
             self.controls,
+            self.size_refused,
             self.framing,
             self.hover,
             self.drag,
@@ -3667,6 +3676,7 @@ impl App {
             text: t,
             panel_open: self.panel_open,
             controls: s.controls(),
+            size_refused: s.size_refused(),
             framing: s.framing(),
             tab: self.tab,
             hover: self.camera_hover.clone(),

@@ -69,6 +69,33 @@ struct Capability {
 
 const _: () = assert!(std::mem::size_of::<Capability>() == 104);
 
+/// `v4l2_event_subscription`.
+#[repr(C)]
+struct Subscription {
+    kind: u32,
+    id: u32,
+    flags: u32,
+    reserved: [u32; 5],
+}
+
+const _: () = assert!(std::mem::size_of::<Subscription>() == 32);
+
+/// `v4l2_event`, with the first word of its payload.
+#[repr(C)]
+struct Event {
+    kind: u32,
+    _align: u32,
+    count: u32,
+    rest: [u32; 31],
+}
+
+const _: () = assert!(std::mem::size_of::<Event>() == 136);
+
+const VIDIOC_DQEVENT: libc::c_ulong = 0x8088_5659;
+const VIDIOC_SUBSCRIBE_EVENT: libc::c_ulong = 0x4020_565A;
+/// v4l2loopback 0.13 and newer: another program started or stopped reading the camera.
+const EVENT_CLIENT_USAGE: u32 = 0x0800_0000 + 0x08E0_0000 + 1;
+const EVENT_SEND_INITIAL: u32 = 1;
 const VIDIOC_QUERYCAP: libc::c_ulong = 0x8068_5600;
 const VIDIOC_S_FMT: libc::c_ulong = 0xC0D0_5605;
 const VIDIOC_S_PARM: libc::c_ulong = 0xC0CC_5616;
@@ -245,6 +272,52 @@ impl Loopback {
         })
     }
 
+    /// Asks the driver to report readers. An older driver refuses, and then nothing is reported.
+    fn watch_readers(&self) {
+        let mut subscription = Subscription {
+            kind: EVENT_CLIENT_USAGE,
+            id: 0,
+            flags: EVENT_SEND_INITIAL,
+            reserved: [0; 5],
+        };
+        unsafe {
+            libc::ioctl(
+                self.file.as_raw_fd(),
+                VIDIOC_SUBSCRIBE_EVENT,
+                &mut subscription as *mut Subscription,
+            )
+        };
+    }
+
+    /// Whether a program reads the camera, when that changed since the last call.
+    fn read_by_others(&self) -> Option<bool> {
+        let mut in_use = None;
+        loop {
+            let mut poll = libc::pollfd {
+                fd: self.file.as_raw_fd(),
+                events: libc::POLLPRI,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut poll, 1, 0) } < 1 || poll.revents & libc::POLLPRI == 0 {
+                return in_use;
+            }
+            let mut event: Event = unsafe { std::mem::zeroed() };
+            if unsafe {
+                libc::ioctl(
+                    self.file.as_raw_fd(),
+                    VIDIOC_DQEVENT,
+                    &mut event as *mut Event,
+                )
+            } < 0
+            {
+                return in_use;
+            }
+            if event.kind == EVENT_CLIENT_USAGE {
+                in_use = Some(event.count != 0);
+            }
+        }
+    }
+
     fn write(&mut self, yuyv: &[u8]) -> io::Result<()> {
         self.file.write_all(yuyv)
     }
@@ -297,6 +370,9 @@ impl Sink {
     }
 
     pub fn poll(&mut self, shared: &Shared, notify: &dyn Fn()) {
+        if let Some(in_use) = self.camera.as_ref().and_then(Loopback::read_by_others) {
+            shared.set_camera_in_use(in_use);
+        }
         if self.camera.is_some() || Instant::now() < self.next_open {
             return;
         }
@@ -330,6 +406,8 @@ impl Sink {
     }
 
     fn opened(&mut self, cam: Loopback, shared: &Shared, notify: &dyn Fn()) {
+        shared.set_camera_in_use(false);
+        cam.watch_readers();
         if cam.size != (self.width, self.height) {
             let (w, h) = cam.size;
             println!(
@@ -371,6 +449,7 @@ impl Sink {
         if let Err(e) = cam.write(&self.yuyv) {
             eprintln!("Writing to {} stopped: {e}", cam.path);
             self.camera = None;
+            shared.set_camera_in_use(false);
             shared.set_camera_device(None);
             notify();
         }

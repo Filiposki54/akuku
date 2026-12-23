@@ -243,6 +243,8 @@ struct State {
     size: (u32, u32),
     base_size: (u32, u32),
     size_busy: bool,
+    camera_in_use: bool,
+    size_refused: bool,
     lenses: Vec<Lens>,
     direct: Option<Direct>,
     generation: u64,
@@ -275,6 +277,8 @@ impl Default for State {
             size: (1280, 720),
             base_size: (1280, 720),
             size_busy: false,
+            camera_in_use: false,
+            size_refused: false,
             lenses: Vec::new(),
             direct: None,
             generation: 0,
@@ -727,6 +731,7 @@ impl Shared {
     pub fn set_size(&self, size: (u32, u32)) {
         let mut s = self.state.lock().unwrap();
         s.size = size;
+        s.size_refused = false;
         if size != crate::setup::UHD {
             s.base_size = size;
         }
@@ -739,6 +744,31 @@ impl Shared {
     #[cfg(target_os = "linux")]
     pub fn set_size_busy(&self) {
         self.state.lock().unwrap().size_busy = true;
+    }
+
+    /// Another program started or stopped reading the virtual camera.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn set_camera_in_use(&self, in_use: bool) {
+        let mut s = self.state.lock().unwrap();
+        s.camera_in_use = in_use;
+        s.size_refused &= in_use;
+    }
+
+    /// Refuses a new size while another program reads the virtual camera: the driver keeps the
+    /// old one until that program stops, so trying would only restart the phone's camera.
+    pub fn refuse_size(&self, size: (u32, u32)) -> bool {
+        let mut s = self.state.lock().unwrap();
+        let refused = s.camera_in_use && s.size != size;
+        if refused {
+            s.size_busy = true;
+            s.size_refused = true;
+        }
+        refused
+    }
+
+    /// A new size was refused and the program that blocks it still reads the camera.
+    pub fn size_refused(&self) -> bool {
+        self.state.lock().unwrap().size_refused
     }
 
     pub fn take_size_busy(&self) -> bool {
