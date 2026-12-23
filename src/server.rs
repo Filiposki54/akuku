@@ -690,7 +690,12 @@ async fn session(mut socket: WebSocket, app: App, generation: u64) {
     }
 }
 
-pub fn run(shared: Arc<Shared>, tls: Option<Arc<rustls::ServerConfig>>) {
+/// `tls` holds the certificate for the computer's address, and a new one when the address changes.
+/// The Wi-Fi port opens with the first one.
+pub fn run(
+    shared: Arc<Shared>,
+    mut tls: tokio::sync::watch::Receiver<Option<Arc<rustls::ServerConfig>>>,
+) {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -728,9 +733,20 @@ pub fn run(shared: Arc<Shared>, tls: Option<Arc<rustls::ServerConfig>>) {
             }
         };
         let wifi_server = async {
-            let Some(tls) = tls else { return };
+            let Ok(Some(first)) = tls.wait_for(Option::is_some).await.map(|c| c.clone()) else {
+                return;
+            };
+            let config = RustlsConfig::from_config(first);
+            let current = config.clone();
+            tokio::spawn(async move {
+                while tls.changed().await.is_ok() {
+                    if let Some(next) = tls.borrow_and_update().clone() {
+                        current.reload_from_config(next);
+                    }
+                }
+            });
             let addr = SocketAddr::from(([0, 0, 0, 0], crate::WIFI_PORT));
-            let acceptor = RustlsAcceptor::new(RustlsConfig::from_config(tls))
+            let acceptor = RustlsAcceptor::new(config)
                 .handshake_timeout(HTTP_TIMEOUT)
                 .acceptor(LimitAcceptor::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP));
             let mut server = axum_server::bind(addr)

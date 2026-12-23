@@ -24,6 +24,14 @@ Preconditions:
 - **Bad link.** Change one character of `t=` in the link, open it in the CDP tab with `Page.navigate`, and read `#status`. It must not read `Live on your computer` after 30 s.
 - **Proof.** `phone.png` shows the fake camera picture with the live header. `result.txt` holds the PASS line.
 
+## Network changes with network.sh
+
+```
+.agents/skills/verify-akuku/network.sh
+```
+
+It runs in a private network namespace (`unshare -rn`), like `iphone.sh`. It starts Akuku with no network, brings a dummy Wi-Fi link up, puts a VPN route over it and then changes the address. It passes when Akuku prints a new link for each network and not for the VPN, the phone page streams over both links, and the Wi-Fi port serves a certificate for the current address. A dummy link has no radio: joining a real network needs a real computer.
+
 ## Gotchas
 
 - The fake camera sends a green test pattern at a low frame rate (about 10 to 20 fps). Any frame rate above 0 proves the path.

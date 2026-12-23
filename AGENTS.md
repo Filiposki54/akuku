@@ -60,7 +60,7 @@ GitHub Actions builds Linux, macOS and Windows on every PR. If a check fails for
 ## Pull requests
 
 - Fill in `.github/pull_request_template.md` completely, including the final tested SHA and any unverified blind spots.
-- Before you open the PR, get a review from an AI provider other than the one that wrote the change, using `.agents/review-checklist.md`. For pairing, TLS or WebRTC changes, get three reviews from three providers. Put each reviewer's provider and model, score and one-line summary in the PR description.
+- Before you open the PR, get a review from an AI provider other than the one that wrote the change, using `.agents/review-checklist.md`. Do not use GPT Astra (`gpt-*-astra`, any version) as a reviewer; other GPT models are fine. For pairing, TLS or WebRTC changes, get three reviews from three providers. Put each reviewer's provider and model, score and one-line summary in the PR description.
 - Crop proof screenshots to the Akuku window and the phone page. Host them in the PR body. Do not commit them.
 - After a merge that changes `src/phone.html`, wait for that commit's `pages` run to succeed before checking the published page. Hard-reload it on the test phone.
 

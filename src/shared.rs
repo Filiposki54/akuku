@@ -227,6 +227,7 @@ impl ActiveLink {
 }
 
 struct State {
+    wifi: Option<PageLink>,
     iphone: Option<PageLink>,
     active: ActiveLink,
     usb: UsbState,
@@ -258,6 +259,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         State {
+            wifi: None,
             iphone: None,
             active: ActiveLink::default(),
             usb: UsbState::Absent,
@@ -290,7 +292,6 @@ impl Default for State {
 
 pub struct Shared {
     pairing: Mutex<Pairing>,
-    wifi: Option<PageLink>,
     queue: Mutex<Queue>,
     wake: Condvar,
     need_key: AtomicBool,
@@ -308,13 +309,15 @@ impl Shared {
                 token,
                 generation: 0,
             }),
-            wifi,
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
             need_key: AtomicBool::new(false),
             framing: AtomicBool::new(false),
             frame: Mutex::new(None),
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                wifi,
+                ..State::default()
+            }),
             state_dir: OnceLock::new(),
             tag: crate::nametag::Tag::default(),
         }
@@ -348,8 +351,12 @@ impl Shared {
     }
 
     pub fn wifi_url(&self) -> Option<String> {
-        let token = self.pairing().token;
-        self.wifi.as_ref().map(|link| link.url(&token))
+        let link = self.state.lock().unwrap().wifi.clone()?;
+        Some(link.url(&self.pairing().token))
+    }
+
+    pub fn set_wifi_link(&self, link: Option<PageLink>) {
+        self.state.lock().unwrap().wifi = link;
     }
 
     /// The state directory, set once at startup. While it is unset (in tests) nothing is

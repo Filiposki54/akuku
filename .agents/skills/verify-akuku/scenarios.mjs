@@ -537,6 +537,31 @@ await check('contract/mic-warning-keeps-live', async () => {
   const s = await page.state();
   return [s.status === 'Live on your computer' && /microphone/.test(s.sub), `status "${s.status}", note "${s.sub}"`];
 });
+await check('contract/usb-error-stays-readable', async () => {
+  // The reason a USB mode failed was gone within 60 ms: the phone's own camera went live over it.
+  // What Akuku sends next (`direct:`, `usb:0`) and a microphone warning must not wipe it either, and
+  // the warning gets its turn afterwards.
+  const reason = 'USB camera unavailable: The phone was unplugged', mic = 'Allow this page to use the microphone.';
+  await page.computerSays('fast:starting');
+  await page.computerSays('fast:err:The phone was unplugged');
+  await page.computerSays('direct:');
+  const live = await page.until((x) => x.status === 'Live on your computer', 20_000);
+  const from = Date.now();
+  await page.tab.eval(`Status.aside(${JSON.stringify(mic)})`);
+  await page.computerSays('usb:0');
+  const shown = await page.shown('#sub');
+  const after = await page.until((x) => x.sub !== reason, 15_000);
+  const seconds = Math.round((Date.now() - from) / 1000);
+  await page.computerSays('fast:err:The phone was unplugged');
+  const again = await page.state();
+  await page.computerSays('fast:starting');
+  const retried = await page.state();
+  await page.computerSays('fast:off');
+  const back = (await page.until((x) => x.live, 20_000)).live;
+  return [live.sub === reason && shown && seconds >= 8 && after.sub === mic
+    && again.status === 'Live on your computer' && again.sub === reason && retried.sub !== reason && back,
+    `status "${live.status}", note "${live.sub}" for ${seconds} s, then "${after.sub}"; while live: "${again.status}", note "${again.sub}"; a new try clears it: ${retried.sub !== reason}`];
+});
 await check('contract/h264-after-restart', async () => {
   // #4: after one encoder failure the page stayed on JPEG until a reload.
   const again = await page.tab.eval(`(async () => { jpegOnly = true; await startCamera(); return jpegOnly; })()`);
