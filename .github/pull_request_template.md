@@ -14,7 +14,7 @@
 
 ## Verification
 
-<!-- Commands run on the final pushed commit SHA (re-run after any review edits). Include before/after proof for bug fixes, and result.txt / phone.txt lines when verify.sh ran. -->
+<!-- Commands run on the final pushed commit SHA (re-run after any review edits), and result.txt / phone.txt lines when verify.sh ran. -->
 - Final tested SHA: `<sha>`
 - Commands & results:
 

@@ -17,13 +17,15 @@ The maintainer asks for features through an engineering bot. GitHub issues are f
 
 ## Fixing a bug
 
-1. **Reproduce it first**, in the conditions of the report (same device, browser, connection), and record the result. If you cannot, ask for the missing device or details. Do not open a PR with a guessed fix.
+1. **Reproduce it first**, in conditions equivalent to the report (device type, browser, connection), and record the result. A bug that depends on hardware needs suitable real hardware here and in step 3.
 2. **Find the cause and fix it.**
-3. **Repeat the same reproduction on the finished fix.** If the bug needs real hardware, so does this run. Do it before opening the PR, even a draft.
-4. **Get the review when the work is done and proven.** Give the reviewer the original report and the before/after proof. If the review changes the code, repeat step 3.
+3. **Repeat the same reproduction on the finished fix**, then run the checks in [Verify locally](#verify-locally) that apply.
+4. **Get the review when the work is done and proven.** Give the reviewer the original report and the before/after proof. After any review edit, verify the final commit again, including the reproduction.
 5. **Open the PR** with the proof and the merge danger, then follow [Merging](#merging).
 
-If the review found a mistake that a test, lint or CI check could catch next time, propose that check to the maintainer as a separate PR.
+If step 1 or 3 is blocked, ask the maintainer or the reporter for the missing device or details. Until both runs exist, do not open a PR, not even a draft; `SKIP` under `Not verified` is only for other checks. If nobody can help, say what is missing and leave the report open.
+
+Keep a needed regression test in the same PR as the fix. If the review found a mistake that a broader test, lint or CI check could catch next time, propose that check to the maintainer as a separate PR.
 
 ## Merging
 
