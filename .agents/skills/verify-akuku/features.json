@@ -54,7 +54,7 @@
     {"id": "window.live", "what": "The window shows the phone's picture letterboxed with its size and frame rate",
      "checks": ["cargo/src/window.rs::letterboxes_the_picture_into_the_preview", "cargo/src/window.rs::reads_the_resolution_from_the_camera_text", "cargo/src/output.rs::fit_rect_handles_exact_letterbox_pillarbox_and_extreme_aspect"]},
     {"id": "window.failures", "what": "The window shows only the failures it can see (USB camera, no virtual camera)",
-     "checks": ["cargo/src/window.rs::shows_only_the_failures_it_can_see"]},
+     "checks": ["cargo/src/window.rs::shows_only_the_failures_it_can_see", "cargo/src/draw.rs::wraps_long_text"]},
     {"id": "window.windows-theme", "what": "Choose System, Light or Dark in the Windows tray", "checks": ["cargo/src/window/theme.rs::theme_choice_restores_overrides_and_falls_back_to_system"]},
     {"id": "window.theme", "what": "Follow Omarchy or pin a palette in the Linux tray", "checks": ["cargo/src/window/omarchy.rs::follows_changes_and_keeps_a_local_override"]},
     {"id": "window.theme-button", "what": "The theme button in the window header names the theme in use and switches to the next one: System, Light and Dark, or the Omarchy themes", "checks": ["cargo/src/window/theme.rs::theme_button_visits_every_choice_and_comes_back", "cargo/src/window/omarchy.rs::follows_changes_and_keeps_a_local_override"]},
