@@ -1834,8 +1834,8 @@ impl<'a> Stack<'a> {
         let alert = idle.fault.as_ref().map(|fault| {
             let width = Fault::width(scale, area.w);
             // A detail of several lines makes the board a little smaller before it costs the code
-            // its place.
-            let beside = room - (Self::MIN_CODE + Self::GAP) * scale;
+            // its place. The 2 pixels cover the rounding in `fitted`.
+            let beside = room - (Self::MIN_CODE + Self::GAP + 2.0) * scale;
             let small = fault.fitted(scale, width, beside);
             let fitting = if qr.is_some() && small >= scale * 0.8 {
                 small
