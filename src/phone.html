@@ -1038,8 +1038,11 @@ async function syncMic() {
   const sock = ws;
   let s = null;
   try {
+    // This page plays no sound, so it has no echo to cancel, and on Android canceling can nearly mute the voice.
+    // Safari has no noiseSuppression: its noise and gain processing come with echo cancellation, so it stays on there.
+    const echoCancellation = !navigator.mediaDevices.getSupportedConstraints().noiseSuppression;
     s = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, sampleRate: 48000,
-      echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+      echoCancellation, noiseSuppression: true, autoGainControl: true}});
     if (ws !== sock || ws?.readyState !== 1 || !token || !micWanted || micStream || awaitingTrust || DirectSocket.broken || fast === 'on' || fast === 'starting') { s.getTracks().forEach(t => t.stop()); return; }
     micStream = s;
     micCtx = new AudioContext({sampleRate: 48000});
