@@ -176,7 +176,7 @@ fn handle_signals(shared: Arc<shared::Shared>) {
 #[cfg(not(target_os = "linux"))]
 fn handle_signals(_: Arc<shared::Shared>) {}
 
-/// Installer steps for the Windows 11 camera. They are not in --help.
+/// Installer steps for the Windows camera. They are not in --help.
 #[cfg(windows)]
 fn camera_command() -> Option<i32> {
     use akuku_camera::VirtualCamera;

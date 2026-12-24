@@ -54,6 +54,6 @@ Security issues in Akuku's own code and packaging, including:
 - **Exposure of the QR code or pairing token:** treat the QR code like a password. Anyone on the same network who has the pairing code can connect as the camera.
 - **Pre-existing root/Administrator access or physical access** to an unlocked device.
 - **Known early-release limitations:** unsigned Windows binaries triggering SmartScreen warnings, and browser warnings for the self-signed certificate on the offline local HTTPS fallback.
-- **Unsupported platforms and old releases:** Windows 10 (unsupported), macOS (currently untested), and releases older than the latest version.
+- **Unsupported platforms and old releases:** macOS (currently untested), and releases older than the latest version.
 - **Third-party software:** vulnerabilities solely in upstream components (`FFmpeg`, `scrcpy`, `adb`, `v4l2loopback`, browsers, or OS camera stacks) that are not caused by Akuku's integration—please report those upstream.
 - **Automated scanner output** without a concrete, reproducible impact.
