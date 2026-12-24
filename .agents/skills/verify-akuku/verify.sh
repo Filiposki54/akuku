@@ -186,6 +186,8 @@ cleanup() {
 # as setup and must pass. "cargo:<test>" lines edit one Rust file ("<file>: find ==> replace"), run that
 # test in a separate target dir and restore the file. "bin:<file>: find ==> replace" builds a mutated
 # Akuku the same way and runs the listed E2E checks against it, for checks of the computer's own work. Each check must pass unmutated first (baseline),
+# "sh:<checks>" lines edit a copy of site/install.sh ("site/install.sh: find ==> replace") and run
+# packaging/test-install-usb.sh on it.
 # so a red check is the mutation's doing. A mutation that leaves its checks green means a test that
 # cannot fail: fix it or delete it.
 MUTATIONS=$(cat <<'LIST'
@@ -286,6 +288,11 @@ framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; 
 framing-skips-edge ;; cargo:framing_keeps_the_smaller_face_at_the_edge ;; src/framing.rs: self.detect(input, true)? ==> self.detect(input, false)?
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
 framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: out.name_tag(&shared, &decoded, view); ==> if view.is_none() { out.name_tag(&shared, &decoded, view); }
+installer-no-adb ;; sh:usb-pacman usb-apt usb-dnf usb-zypper usb-old-scrcpy ;; site/install.sh: has adb || set -- adb ==> :
+installer-reinstall ;; sh:usb-pacman usb-keep-adb ;; site/install.sh: --needed --noconfirm "$1" ==> --noconfirm "$1"
+installer-replace-adb ;; sh:usb-keep-adb usb-all-there ;; site/install.sh: has adb || set -- adb ==> set -- adb
+installer-hard-fail ;; sh:usb-dnf usb-unavailable usb-no-sudo usb-refused ;; site/install.sh: for tool; do usb_package "$tool" || true; done ==> for tool; do usb_package "$tool"; done
+installer-asks-again ;; sh:usb-refused ;; site/install.sh: interactive sudo -v || { refused=1; return 1; } ==> interactive sudo -v || return 1
 framing-name-tag-whole ;; cargo:framing_view_tells_the_name_tag_where_the_whole_picture_went ;; src/output.rs: (Some(part), place, Self::uncropped(part, place, sw, sh)) ==> (Some(part), place, Placement::whole(place))
 scan-repeats-side ;; cargo:scan_requires_distinct_held_poses ;; src/nametag.rs: value * self.direction >= 0. ==> false
 name-tag-past-crop ;; cargo:sign_follows_the_face_under_an_auto_framing_crop ;; src/nametag.rs: if !(ox..ox + tw).contains(&cx) || !(oy..oy + th).contains(&cy) { ==> if false {
@@ -331,6 +338,24 @@ mutant_bin() {
   (( s == 0 )) || { echo "FAIL: [mutant/$id] the mutated Akuku does not build; see $id-build.log"; return 1; }
 }
 
+# Installer checks under one edit of a copy of site/install.sh. Red counts only when exactly the
+# listed checks fail.
+sh_mutant() {
+  local id=$1 checks=${2#sh:} file=${3%%: *} edit=${3#*: } out=$4 failed expected
+  [[ $file == site/install.sh ]] || { echo "FAIL: [mutant/$id] sh: mutations edit site/install.sh only"; return 1; }
+  "$ROOT/packaging/test-install-usb.sh" > "$out/install-usb-baseline.log" 2>&1 \
+    || { echo "FAIL: [mutant/$id] test-install-usb.sh fails without any mutation (baseline)"; return 1; }
+  cp "$ROOT/$file" "$out/$id.sh"
+  replace_once "$out/$id.sh" "${edit%% ==> *}" "${edit#* ==> }" \
+    || { echo "FAIL: [mutant/$id] $file no longer has: ${edit%% ==> *}"; return 1; }
+  "$ROOT/packaging/test-install-usb.sh" "$out/$id.sh" > "$out/$id.log" 2>&1
+  if grep -q '^FAIL: \[[^]]*\] error: ' "$out/$id.log"; then echo "FAIL: [mutant/$id] test-install-usb.sh errored; see $id.log"; return 1; fi
+  failed=$(sed -n 's/^FAIL: \[\([^]]*\)\] .*/\1/p' "$out/$id.log" | sort -u | paste -sd' ')
+  expected=$(tr ' ' '\n' <<<"$checks" | sort -u | paste -sd' ')
+  if [[ $failed == "$expected" ]]; then echo "PASS: [mutant/$id] went red: $checks"; return 0; fi
+  echo "FAIL: [mutant/$id] expected red: $expected; red: ${failed:-none}"; return 1
+}
+
 # One cargo test under one mutation of its Rust file; the file is restored even on Ctrl-C.
 rust_mutant() {
   local id=$1 test=${2#cargo:} file=${3%%: *} edit=${3#*: } out=$4 s
@@ -369,6 +394,10 @@ mutate() {
   while IFS= read -r line; do
     id=${line%% ;; *}; line=${line#* ;; }; expect=${line%% ;; *}; src=${line#* ;; }
     [[ -n ${AKUKU_VERIFY_MUTATION:-} && ! $id =~ ^($AKUKU_VERIFY_MUTATION)$ ]] && continue
+    if [[ $expect == sh:* ]]; then
+      sh_mutant "$id" "$expect" "$src" "$out" | tee -a "$out/result.txt"; (( PIPESTATUS[0] )) && survived=1
+      continue
+    fi
     if [[ $expect == cargo:* ]]; then
       rust_mutant "$id" "$expect" "$src" "$out" | tee -a "$out/result.txt"; (( PIPESTATUS[0] )) && survived=1
       continue

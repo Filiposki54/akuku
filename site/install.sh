@@ -14,7 +14,8 @@ PAGE=https://filiposki54.github.io/akuku/
 tmp=""
 keepalive=""
 explained=""
-root_reason="to add the webcam driver and open the firewall"
+refused=""
+root_reason="to add the webcam driver and the USB cable tools, and to open the firewall"
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -51,9 +52,9 @@ as_root() {
 
 try_as_root() {
   if [ -z "$keepalive" ]; then
-    has sudo || return 1
+    [ -z "$refused" ] && has sudo || return 1
     say "Akuku needs your password once, $root_reason"
-    interactive sudo -v || return 1
+    interactive sudo -v || { refused=1; return 1; }
     (while sleep 50; do sudo -n -v 2>/dev/null || exit; done) </dev/null >/dev/null 2>&1 &
     keepalive=$!
   fi
@@ -69,6 +70,7 @@ uninstall() {
   say "Akuku is removed."
   note "The virtual camera module stays. To remove it too:"
   note "sudo rm -f /etc/modprobe.d/akuku.conf /etc/modules-load.d/akuku.conf"
+  note "adb and scrcpy stay too; other apps may use them."
   close_firewall
 }
 
@@ -160,6 +162,54 @@ setup_camera() {
   fi
   if ! grep -qs v4l2loopback /etc/modules-load.d/*.conf; then
     echo v4l2loopback | as_root tee /etc/modules-load.d/akuku.conf >/dev/null
+  fi
+}
+
+# The USB cable runs the system's adb, and scrcpy for 60 fps and 4K. A tool that is already there
+# is left alone, so a running adb server keeps its phones. A package the system does not offer is
+# skipped and explained, and never stops the install.
+usb_package() {
+  if has pacman; then
+    [ "$1" = scrcpy ] || set -- android-tools
+    pacman -Si "$1" >/dev/null 2>&1 && interactive try_as_root pacman -S --needed --noconfirm "$1"
+  elif has apt-get; then
+    apt-cache show "$1" >/dev/null 2>&1 &&
+      interactive try_as_root apt-get -o DPkg::Lock::Timeout=300 install -y "$1"
+  elif has dnf; then
+    [ "$1" = scrcpy ] || set -- android-tools
+    [ -n "$(dnf -q repoquery "$1" 2>/dev/null)" ] && interactive try_as_root dnf install -y "$1"
+  elif has zypper; then
+    [ "$1" = scrcpy ] || set -- android-tools
+    zypper -q --non-interactive info "$1" >/dev/null 2>&1 &&
+      interactive try_as_root zypper --non-interactive install "$1"
+  else
+    return 1
+  fi
+}
+
+# Akuku streams the phone camera with scrcpy's camera source, which scrcpy has since 2.2.
+scrcpy_has_camera() {
+  # shellcheck disable=SC2046
+  set -- $(scrcpy --version 2>/dev/null | sed -n '1s/^scrcpy \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+  [ $# -eq 2 ] && { [ "$1" -gt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -ge 2 ]; }; }
+}
+
+install_usb_tools() {
+  set --
+  has adb || set -- adb
+  has scrcpy || set -- "$@" scrcpy
+  [ $# -eq 0 ] && return
+  say "Installing the USB cable tools: $*"
+  for tool; do usb_package "$tool" || true; done
+  if ! has adb; then
+    note "The USB cable needs adb, which could not be installed. Install android-tools"
+    note "(the package is called adb on Debian and Ubuntu), then restart Akuku. Wi-Fi works without it."
+  elif ! has scrcpy; then
+    note "60 fps and 4K over the USB cable need scrcpy 2.2 or newer, which this Linux does not offer."
+    note "The cable works without it, at Wi-Fi quality."
+  elif ! scrcpy_has_camera; then
+    note "60 fps and 4K over the USB cable need scrcpy 2.2 or newer; this Linux offers an older one."
+    note "The cable works without it, at Wi-Fi quality."
   fi
 }
 
@@ -325,6 +375,7 @@ main() {
   if [ -x "$APP/akuku" ]; then say "Updating Akuku"; else say "Installing Akuku"; fi
   download_app
   setup_camera
+  install_usb_tools
   open_firewall
   install_app
   has pactl || note "For the phone microphone install PipeWire (pactl). Video works without it."

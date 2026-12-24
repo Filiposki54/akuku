@@ -4,6 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 IMAGE=$1 TAR=$(realpath "$2")
 [ -f "$TAR.sha256" ] || { echo "missing $TAR.sha256" >&2; exit 2; }
+# The offline check of which USB cable packages install.sh asks each package manager for.
+echo "=== packaging/test-install-usb.sh"
+packaging/test-install-usb.sh
 
 read -r -d '' INSIDE <<'EOF' || true
 set -eu
@@ -60,8 +63,10 @@ lifecycle)
   check "app menu icon is in the hicolor theme" "[ -f $H/.local/share/icons/hicolor/64x64/apps/akuku.png ] && [ -f $H/.local/share/icons/hicolor/scalable/apps/akuku.svg ]"
   check "package manager left consistent" "$clean_pm"
   check "missing webcam driver is explained" "$explained"
+  check "USB cable tools installed (adb, scrcpy)" "command -v adb >/dev/null && command -v scrcpy >/dev/null"
   run tester "$OK"
   check "rerun updates and exits 0" "grep -q 'Updating Akuku' /out.txt && grep -q 'exit=0' /out.txt"
+  check "rerun leaves the USB cable tools alone" "! grep -q 'Installing the USB cable tools' /out.txt"
   check "rerun asks the password at most once" "grep -Eq 'prompts=[01] ' /out.txt"
   check "package manager still consistent" "$clean_pm"
   run tester "sh -s -- --uninstall"
@@ -93,6 +98,19 @@ driver-fails)
   check "package manager left consistent" "$clean_pm"
   check "the user is told the picture shows in the window" "grep -q 'picture shows in the Akuku window' /out.txt"
   ;;
+usb-unavailable)
+  # The package manager offers neither adb nor scrcpy, as openSUSE Leap 15.6 does.
+  for pm in pacman apt-cache; do
+    real=$(command -v $pm) || continue
+    printf '#!/bin/sh\nfor a; do case $a in adb|android-tools|scrcpy) echo "error: target not found: $a" >&2; exit 1 ;; esac; done\nexec %s "$@"\n' "$real" > /usr/local/bin/$pm
+    chmod +x /usr/local/bin/$pm
+  done
+  run tester "$OK"
+  check "install without adb and scrcpy packages still exits 0" "grep -q 'exit=0' /out.txt"
+  check "app installed" "[ -x $H/.local/share/akuku/akuku ]"
+  check "the missing adb is explained" "grep -q 'The USB cable needs adb, which could not be installed' /out.txt"
+  check "no USB cable tools were installed" "! command -v adb >/dev/null && ! command -v scrcpy >/dev/null"
+  ;;
 no-sudo)
   run outsider "$OK"
   check "user without sudo rights gets a plain message" "grep -q 'may not use sudo' /out.txt && grep -q 'exit=1' /out.txt"
@@ -102,7 +120,7 @@ exit $bad
 EOF
 
 status=0
-for scenario in lifecycle driver-fails no-release offline no-sudo; do
+for scenario in lifecycle driver-fails usb-unavailable no-release offline no-sudo; do
   echo "=== $IMAGE: $scenario"
   ${DOCKER:-docker} run --rm -e SCENARIO="$scenario" -e APT_MIRROR="${APT_MIRROR:-}" \
     -v "$PWD/site/install.sh:/dl/install.sh:ro" \
