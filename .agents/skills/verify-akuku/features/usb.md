@@ -7,8 +7,8 @@ With USB debugging on, Akuku forwards the port with `adb` and opens the camera p
 ## Sub-features
 
 - `usb-open`: plugging in the phone opens the page.
-- `usb-60fps`: `#m60` turns on 60 fps.
-- `usb-4k`: `#r2160` turns on 4K.
+- `usb-60fps`: `#m60` turns on 60 fps, always at 1080p.
+- `usb-4k`: `#r2160` turns on 4K, always at 30 fps. It locks `#m60`, which then says "1080p".
 
 ## How to get to it (user POV)
 
