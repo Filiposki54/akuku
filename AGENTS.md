@@ -100,7 +100,7 @@ Only when the maintainer asks for one.
 1. Bump `version` in `Cargo.toml`, run `cargo update -p akuku` (CI builds with `--locked`) and perform the usability check above for feature releases. Open the release PR.
 2. After the maintainer merges it, tag that merge commit: `git tag vX.Y.Z <merge-sha> && git push origin vX.Y.Z`. Never run `gh release create` yourself. CI makes the draft.
 3. Wait for the tag's `release` job to finish and for `gh release view vX.Y.Z` to show the draft.
-4. Run `packaging/test-windows.sh vX.Y.Z`. It installs the release's AkukuSetup.exe in the maintainer's local Windows VM with a fake camera over WebRTC, and exits non-zero unless the result is `RESULT: PASS`. Prepend the verdict, the commit SHA and the time to the draft's notes: read the body, prepend, then `gh release edit vX.Y.Z --notes-file <file>`.
+4. Run `packaging/test-windows.sh vX.Y.Z`. It installs the release's AkukuSetup.exe in the maintainer's local Windows VM with a fake camera over WebRTC, and exits non-zero unless the result is `RESULT: PASS`. Run it once for Windows 11 and once for Windows 10; `AKUKU_VM_HOST` and `AKUKU_VM_SHARE` select the VM. Prepend both verdicts, the commit SHA and the time to the draft's notes: read the body, prepend, then `gh release edit vX.Y.Z --notes-file <file>`.
 5. Summarize the results and remaining risks for the maintainer and ask them to publish the draft.
 
 Versions are `0.MINOR.PATCH`. A new feature bumps MINOR. A fix-only release bumps PATCH.

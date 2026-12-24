@@ -15,6 +15,8 @@ $exe = Join-Path $installDir 'akuku.exe'
 $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Akuku.lnk'
 $uninstKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Akuku'
 Log "windows: $([Environment]::OSVersion.Version)"
+# Windows 10 has no Media Foundation virtual cameras.
+$mf = [Environment]::OSVersion.Version.Build -ge 22000
 Copy-Item (Join-Path $dir 'AkukuSetup.exe') "$work\AkukuSetup.exe"
 $i = Start-Process "$work\AkukuSetup.exe" -ArgumentList '/S' -Wait -PassThru
 $ver = (Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue).DisplayVersion
@@ -44,7 +46,7 @@ foreach ($v in 'CLSID', 'WOW6432Node\CLSID') {
 $camKeys += 'HKLM:\Software\Classes\CLSID\{8363B8FA-F925-41F4-81C5-A4E562760E1E}'
 $mfDll = (Get-ItemProperty 'HKLM:\Software\Classes\CLSID\{8363B8FA-F925-41F4-81C5-A4E562760E1E}\InprocServer32' -ErrorAction SilentlyContinue).'(default)'
 Log "camera: mf_source_dll_exists=$([bool]($mfDll -and (Test-Path $mfDll)))"
-if (-not ($mfDll -and (Test-Path $mfDll))) { $fail.Add('Media Foundation source not registered') }
+if ($mf -and -not ($mfDll -and (Test-Path $mfDll))) { $fail.Add('Media Foundation source not registered') }
 
 $p = Start-Process $exe -PassThru -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
 Start-Sleep 6
@@ -106,7 +108,7 @@ if (Test-Path "$st\rtc-cert.der") {
   $sd = { param($pattern) if ($cam -match "(?m)^${pattern}: \d+x\d+ .*sd=(?<sd>[\d.]+)") { [double]$Matches['sd'] } else { -1 } }
   if ((& $sd 'Akuku') -lt 8) { $fail.Add('the DirectShow Akuku camera shows no picture in a browser') }
   # Windows translates the suffix of the Media Foundation camera: "Akuku (Windows Virtual Camera)" in English.
-  if ((& $sd 'Akuku .+') -lt 8) { $fail.Add('the Media Foundation Akuku camera shows no picture in a browser') }
+  if ($mf -and (& $sd 'Akuku .+') -lt 8) { $fail.Add('the Media Foundation Akuku camera shows no picture in a browser') }
 } else { $fail.Add('no rtc-cert.der in state dir') }
 
 $q = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
