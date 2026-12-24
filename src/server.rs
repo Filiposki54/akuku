@@ -368,7 +368,7 @@ fn start_direct(shared: &Shared, request: &str) {
             if shared.size() == UHD && !l.uhd {
                 shared.set_size(SIZES[1]);
             }
-            cameras::plain(l)
+            cameras::plain(l, shared.size())
         }),
         None => lenses
             .iter()
@@ -393,6 +393,9 @@ fn start_direct(shared: &Shared, request: &str) {
 }
 
 fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
+    if shared.refuse_size(size) {
+        return;
+    }
     let direct = shared.direct().filter(|_| shared.fast_wanted());
     if size == UHD && link == Link::Cable && direct.is_none() {
         shared.set_size(UHD);
@@ -412,7 +415,7 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
                         .is_some_and(|d| d.camera_id == lens.id && !d.high_speed) => {}
             Some(lens) => {
                 shared.set_size(UHD);
-                shared.start_direct(cameras::plain(lens));
+                shared.start_direct(cameras::plain(lens, UHD));
             }
             None if shared.usb_serial().is_none() => {
                 shared.set_fast(Fast::Failed("4K works only over a USB cable".into()))
@@ -561,6 +564,11 @@ impl Session {
     pub fn updates(&mut self) -> Vec<String> {
         let shared = &self.shared;
         let cable = self.link == Link::Cable;
+        let size_busy = shared.take_size_busy();
+        if size_busy {
+            // The page may already show the camera it asked for, so tell it what still runs.
+            (self.fast, self.direct) = (None, None);
+        }
         let mut fast = if cable {
             "fast:off".into()
         } else {
@@ -629,7 +637,7 @@ impl Session {
             out.push(orient.clone());
             self.orient = Some(orient);
         }
-        if shared.take_size_busy() {
+        if size_busy {
             out.push("sizebusy".into());
         }
         if shared.take_key_request() {
@@ -879,6 +887,32 @@ mod tests {
     }
 
     #[test]
+    fn uhd_over_usb_stays_at_30_fps() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        shared.set_lenses(vec![cameras::Lens {
+            id: "0".into(),
+            kind: Kind::Main,
+            label: "Main".into(),
+            fps: 60,
+            high_speed: false,
+            uhd: true,
+            front: false,
+            sensor: 90,
+        }]);
+        let sess = Session::new(shared.clone(), Link::Usb, 0);
+        for (text, size, fps) in [
+            ("res:3840x2160", UHD, 30),
+            ("lens:0", UHD, 30),
+            ("mode:60", SIZES[1], 60),
+            ("res:3840x2160", UHD, 30),
+        ] {
+            sess.text(text);
+            assert_eq!(shared.size(), size, "{text}");
+            assert_eq!(shared.direct().unwrap().fps, fps, "{text}");
+        }
+    }
+
+    #[test]
     fn iphone_cable_offers_4k_and_wifi_does_not() {
         let shared = Arc::new(Shared::new("test".into(), None));
         shared.set_size(SIZES[0]);
@@ -903,6 +937,26 @@ mod tests {
         assert!(!first.contains(&"cable:1".to_string()));
         wifi.text("res:3840x2160");
         assert_eq!(shared.size(), SIZES[0]);
+    }
+
+    #[test]
+    fn a_camera_in_use_keeps_its_quality_and_the_phone_camera_running() {
+        let shared = Arc::new(Shared::new("test".into(), None));
+        shared.set_size(SIZES[0]);
+        let mut phone = Session::new(shared.clone(), Link::Cable, 0);
+        phone.updates();
+        shared.set_camera_in_use(true);
+        phone.text("res:3840x2160");
+        assert_eq!(shared.size(), SIZES[0]);
+        assert!(shared.size_refused());
+        assert_eq!(phone.updates(), ["fast:off", "direct:", "sizebusy"]);
+        phone.text("res:1280x720");
+        assert!(phone.updates().is_empty(), "the same quality is no change");
+
+        shared.set_camera_in_use(false);
+        assert!(!shared.size_refused());
+        phone.text("res:3840x2160");
+        assert_eq!(shared.size(), UHD);
     }
 
     #[test]

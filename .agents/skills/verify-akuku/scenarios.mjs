@@ -562,6 +562,22 @@ await check('contract/usb-error-stays-readable', async () => {
     && again.status === 'Live on your computer' && again.sub === reason && retried.sub !== reason && back,
     `status "${live.status}", note "${live.sub}" for ${seconds} s, then "${after.sub}"; while live: "${again.status}", note "${again.sub}"; a new try clears it: ${retried.sub !== reason}`];
 });
+await check('contract/usb-error-translated', async () => {
+  const says = async (error) => {
+    await page.computerSays('fast:starting');
+    await page.computerSays('fast:err:' + error);
+    await page.until((x) => x.live, 20_000);
+    return await page.shown('#sub') && page.tab.eval(`document.querySelector('#sub').textContent`);
+  };
+  await page.tab.eval(`applyLang('pl')`);
+  const raw = await says('[server] ERROR: Camera error: 4'), known = await says('This phone does not offer 4K'), other = await says('adb: no device');
+  await page.tab.eval(`applyLang('auto')`);
+  await page.computerSays('fast:off');
+  const back = (await page.until((x) => x.live, 20_000)).live;
+  const head = 'Kamera USB niedostępna: ';
+  return [raw === head + 'Kamera w telefonie przestała działać' && known === head + 'Ten telefon nie obsługuje 4K' && other === head + 'adb: no device' && back,
+    `"${raw}", "${known}", "${other}"`];
+});
 await check('contract/camera-comes-back', async () => {
   // Android lists no cameras while its camera service restarts. The page asked once and stayed off.
   await page.tab.eval(`(() => {
@@ -619,6 +635,45 @@ await check('contract/4k-in-60fps-says-30fps', async () => {
   const back = (await page.until((x) => x.live, 20_000)).live;
   return [sixty === '30 fps' && enabled && no4k && thirty === 'USB' && back,
     `4K in 60 fps mode: "${sixty}" (enabled: ${enabled}), phone without 4K keeps "USB": ${no4k}, at 30 fps: "${thirty}", live again: ${back}`];
+});
+await check('contract/4k-locks-30fps', async () => {
+  // In 4K the 60 fps button silently dropped an Android phone to 1080p, and an iPhone cable tried 4K at 60 fps.
+  const rate = async () => ({
+    locked: await prop('#m60', 'disabled'), tag: await prop('#m60 small', 'textContent'),
+    pressed: await page.tab.eval(`$('#m60').getAttribute('aria-pressed') === 'true'`),
+    sub: await page.tab.eval(`$('#sub').dataset.key`), capture: await page.tab.eval('captureFps()'),
+    desktop: await page.tab.eval(`lastControls.split(';').find((c) => c.startsWith('rate'))`)});
+  const locked = (s) => s.locked && !s.pressed && s.tag === '1080p' && s.capture === 30
+    && /4K · 30 fps/.test(s.sub) && s.desktop === 'rate~30 fps';
+  await page.computerSays('controls?');
+  await page.computerSays('usb:1');
+  await page.computerSays('lenses:main|m|1|Main|1');
+  // Akuku up to v0.8.0 says 1 in 4K too, for a lens with its own 60 fps.
+  await page.computerSays('direct:main,1');
+  await page.computerSays('fast:on');
+  await page.computerSays('size:3840x2160');
+  const android = await rate();
+  await page.computerSays('size:1920x1080');
+  const free = !(await prop('#m60', 'disabled')) && (await prop('#m60 small', 'textContent')) === 'USB';
+  await page.computerSays('fast:off');
+  await page.computerSays('direct:');
+  await page.computerSays('usb:0');
+  await page.computerSays('lenses:');
+  await page.computerSays('cable:1');
+  // In one step: the fake camera gives 30 fps, and once it opens the page gives up 60 fps by itself.
+  const [before, says, after] = await page.tab.eval(`(() => {
+    $('#m60').click();
+    const before = captureFps(), says = $('#r2160 small').textContent;
+    ws.onmessage({data: 'size:3840x2160'});
+    return [before, says, captureFps()];
+  })()`);
+  const iphone = {...await rate(), capture: after};
+  await page.computerSays('size:1280x720');
+  await page.computerSays('cable:0');
+  const back = (await page.until((x) => x.live, 20_000)).live;
+  return [locked(android) && free && before === 60 && says === '30 fps' && locked(iphone) && back,
+    `Android 4K: ${JSON.stringify(android)}, 60 fps free again at 1080p: ${free}; `
+    + `cable at ${before} fps, 4K button says "${says}", then 4K: ${JSON.stringify(iphone)}, live again: ${back}`];
 });
 // --- Forget this computer: the phone drops the code and the trust, and only a new scan pairs it again
 await check('forget', async () => {

@@ -391,6 +391,16 @@ micPerm:'Zezwól stronie na mikrofon.|Permite el micrófono a esta página.|マ�
 inUse:'Kamera zajęta · bez zmiany jakości.|Cámara en uso · misma calidad.|カメラ使用中 · 画質を維持。|Camera in use · keeping the current quality.',
 noApply:'Nie można zmienić tego ustawienia.|No se pudo aplicar el ajuste.|設定を適用できませんでした。|Camera could not apply this setting.',
 usbErr:'Kamera USB niedostępna: |Cámara USB no disponible: |USBカメラ利用不可: |USB camera unavailable: ',
+u0:'Inna aplikacja w telefonie używa kamery|Otra app del teléfono está usando la cámara|スマホの別のアプリがカメラを使用中です|Another app on the phone is using the camera',
+u1:'Android zablokował dostęp do kamery|Android bloqueó el acceso a la cámara|Androidがカメラをブロックしました|Android blocked access to the camera',
+u2:'Kamera w telefonie przestała działać|La cámara del teléfono dejó de funcionar|スマホのカメラが停止しました|The camera on the phone stopped working',
+u3:'Telefon zatrzymał tryb 60 fps|El teléfono detuvo el modo 60 fps|スマホが60 fpsを停止しました|The phone stopped the 60 fps mode',
+u4:'Ten tryb działa tylko przez kabel USB|Este modo solo funciona por cable USB|USBケーブル接続でのみ利用できます|This mode works only over a USB cable',
+u5:'Kamery telefonu jeszcze się wczytują, spróbuj za chwilę|Las cámaras se están cargando, inténtalo en un momento|カメラを読み込み中です。少し待って再試行してください|The phone cameras are still loading, try again in a moment',
+u6:'Nie znaleziono kamery, spróbuj za chwilę|Cámara no encontrada, inténtalo en un momento|カメラがありません。少し待って再試行してください|Camera not found, try again in a moment',
+u7:'Ta kamera nie obsługuje 60 fps|Esta cámara no admite 60 fps|このカメラは60 fpsを利用できません|This camera does not support 60 fps',
+u8:'4K działa tylko przez kabel USB|4K solo funciona por cable USB|4KはUSBケーブル接続でのみ利用できます|4K works only over a USB cable',
+u9:'Ten telefon nie obsługuje 4K|Este teléfono no ofrece 4K|このスマホは4Kを利用できません|This phone does not offer 4K',
 camErr:'Błąd kamery: |Error de cámara: |カメラエラー: |Could not turn the camera on: ',
 micErr:'Błąd mikrofonu: |Error de micrófono: |マイクエラー: |Could not turn the microphone on: ',
 };
@@ -408,7 +418,7 @@ const tr=text=>{
   for(const s of Object.values(M)){
     const r=s.split('|'),e=r[3];
     if(text===e||(e.endsWith('.')&&text.startsWith(e)))return r[li]||text;
-    if(e.endsWith(': ')&&text.startsWith(e))return(r[li]||e)+text.slice(e.length);
+    if(e.endsWith(': ')&&text.startsWith(e)){const rest=text.slice(e.length);return(r[li]||e)+(Object.values(M).map(v=>v.split('|')).find(v=>v[3]===rest)?.[li]||rest)};
   }
   if(text.endsWith(' is live'))return fmt('fLive',tr(text.slice(0,-8)));
   if(text.endsWith(' is starting…'))return fmt('fStart',tr(text.slice(0,-13)));
@@ -506,12 +516,15 @@ function updateControls() {
   showProfile();
   const online = ws?.readyState === 1;
   const fastMode = fast === 'on' || fast === 'starting';
-  const fastSixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
+  const fastSixty = fastMode && H !== 2160 && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
   const sixty = fastSixty || (cable && cableSixty && !fastMode);
   $('#m30').setAttribute('aria-pressed', !sixty);
   $('#m60').setAttribute('aria-pressed', sixty);
-  $('#m60').disabled = !online || (!sixty && !cable && !(usbReady && mainLens()?.sixty));
-  $('#m60').title = cable ? '' : !usbReady ? t('usbNote')
+  // 4K is always 30 fps: it locks 60 fps, and the button names the quality that has it.
+  const canSixty = cable || (usbReady && mainLens()?.sixty), lock60 = H === 2160 && !sixty && canSixty;
+  $('#m60').disabled = !online || lock60 || !(sixty || canSixty);
+  $('#m60 small').textContent = lock60 ? '1080p' : 'USB';
+  $('#m60').title = lock60 ? t('tip60') : cable ? '' : !usbReady ? t('usbNote')
     : mainLens()?.sixty ? '' : lenses === BROWSER_LENSES ? t('tipLoad') : fmt('noSup', '60 fps');
   for (const b of [$('#r720'), $('#r1080')]) {
     b.disabled = !online || fastSixty;
@@ -539,8 +552,8 @@ function updateControls() {
   for (const id of ['mic', 'lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online;
   const uhd = lenses.some(l => l.uhd);
   $('#r2160').disabled = !online || (!cable && !(usbReady && uhd));
-  // 4K and the 60 fps mode do not go together: choosing 4K there switches to 30 fps, so the button says so.
-  const thirtyAt4k = fastSixty && !$('#r2160').disabled;
+  // Choosing 4K at 60 fps switches to 30 fps, so the button says so.
+  const thirtyAt4k = sixty && !$('#r2160').disabled;
   $('#r2160 small').textContent = thirtyAt4k ? '30 fps' : 'USB';
   $('#r2160').title = thirtyAt4k ? t('tip4k30') : cable ? '' : !usbReady ? t('usbNote') : uhd ? '' : fmt('noSup', '4K');
   $('.note').hidden = cable;
@@ -1096,10 +1109,12 @@ function onSize(text) {
   if (!w || !h) return;
   const changed = w !== W || h !== H;
   W = w; H = h;
+  const slower = H === 2160 && cableSixty;
+  if (slower) cableSixty = false;
   updateSize();
   const cur = stream?.getVideoTracks()[0]?.getSettings();
   const already = cur && cur.width === W && cur.height === H;
-  if (changed && stream && !already && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
+  if (changed && (slower || stream && !already) && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
 }
 
 // Orientation (rot degrees, flip n/m/v) stays hidden until echoed by the computer.
@@ -1142,7 +1157,8 @@ function onFast(state, error) {
   }
   if (error) {
     // The phone's own camera is live again in a moment, so the reason has to outlast this status.
-    Status.hold(en('usbErr') + error);
+    // Akuku up to 0.8.0 sends scrcpy's own line for this one.
+    Status.hold(en('usbErr') + (/^\[server\] ERROR: Camera error(: \d+)?$/.test(error) ? en('u2') : error));
     if (document.body.dataset.state !== 'ok') status(Status.held, 'warn');
   }
   if (!stream || before === 'on' || before === 'starting') startCamera();

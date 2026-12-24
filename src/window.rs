@@ -1624,28 +1624,19 @@ impl<'a> Code<'a> {
 }
 
 /// A failure the app really sees, in the words of a station announcement: what broke, and the
-/// detail it knows. `label` is the small Japanese label, which only makes sense when the way the
-/// picture travels is what failed.
+/// detail it knows.
 struct Fault {
-    label: Option<&'static str>,
     headline: &'static str,
     detail: String,
 }
 
 impl Fault {
-    /// 別のホーム, "another platform": take the other way in, so the phone sends over Wi-Fi.
-    const OTHER_PLATFORM: &'static str = "別のホーム";
     const PAD: f32 = 20.0;
     const MAX_WIDTH: f32 = 440.0;
     const MARGIN: f32 = 20.0;
 
-    fn new(
-        label: Option<&'static str>,
-        headline: &'static str,
-        detail: impl Into<String>,
-    ) -> Fault {
+    fn new(headline: &'static str, detail: impl Into<String>) -> Fault {
         Fault {
-            label,
             headline,
             detail: detail.into(),
         }
@@ -1672,8 +1663,8 @@ impl Fault {
         fitting
     }
 
-    /// The yellow board `width` pixels wide: the ink "!" in a white disc, the label beside it, the
-    /// headline and then the detail, wrapped so none of it is lost.
+    /// The yellow board `width` pixels wide: the ink "!" in a white disc, the headline and then the
+    /// detail, wrapped so none of it is lost.
     fn board(&self, scale: f32, width: f32) -> Board {
         let s = scale;
         let pad = Self::PAD * s;
@@ -1698,18 +1689,6 @@ impl Fault {
             color: (INK, 1.0),
             text: "!".into(),
         });
-        if let Some(label) = self.label {
-            let size = 12.0 * s;
-            board.ops.push(Op::Text {
-                font: Font::Japanese,
-                size,
-                x: center + radius + 9.0 * s,
-                y: center + size * 0.36,
-                tracking: 0.0,
-                color: (INK, 1.0),
-                text: label.to_string(),
-            });
-        }
         board.y = center + radius + 14.0 * s;
         board.text(
             Font::Bold,
@@ -2174,6 +2153,7 @@ struct Live {
     panel_open: bool,
     tab: CameraTab,
     controls: (u64, String),
+    size_refused: bool,
     framing: bool,
     hover: Option<CameraAction>,
     drag: Option<(&'static str, u16)>,
@@ -2451,7 +2431,14 @@ impl Live {
             })
             .count()
             + usize::from(self.tab == CameraTab::Image);
-        let height = ((panel.bottom() - top) / visible.max(1) as f32).min(60.0 * scale);
+        let mut bottom = panel.bottom();
+        if self.size_refused && self.tab == CameraTab::Stream {
+            let mut why = Board::new(s, w, self.colors.panel_text);
+            why.notice(t.quality_in_use);
+            bottom -= why.height() + 8.0 * s;
+            why.draw(c, x, bottom + 8.0 * s);
+        }
+        let height = ((bottom - top) / visible.max(1) as f32).min(60.0 * scale);
         for &(key, label) in rows {
             let Some(entry) = self
                 .controls
@@ -2890,7 +2877,7 @@ impl Live {
     /// Everything the header and the sidebar show, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{:?} {} {} {} {} {:?} {:?} {} {:?} {:?} {:?}",
+            "{:?} {} {} {} {} {:?} {:?} {} {} {:?} {:?} {:?}",
             self.theme,
             self.panel_open,
             self.ready,
@@ -2898,6 +2885,7 @@ impl Live {
             self.connection,
             self.tab,
             self.controls,
+            self.size_refused,
             self.framing,
             self.hover,
             self.drag,
@@ -3490,6 +3478,7 @@ impl App {
             (_, Link::Cable, true) => t.title_iphone_cable.to_string(),
             _ if self.iphone.is_some() => t.title_iphone_hotspot.into(),
             _ => match s.usb() {
+                UsbState::NoAdb => t.title_no_adb.into(),
                 UsbState::NoDebugging => t.title_no_debugging.into(),
                 UsbState::Unauthorized => t.title_unauthorized.into(),
                 UsbState::Ready => t.title_usb_ready.into(),
@@ -3541,11 +3530,7 @@ impl App {
                     Status::works(t.idle_phone_connected_path(Idle::path(s.link()))),
                     Status::fails(t.idle_usb_unavailable_err(e)),
                 ];
-                idle.fault = Some(Fault::new(
-                    Some(Fault::OTHER_PLATFORM),
-                    t.fault_usb_headline,
-                    e.clone(),
-                ));
+                idle.fault = Some(Fault::new(t.fault_usb_headline, t.usb_error(e)));
                 idle.scan = Some((t.scan_wifi_title, t.scan_wifi_instead_note));
                 idle.chip = Some((t.chip_usb_unavailable, Tone::Alarm));
             }
@@ -3557,6 +3542,11 @@ impl App {
                 idle.title = t.idle_iphone_hotspot.into();
                 idle.note = Some(t.idle_scan_with_iphone.into());
                 idle.scan = Some((t.scan_hotspot_title, t.scan_hotspot_note));
+            }
+            (_, _, UsbState::NoAdb) => {
+                idle.title = t.idle_phone_plugged_in.into();
+                idle.warn = true;
+                idle.note = Some(t.idle_install_adb.into());
             }
             (_, _, UsbState::NoDebugging) => {
                 idle.title = t.idle_phone_plugged_in.into();
@@ -3592,11 +3582,7 @@ impl App {
         // No system camera means the picture only lives in this window. That is a failure the app
         // can see, but a failed USB camera is the more useful thing to say, so it keeps the board.
         if idle.device.is_none() && idle.fault.is_none() {
-            idle.fault = Some(Fault::new(
-                None,
-                t.fault_no_camera,
-                t.fault_no_camera_detail,
-            ));
+            idle.fault = Some(Fault::new(t.fault_no_camera, t.fault_no_camera_detail));
             idle.chip = Some((t.chip_no_camera, Tone::Alarm));
         }
         idle
@@ -3675,6 +3661,7 @@ impl App {
             text: t,
             panel_open: self.panel_open,
             controls: s.controls(),
+            size_refused: s.size_refused(),
             framing: s.framing(),
             tab: self.tab,
             hover: self.camera_hover.clone(),
@@ -4782,6 +4769,7 @@ mod tests {
             ("idle-small", UsbState::Absent, 480, 360),
             ("idle-half", UsbState::Absent, 700, 620),
             ("usb-ready", UsbState::Ready, 960, 540),
+            ("usb-no-adb", UsbState::NoAdb, 960, 540),
             ("usb-no-debugging", UsbState::NoDebugging, 960, 540),
             ("usb-unauthorized", UsbState::Unauthorized, 960, 540),
         ] {
@@ -4984,6 +4972,7 @@ mod tests {
         for usb in [
             UsbState::Absent,
             UsbState::Ready,
+            UsbState::NoAdb,
             UsbState::NoDebugging,
             UsbState::Unauthorized,
         ] {
@@ -5054,13 +5043,11 @@ mod tests {
         shared.set_fast(Fast::Failed("scrcpy: no video".into()));
         let idle = app.idle();
         let fault = idle.fault.as_ref().expect("a failed camera is a failure");
-        assert_eq!(fault.label, Some(Fault::OTHER_PLATFORM));
         assert!(fault.detail.contains("scrcpy: no video"));
         assert_eq!(idle.statuses.len(), 2);
         assert_eq!(idle.statuses[1].mark, Mark::Fails);
 
-        // No system camera: the picture only lives in this window, and that is not about the way
-        // the phone is connected, so the board carries no Japanese label.
+        // No system camera: the picture only lives in this window.
         #[cfg(any(target_os = "linux", windows))]
         {
             shared.set_fast(Fast::Off);
@@ -5068,7 +5055,6 @@ mod tests {
             let idle = app.idle();
             let fault = idle.fault.as_ref().expect("no system camera is a failure");
             assert_eq!(fault.headline, app.text.fault_no_camera);
-            assert_eq!(fault.label, None);
         }
     }
 
