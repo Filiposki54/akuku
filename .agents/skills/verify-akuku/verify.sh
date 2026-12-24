@@ -236,6 +236,7 @@ f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(N
 header-button-missing ;; cargo:live_header_buttons_open_mini_full_screen_and_panel ;; src/window.rs: (CameraAction::Mini, Glyph::Mini), ==> (CameraAction::Fullscreen, Glyph::Mini),
 mods-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: if Self::plain_letter(mods) && c.eq_ignore_ascii_case("f") ==> if c.eq_ignore_ascii_case("f")
 escape-enters ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::Escape) if fullscreen => Some(false), ==> Key::Named(NamedKey::Escape) => Some(!fullscreen),
+quality-ignores-camera-in-use ;; cargo:a_camera_in_use_keeps_its_quality_and_the_phone_camera_running ;; src/shared.rs: let refused = s.camera_in_use && s.size != size; ==> let refused = false;
 no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
 usb-60fps-flag ;; cargo:direct_updates_native_60fps ;; src/server.rs: (d.high_speed || d.fps >= 60) as u8 ==> d.high_speed as u8
 takeover-session ;; cargo:replaced_session_becomes_inactive ;; src/server.rs: !self.shared.is_active(self.id) ==> { let _ = self.id; false }
