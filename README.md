@@ -84,13 +84,19 @@ PCs, or only with accounts that trust each other. See
 ## Linux
 
 The install command ([`site/install.sh`](site/install.sh)) works on Arch, Debian/Ubuntu, Fedora (with
-RPM Fusion) and openSUSE. It installs the `v4l2loopback` webcam module, opens port 8443 in `ufw` or
-`firewalld`, and puts Akuku in `~/.local/share/akuku` with an app menu entry. Running it again updates
-Akuku. To remove it: `curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh -s -- --uninstall`.
+RPM Fusion) and openSUSE. It installs the `v4l2loopback` webcam module, `adb` and `scrcpy` for the USB
+cable, opens port 8443 in `ufw` or `firewalld`, and puts Akuku in `~/.local/share/akuku` with an app
+menu entry. Running it again updates Akuku. To remove it:
+`curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh -s -- --uninstall` (the webcam module,
+`adb` and `scrcpy` stay).
 
 Akuku uses the virtual camera named “Akuku”, or the first `v4l2loopback` camera if there is none with
-that name. The phone microphone needs PipeWire with `pactl`; the USB cable needs `android-tools` and
-`scrcpy`.
+that name. The phone microphone needs PipeWire with `pactl`. The USB cable needs `adb` (the package is
+`android-tools`, or `adb` on Debian and Ubuntu). 60 fps and 4K over the cable also need `scrcpy` 2.2 or
+newer, which Debian, Fedora, openSUSE Leap and Ubuntu before 26.04 do not offer. The installer installs
+what your distribution has, leaves an `adb` you already have alone, and says what is missing. The phone
+needs no extra udev rules: the systemd of Arch and Fedora 42 or newer gives you access to it, and on
+Debian and Ubuntu the `adb` package brings the rules.
 
 ```
 akuku [--size 1920x1080] [--no-window] [--no-usb] [--no-update-check] [--ip ADDRESS] [--device /dev/videoN]

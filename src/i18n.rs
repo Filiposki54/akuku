@@ -223,6 +223,8 @@ pub struct Text {
     pub idle_connect_phone: &'static str,
     idle_phone_connected_path: &'static str,
     idle_usb_unavailable_err: &'static str,
+    /// The USB camera errors Akuku words itself, in the same order in every language.
+    usb_errors: [&'static str; 10],
 
     // Live sidebar & camera controls
     pub camera_button: &'static str,
@@ -252,6 +254,7 @@ pub struct Text {
     pub tag_forget: &'static str,
     pub tag_note: &'static str,
     pub reload_phone_page: &'static str,
+    pub quality_in_use: &'static str,
     pub ctl_lens: &'static str,
     pub ctl_quality: &'static str,
     pub ctl_frame_rate: &'static str,
@@ -380,7 +383,15 @@ impl Text {
     }
 
     pub fn idle_usb_unavailable_err(&self, err: &str) -> String {
-        self.idle_usb_unavailable_err.replace("{err}", err)
+        self.idle_usb_unavailable_err
+            .replace("{err}", self.usb_error(err))
+    }
+
+    /// An error that `fast.rs` or `server.rs` words in English, in this language. Anything else,
+    /// such as adb's own output, stays as it came.
+    pub fn usb_error<'a>(&'a self, err: &'a str) -> &'a str {
+        let known = EN.usb_errors.iter().position(|e| *e == err);
+        known.map_or(err, |i| self.usb_errors[i])
     }
 
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -480,7 +491,7 @@ impl Text {
 
     #[cfg(test)]
     fn all_strings(&self) -> Vec<&'static str> {
-        vec![
+        let mut all = vec![
             self.tray_live_title,
             self.tray_tooltip_desc,
             self.tray_toggle,
@@ -594,6 +605,7 @@ impl Text {
             self.tag_forget,
             self.tag_note,
             self.reload_phone_page,
+            self.quality_in_use,
             self.ctl_lens,
             self.ctl_quality,
             self.ctl_frame_rate,
@@ -661,7 +673,9 @@ impl Text {
             self.title_plug_in_usb,
             self.title_paused_suffix,
             self.title_no_virtual_camera,
-        ]
+        ];
+        all.extend(self.usb_errors);
+        all
     }
 }
 
@@ -756,6 +770,18 @@ pub static EN: Text = Text {
     idle_connect_phone: "Connect your phone",
     idle_phone_connected_path: "Phone connected · {path}",
     idle_usb_unavailable_err: "USB camera unavailable: {err}",
+    usb_errors: [
+        "Another app on the phone is using the camera",
+        "Android blocked access to the camera",
+        "The camera on the phone stopped working",
+        "The phone stopped the 60 fps mode",
+        "This mode works only over a USB cable",
+        "The phone cameras are still loading, try again in a moment",
+        "Camera not found, try again in a moment",
+        "This camera does not support 60 fps",
+        "4K works only over a USB cable",
+        "This phone does not offer 4K",
+    ],
 
     camera_button: "Camera",
     tab_stream: "Stream",
@@ -784,6 +810,7 @@ pub static EN: Text = Text {
     tag_forget: "Forget me",
     tag_note: "Your face stays on this computer.",
     reload_phone_page: "Reload the camera page on your phone.",
+    quality_in_use: "Another app uses the camera. Turn it off there, then change the quality.",
     ctl_lens: "Lens",
     ctl_quality: "Quality",
     ctl_frame_rate: "Frame rate",
@@ -945,6 +972,18 @@ pub static PL: Text = Text {
     idle_connect_phone: "Podłącz telefon",
     idle_phone_connected_path: "Telefon połączony · {path}",
     idle_usb_unavailable_err: "Kamera USB niedostępna: {err}",
+    usb_errors: [
+        "Inna aplikacja w telefonie używa kamery",
+        "Android zablokował dostęp do kamery",
+        "Kamera w telefonie przestała działać",
+        "Telefon zatrzymał tryb 60 fps",
+        "Ten tryb działa tylko przez kabel USB",
+        "Kamery telefonu jeszcze się wczytują, spróbuj za chwilę",
+        "Nie znaleziono kamery, spróbuj za chwilę",
+        "Ta kamera nie obsługuje 60 fps",
+        "4K działa tylko przez kabel USB",
+        "Ten telefon nie obsługuje 4K",
+    ],
 
     camera_button: "Kamera",
     tab_stream: "Strumień",
@@ -973,6 +1012,7 @@ pub static PL: Text = Text {
     tag_forget: "Zapomnij mnie",
     tag_note: "Twoja twarz zostaje na tym komputerze.",
     reload_phone_page: "Odśwież stronę kamery w telefonie.",
+    quality_in_use: "Inny program używa kamery. Wyłącz ją tam, potem zmień jakość.",
     ctl_lens: "Obiektyw",
     ctl_quality: "Jakość",
     ctl_frame_rate: "Klatki/s",
@@ -1134,6 +1174,18 @@ pub static ES: Text = Text {
     idle_connect_phone: "Conecta tu teléfono",
     idle_phone_connected_path: "Teléfono conectado · {path}",
     idle_usb_unavailable_err: "Cámara USB no disponible: {err}",
+    usb_errors: [
+        "Otra app del teléfono está usando la cámara",
+        "Android bloqueó el acceso a la cámara",
+        "La cámara del teléfono dejó de funcionar",
+        "El teléfono detuvo el modo 60 fps",
+        "Este modo solo funciona por cable USB",
+        "Las cámaras se están cargando, inténtalo en un momento",
+        "Cámara no encontrada, inténtalo en un momento",
+        "Esta cámara no admite 60 fps",
+        "4K solo funciona por cable USB",
+        "Este teléfono no ofrece 4K",
+    ],
 
     camera_button: "Cámara",
     tab_stream: "Vídeo",
@@ -1162,6 +1214,7 @@ pub static ES: Text = Text {
     tag_forget: "Olvídame",
     tag_note: "Tu cara se queda en este equipo.",
     reload_phone_page: "Recarga la página de cámara en tu teléfono.",
+    quality_in_use: "Otra aplicación usa la cámara. Apágala allí y luego cambia la calidad.",
     ctl_lens: "Lente",
     ctl_quality: "Calidad",
     ctl_frame_rate: "Cuadros/s",
@@ -1323,6 +1376,18 @@ pub static JA: Text = Text {
     idle_connect_phone: "スマホを接続",
     idle_phone_connected_path: "スマホ接続済み · {path}",
     idle_usb_unavailable_err: "USBカメラを利用できません: {err}",
+    usb_errors: [
+        "スマホの別のアプリがカメラを使用中です",
+        "Androidがカメラをブロックしました",
+        "スマホのカメラが停止しました",
+        "スマホが60 fpsを停止しました",
+        "USBケーブル接続でのみ利用できます",
+        "カメラを読み込み中です。少し待って再試行してください",
+        "カメラがありません。少し待って再試行してください",
+        "このカメラは60 fpsを利用できません",
+        "4KはUSBケーブル接続でのみ利用できます",
+        "このスマホは4Kを利用できません",
+    ],
 
     camera_button: "カメラ",
     tab_stream: "配信",
@@ -1351,6 +1416,7 @@ pub static JA: Text = Text {
     tag_forget: "リセット",
     tag_note: "データはこのパソコンだけで使います。",
     reload_phone_page: "スマホのカメラページを再読み込みしてください。",
+    quality_in_use: "カメラは別のアプリで使用中です。そこでオフにして、画質を再設定してください。",
     ctl_lens: "レンズ",
     ctl_quality: "画質",
     ctl_frame_rate: "FPS",
@@ -1444,6 +1510,33 @@ mod tests {
         assert_eq!(Lang::from_tag("ja_JP.UTF-8"), Some(Lang::Ja));
         assert_eq!(Lang::from_tag("jp"), Some(Lang::Ja));
         assert_eq!(Lang::from_tag("C"), None);
+    }
+
+    #[test]
+    fn usb_errors_are_translated_in_the_window_and_on_the_phone() {
+        let sources = [include_str!("fast.rs"), include_str!("server.rs")].concat();
+        let explain = sources.split("fn explain").nth(1).unwrap();
+        let explained = explain.split("\n}").next().unwrap().split("\".into()");
+        let explained = explained.filter_map(|s| s.rsplit_once('"').map(|(_, error)| error));
+        let worded = sources
+            .split("Failed(")
+            .skip(1)
+            .filter_map(|s| s.trim_start().strip_prefix('"')?.split('"').next())
+            .chain(explained.filter(|e| !e.trim().is_empty() && !e.contains('\n')));
+        for error in worded.chain(EN.usb_errors) {
+            assert!(sources.contains(error), "{error} is never sent");
+            assert!(
+                include_str!("phone.html").contains(&format!("|{error}'")),
+                "the phone page does not translate {error}"
+            );
+            for lang in [Lang::Pl, Lang::Es, Lang::Ja] {
+                assert_ne!(lang.text().usb_error(error), error, "{lang:?}");
+            }
+        }
+        assert_eq!(
+            Lang::Pl.text().usb_error("adb: no device"),
+            "adb: no device"
+        );
     }
 
     #[test]
