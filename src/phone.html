@@ -516,12 +516,15 @@ function updateControls() {
   showProfile();
   const online = ws?.readyState === 1;
   const fastMode = fast === 'on' || fast === 'starting';
-  const fastSixty = fastMode && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
+  const fastSixty = fastMode && H !== 2160 && direct?.highSpeed !== false && (!direct || direct.id === mainLens()?.id);
   const sixty = fastSixty || (cable && cableSixty && !fastMode);
   $('#m30').setAttribute('aria-pressed', !sixty);
   $('#m60').setAttribute('aria-pressed', sixty);
-  $('#m60').disabled = !online || (!sixty && !cable && !(usbReady && mainLens()?.sixty));
-  $('#m60').title = cable ? '' : !usbReady ? t('usbNote')
+  // 4K is always 30 fps: it locks 60 fps, and the button names the quality that has it.
+  const canSixty = cable || (usbReady && mainLens()?.sixty), lock60 = H === 2160 && !sixty && canSixty;
+  $('#m60').disabled = !online || lock60 || !(sixty || canSixty);
+  $('#m60 small').textContent = lock60 ? '1080p' : 'USB';
+  $('#m60').title = lock60 ? t('tip60') : cable ? '' : !usbReady ? t('usbNote')
     : mainLens()?.sixty ? '' : lenses === BROWSER_LENSES ? t('tipLoad') : fmt('noSup', '60 fps');
   for (const b of [$('#r720'), $('#r1080')]) {
     b.disabled = !online || fastSixty;
@@ -549,8 +552,8 @@ function updateControls() {
   for (const id of ['mic', 'lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online;
   const uhd = lenses.some(l => l.uhd);
   $('#r2160').disabled = !online || (!cable && !(usbReady && uhd));
-  // 4K and the 60 fps mode do not go together: choosing 4K there switches to 30 fps, so the button says so.
-  const thirtyAt4k = fastSixty && !$('#r2160').disabled;
+  // Choosing 4K at 60 fps switches to 30 fps, so the button says so.
+  const thirtyAt4k = sixty && !$('#r2160').disabled;
   $('#r2160 small').textContent = thirtyAt4k ? '30 fps' : 'USB';
   $('#r2160').title = thirtyAt4k ? t('tip4k30') : cable ? '' : !usbReady ? t('usbNote') : uhd ? '' : fmt('noSup', '4K');
   $('.note').hidden = cable;
@@ -1106,10 +1109,12 @@ function onSize(text) {
   if (!w || !h) return;
   const changed = w !== W || h !== H;
   W = w; H = h;
+  const slower = H === 2160 && cableSixty;
+  if (slower) cableSixty = false;
   updateSize();
   const cur = stream?.getVideoTracks()[0]?.getSettings();
   const already = cur && cur.width === W && cur.height === H;
-  if (changed && stream && !already && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
+  if (changed && (slower || stream && !already) && fast !== 'on' && fast !== 'starting' && (H !== 2160 || cable)) startCamera();
 }
 
 // Orientation (rot degrees, flip n/m/v) stays hidden until echoed by the computer.

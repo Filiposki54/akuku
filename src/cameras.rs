@@ -78,11 +78,17 @@ pub fn sixty(lens: &Lens) -> Option<Direct> {
     })
 }
 
-pub fn plain(lens: &Lens) -> Direct {
+/// The lens at its own rate, but 4K is always 30 fps.
+pub fn plain(lens: &Lens, size: (u32, u32)) -> Direct {
+    let cap = if size == crate::setup::UHD {
+        30
+    } else {
+        MAX_FPS
+    };
     Direct {
         camera_id: lens.id.clone(),
         label: lens.label.clone(),
-        fps: lens.fps,
+        fps: lens.fps.min(cap),
         high_speed: false,
         front: lens.front,
         sensor: lens.sensor,
