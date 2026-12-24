@@ -284,19 +284,6 @@ pub fn ellipsize(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> St
     "…".to_string()
 }
 
-fn is_cjk(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x3000..=0x303F
-            | 0x3040..=0x309F
-            | 0x30A0..=0x30FF
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xF900..=0xFAFF
-            | 0xFF00..=0xFFEF
-    )
-}
-
 pub fn wrap(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -317,17 +304,14 @@ pub fn wrap(font: &FontRef<'static>, size: f32, text: &str, max: f32) -> Vec<Str
         if !line.is_empty() {
             lines.push(std::mem::take(&mut line));
         }
-        if word.chars().any(is_cjk) {
-            for ch in word.chars() {
-                let mut next = line.clone();
-                next.push(ch);
-                if !line.is_empty() && measure(font, size, &next) > max {
-                    lines.push(std::mem::take(&mut line));
-                }
-                line.push(ch);
+        // A word wider than the line, such as a path, or Japanese, which has no spaces.
+        for ch in word.chars() {
+            let mut next = line.clone();
+            next.push(ch);
+            if !line.is_empty() && measure(font, size, &next) > max {
+                lines.push(std::mem::take(&mut line));
             }
-        } else {
-            line = word.to_string();
+            line.push(ch);
         }
     }
     if !line.is_empty() {
@@ -350,11 +334,11 @@ mod tests {
             150.0,
         );
         assert!(lines.len() > 1);
-        assert!(
-            lines
-                .iter()
-                .all(|l| measure(f, 16.0, l) <= 150.0 || !l.contains(' '))
-        );
+        assert!(lines.iter().all(|l| measure(f, 16.0, l) <= 150.0));
+        let path = "scrcpy: /usr/local/share/scrcpy/scrcpy-server-is-missing";
+        let lines = wrap(f, 16.0, path, 150.0);
+        assert!(lines.iter().all(|l| measure(f, 16.0, l) <= 150.0));
+        assert_eq!(lines.concat(), path.replace(' ', ""));
         let short = ellipsize(
             f,
             16.0,
