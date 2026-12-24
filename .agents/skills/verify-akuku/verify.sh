@@ -292,6 +292,7 @@ framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; 
 framing-skips-edge ;; cargo:framing_keeps_the_smaller_face_at_the_edge ;; src/framing.rs: self.detect(input, true)? ==> self.detect(input, false)?
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
 framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: out.name_tag(&shared, &decoded, view); ==> if view.is_none() { out.name_tag(&shared, &decoded, view); }
+adb-never-looked-for-again ;; cargo:looks_for_adb_again_while_an_android_phone_is_plugged_in ;; src/adb.rs: if (!self.looked || phone) && runs() { ==> if !self.looked && runs() {
 installer-no-adb ;; sh:usb-pacman usb-apt usb-dnf usb-zypper usb-old-scrcpy ;; site/install.sh: has adb || set -- adb ==> :
 installer-reinstall ;; sh:usb-pacman usb-keep-adb ;; site/install.sh: --needed --noconfirm "$1" ==> --noconfirm "$1"
 installer-replace-adb ;; sh:usb-keep-adb usb-all-there ;; site/install.sh: has adb || set -- adb ==> set -- adb

@@ -3478,6 +3478,7 @@ impl App {
             (_, Link::Cable, true) => t.title_iphone_cable.to_string(),
             _ if self.iphone.is_some() => t.title_iphone_hotspot.into(),
             _ => match s.usb() {
+                UsbState::NoAdb => t.title_no_adb.into(),
                 UsbState::NoDebugging => t.title_no_debugging.into(),
                 UsbState::Unauthorized => t.title_unauthorized.into(),
                 UsbState::Ready => t.title_usb_ready.into(),
@@ -3541,6 +3542,11 @@ impl App {
                 idle.title = t.idle_iphone_hotspot.into();
                 idle.note = Some(t.idle_scan_with_iphone.into());
                 idle.scan = Some((t.scan_hotspot_title, t.scan_hotspot_note));
+            }
+            (_, _, UsbState::NoAdb) => {
+                idle.title = t.idle_phone_plugged_in.into();
+                idle.warn = true;
+                idle.note = Some(t.idle_install_adb.into());
             }
             (_, _, UsbState::NoDebugging) => {
                 idle.title = t.idle_phone_plugged_in.into();
@@ -4763,6 +4769,7 @@ mod tests {
             ("idle-small", UsbState::Absent, 480, 360),
             ("idle-half", UsbState::Absent, 700, 620),
             ("usb-ready", UsbState::Ready, 960, 540),
+            ("usb-no-adb", UsbState::NoAdb, 960, 540),
             ("usb-no-debugging", UsbState::NoDebugging, 960, 540),
             ("usb-unauthorized", UsbState::Unauthorized, 960, 540),
         ] {
@@ -4965,6 +4972,7 @@ mod tests {
         for usb in [
             UsbState::Absent,
             UsbState::Ready,
+            UsbState::NoAdb,
             UsbState::NoDebugging,
             UsbState::Unauthorized,
         ] {

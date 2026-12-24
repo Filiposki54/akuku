@@ -19,6 +19,8 @@ pub enum Link {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UsbState {
     Absent,
+    /// An Android phone is on USB, but this computer has no adb.
+    NoAdb,
     NoDebugging,
     Unauthorized,
     Ready,
