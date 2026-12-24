@@ -391,6 +391,16 @@ micPerm:'Zezwól stronie na mikrofon.|Permite el micrófono a esta página.|マ�
 inUse:'Kamera zajęta · bez zmiany jakości.|Cámara en uso · misma calidad.|カメラ使用中 · 画質を維持。|Camera in use · keeping the current quality.',
 noApply:'Nie można zmienić tego ustawienia.|No se pudo aplicar el ajuste.|設定を適用できませんでした。|Camera could not apply this setting.',
 usbErr:'Kamera USB niedostępna: |Cámara USB no disponible: |USBカメラ利用不可: |USB camera unavailable: ',
+u0:'Inna aplikacja w telefonie używa kamery|Otra app del teléfono está usando la cámara|スマホの別のアプリがカメラを使用中です|Another app on the phone is using the camera',
+u1:'Android zablokował dostęp do kamery|Android bloqueó el acceso a la cámara|Androidがカメラをブロックしました|Android blocked access to the camera',
+u2:'Kamera w telefonie przestała działać|La cámara del teléfono dejó de funcionar|スマホのカメラが停止しました|The camera on the phone stopped working',
+u3:'Telefon zatrzymał tryb 60 fps|El teléfono detuvo el modo 60 fps|スマホが60 fpsを停止しました|The phone stopped the 60 fps mode',
+u4:'Ten tryb działa tylko przez kabel USB|Este modo solo funciona por cable USB|USBケーブル接続でのみ利用できます|This mode works only over a USB cable',
+u5:'Kamery telefonu jeszcze się wczytują, spróbuj za chwilę|Las cámaras se están cargando, inténtalo en un momento|カメラを読み込み中です。少し待って再試行してください|The phone cameras are still loading, try again in a moment',
+u6:'Nie znaleziono kamery, spróbuj za chwilę|Cámara no encontrada, inténtalo en un momento|カメラがありません。少し待って再試行してください|Camera not found, try again in a moment',
+u7:'Ta kamera nie obsługuje 60 fps|Esta cámara no admite 60 fps|このカメラは60 fpsを利用できません|This camera does not support 60 fps',
+u8:'4K działa tylko przez kabel USB|4K solo funciona por cable USB|4KはUSBケーブル接続でのみ利用できます|4K works only over a USB cable',
+u9:'Ten telefon nie obsługuje 4K|Este teléfono no ofrece 4K|このスマホは4Kを利用できません|This phone does not offer 4K',
 camErr:'Błąd kamery: |Error de cámara: |カメラエラー: |Could not turn the camera on: ',
 micErr:'Błąd mikrofonu: |Error de micrófono: |マイクエラー: |Could not turn the microphone on: ',
 };
@@ -408,7 +418,7 @@ const tr=text=>{
   for(const s of Object.values(M)){
     const r=s.split('|'),e=r[3];
     if(text===e||(e.endsWith('.')&&text.startsWith(e)))return r[li]||text;
-    if(e.endsWith(': ')&&text.startsWith(e))return(r[li]||e)+text.slice(e.length);
+    if(e.endsWith(': ')&&text.startsWith(e)){const rest=text.slice(e.length);return(r[li]||e)+(Object.values(M).map(v=>v.split('|')).find(v=>v[3]===rest)?.[li]||rest)};
   }
   if(text.endsWith(' is live'))return fmt('fLive',tr(text.slice(0,-8)));
   if(text.endsWith(' is starting…'))return fmt('fStart',tr(text.slice(0,-13)));
@@ -782,9 +792,9 @@ function stopCamera() {
   cameraTools(null);
 }
 
-async function startCamera() {
+async function startCamera(_, tries = 0) {
   if (!token || awaitingTrust || DirectSocket.broken || ws?.readyState !== 1) return;
-  $('#start').hidden = true;
+  if (!tries) $('#start').hidden = true;
   if (!navigator.mediaDevices?.getUserMedia) {
     status(en('secure'), 'warn');
     return;
@@ -800,7 +810,7 @@ async function startCamera() {
   try {
     for (const v of attempts) {
       try { s = await navigator.mediaDevices.getUserMedia({audio: false, video: v}); break; }
-      catch (e) { if (e.name === 'NotAllowedError' || e.name === 'NotReadableError' || v === attempts.at(-1)) throw e; }
+      catch (e) { if (gen !== generation || e.name === 'NotAllowedError' || e.name === 'NotReadableError' || v === attempts.at(-1)) throw e; }
     }
   } catch (e) {
     if (gen !== generation) return;
@@ -810,10 +820,13 @@ async function startCamera() {
     };
     status(hints[e.name] || en('camErr') + e.message, 'warn');
     $('#start').hidden = false;
+    // Android lists no cameras for a few seconds while its camera service restarts.
+    if (e.name === 'NotFoundError' && tries < 10) setTimeout(() => { if (gen === generation) startCamera(_, tries + 1); }, 1000);
     return;
   }
   if (gen !== generation) { s.getTracks().forEach(t => t.stop()); return; }
   stream = s;
+  $('#start').hidden = true;
   const [track] = s.getVideoTracks();
   const settings = track.getSettings();
   const actual = settings.facingMode;
@@ -1137,13 +1150,15 @@ function onFast(state, error) {
   if (state === 'on' || state === 'starting') {
     Status.hold('');
     stopCamera();
+    $('#start').hidden = true;
     const what = $('#fastTitle').dataset.key || 'USB camera';
     status(state === 'on' ? what + ' is live' : what + ' is starting…', state === 'on' ? 'ok' : '');
     return;
   }
   if (error) {
     // The phone's own camera is live again in a moment, so the reason has to outlast this status.
-    Status.hold(en('usbErr') + error);
+    // Akuku up to 0.8.0 sends scrcpy's own line for this one.
+    Status.hold(en('usbErr') + (/^\[server\] ERROR: Camera error(: \d+)?$/.test(error) ? en('u2') : error));
     if (document.body.dataset.state !== 'ok') status(Status.held, 'warn');
   }
   if (!stream || before === 'on' || before === 'starting') startCamera();
