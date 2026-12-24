@@ -562,6 +562,22 @@ await check('contract/usb-error-stays-readable', async () => {
     && again.status === 'Live on your computer' && again.sub === reason && retried.sub !== reason && back,
     `status "${live.status}", note "${live.sub}" for ${seconds} s, then "${after.sub}"; while live: "${again.status}", note "${again.sub}"; a new try clears it: ${retried.sub !== reason}`];
 });
+await check('contract/usb-error-translated', async () => {
+  const says = async (error) => {
+    await page.computerSays('fast:starting');
+    await page.computerSays('fast:err:' + error);
+    await page.until((x) => x.live, 20_000);
+    return await page.shown('#sub') && page.tab.eval(`document.querySelector('#sub').textContent`);
+  };
+  await page.tab.eval(`applyLang('pl')`);
+  const raw = await says('[server] ERROR: Camera error: 4'), known = await says('This phone does not offer 4K'), other = await says('adb: no device');
+  await page.tab.eval(`applyLang('auto')`);
+  await page.computerSays('fast:off');
+  const back = (await page.until((x) => x.live, 20_000)).live;
+  const head = 'Kamera USB niedostępna: ';
+  return [raw === head + 'Kamera w telefonie przestała działać' && known === head + 'Ten telefon nie obsługuje 4K' && other === head + 'adb: no device' && back,
+    `"${raw}", "${known}", "${other}"`];
+});
 await check('contract/camera-comes-back', async () => {
   // Android lists no cameras while its camera service restarts. The page asked once and stayed off.
   await page.tab.eval(`(() => {
