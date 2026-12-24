@@ -578,6 +578,39 @@ await check('contract/usb-error-translated', async () => {
   return [raw === head + 'Kamera w telefonie przestała działać' && known === head + 'Ten telefon nie obsługuje 4K' && other === head + 'adb: no device' && back,
     `"${raw}", "${known}", "${other}"`];
 });
+await check('contract/camera-comes-back', async () => {
+  // Android lists no cameras while its camera service restarts. The page asked once and stayed off.
+  await page.tab.eval(`(() => {
+    const media = navigator.mediaDevices, open = media.getUserMedia.bind(media);
+    const fake = window.noCamera = {asked: 0, hold: false};
+    media.getUserMedia = () => new Promise((_, reject) => {
+      fake.asked++;
+      fake.refuse = () => reject(new DOMException('Requested device not found', 'NotFoundError'));
+      if (!fake.hold) fake.refuse();
+    });
+    fake.end = () => { media.getUserMedia = open; };
+  })()`);
+  const asked = () => page.tab.eval('noCamera.asked');
+  await page.computerSays('fast:starting');
+  await page.computerSays('fast:err:The phone was unplugged');
+  const off = await page.until((x) => /Requested device not found/.test(x.status), 5_000);
+  const offered = await page.shown('#start');
+  // The USB camera starting while a retry waits for its answer ends the retries and takes the button away.
+  const before = await page.tab.eval('noCamera.hold = true, noCamera.asked');
+  for (const end = Date.now() + 5_000; await asked() === before && Date.now() < end;) await page.state();
+  const pending = await asked();
+  await page.computerSays('fast:starting');
+  const hidden = !await page.shown('#start');
+  await page.tab.eval('noCamera.refuse()');
+  await page.tab.eval('new Promise((r) => setTimeout(r, 1500))'); // sleep-ok: proves no retry comes, one would after 1000 ms
+  const quiet = pending === before + 1 && await asked() === pending;
+  await page.tab.eval('noCamera.hold = false');
+  await page.computerSays('fast:err:The phone was unplugged');
+  await page.until((x) => /Requested device not found/.test(x.status), 5_000);
+  await page.tab.eval('noCamera.end()');
+  const back = await page.until((x) => x.live, 15_000);
+  return [/not found/.test(off.status) && offered && hidden && quiet && back.live, `"${off.status}", button shown: ${offered}; USB starting: button gone ${hidden}, no more requests ${quiet}; then "${back.status}" without a tap`];
+});
 await check('contract/h264-after-restart', async () => {
   // #4: after one encoder failure the page stayed on JPEG until a reload.
   const again = await page.tab.eval(`(async () => { jpegOnly = true; await startCamera(); return jpegOnly; })()`);
