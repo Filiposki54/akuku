@@ -1673,7 +1673,7 @@ impl Fault {
     }
 
     /// The yellow board `width` pixels wide: the ink "!" in a white disc, the label beside it, the
-    /// headline and then the detail, ellipsized to the one line there is room for.
+    /// headline and then the detail, wrapped so none of it is lost.
     fn board(&self, scale: f32, width: f32) -> Board {
         let s = scale;
         let pad = Self::PAD * s;
@@ -1720,18 +1720,15 @@ impl Fault {
             self.headline,
         );
         board.gap(6.0 * s);
-        let size = 13.0 * s;
-        let detail = draw::ellipsize(Font::Regular.get(), size, &self.detail, width - 2.0 * pad);
-        board.ops.push(Op::Text {
-            font: Font::Regular,
-            size,
-            x: pad,
-            y: board.y + size,
-            tracking: 0.0,
-            color: (GRAPHITE, 1.0),
-            text: detail,
-        });
-        board.y += (size * 1.35).round() + pad;
+        board.text(
+            Font::Regular,
+            13.0 * s,
+            (GRAPHITE, 1.0),
+            Align::Left,
+            pad,
+            &self.detail,
+        );
+        board.gap(pad);
         board.ops.insert(
             0,
             Op::Rect {
@@ -1836,7 +1833,16 @@ impl<'a> Stack<'a> {
     fn preview(idle: &Idle, qr: Option<&'a Qr>, scale: f32, area: &Rect, room: f32) -> Stack<'a> {
         let alert = idle.fault.as_ref().map(|fault| {
             let width = Fault::width(scale, area.w);
-            Alert::new(fault, fault.fitted(scale, width, room), width)
+            // A detail of several lines makes the board a little smaller before it costs the code
+            // its place. The 2 pixels cover the rounding in `fitted`.
+            let beside = room - (Self::MIN_CODE + Self::GAP + 2.0) * scale;
+            let small = fault.fitted(scale, width, beside);
+            let fitting = if qr.is_some() && small >= scale * 0.8 {
+                small
+            } else {
+                fault.fitted(scale, width, room)
+            };
+            Alert::new(fault, fitting, width)
         });
         // The code is what the person acts on, so it keeps its place and the board sits above it;
         // when the board has eaten the room, a code too small to scan is worse than none.
@@ -1845,7 +1851,7 @@ impl<'a> Stack<'a> {
                 .as_ref()
                 .map_or(0.0, |alert| alert.height() + Self::GAP * scale);
         let code = qr
-            .filter(|_| left >= 200.0 * scale)
+            .filter(|_| left >= Self::MIN_CODE * scale)
             .map(|qr| Code::fitted(qr, scale, area.w, left, idle.scan, idle.colors.preview_text));
         Stack {
             scale,
@@ -1892,6 +1898,8 @@ impl<'a> Stack<'a> {
     }
 
     const GAP: f32 = 22.0;
+    /// The smallest code, with its captions, that a phone still scans.
+    const MIN_CODE: f32 = 200.0;
 
     fn gap(&self) -> f32 {
         Self::GAP * self.scale

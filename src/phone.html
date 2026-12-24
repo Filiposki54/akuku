@@ -779,9 +779,9 @@ function stopCamera() {
   cameraTools(null);
 }
 
-async function startCamera() {
+async function startCamera(_, tries = 0) {
   if (!token || awaitingTrust || DirectSocket.broken || ws?.readyState !== 1) return;
-  $('#start').hidden = true;
+  if (!tries) $('#start').hidden = true;
   if (!navigator.mediaDevices?.getUserMedia) {
     status(en('secure'), 'warn');
     return;
@@ -797,7 +797,7 @@ async function startCamera() {
   try {
     for (const v of attempts) {
       try { s = await navigator.mediaDevices.getUserMedia({audio: false, video: v}); break; }
-      catch (e) { if (e.name === 'NotAllowedError' || e.name === 'NotReadableError' || v === attempts.at(-1)) throw e; }
+      catch (e) { if (gen !== generation || e.name === 'NotAllowedError' || e.name === 'NotReadableError' || v === attempts.at(-1)) throw e; }
     }
   } catch (e) {
     if (gen !== generation) return;
@@ -807,10 +807,13 @@ async function startCamera() {
     };
     status(hints[e.name] || en('camErr') + e.message, 'warn');
     $('#start').hidden = false;
+    // Android lists no cameras for a few seconds while its camera service restarts.
+    if (e.name === 'NotFoundError' && tries < 10) setTimeout(() => { if (gen === generation) startCamera(_, tries + 1); }, 1000);
     return;
   }
   if (gen !== generation) { s.getTracks().forEach(t => t.stop()); return; }
   stream = s;
+  $('#start').hidden = true;
   const [track] = s.getVideoTracks();
   const settings = track.getSettings();
   const actual = settings.facingMode;
@@ -1132,6 +1135,7 @@ function onFast(state, error) {
   if (state === 'on' || state === 'starting') {
     Status.hold('');
     stopCamera();
+    $('#start').hidden = true;
     const what = $('#fastTitle').dataset.key || 'USB camera';
     status(state === 'on' ? what + ' is live' : what + ' is starting…', state === 'on' ? 'ok' : '');
     return;
