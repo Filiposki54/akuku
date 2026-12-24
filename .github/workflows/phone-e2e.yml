@@ -39,26 +39,27 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cache/akuku-build
-            target
-          key: phone-e2e-${{ hashFiles('Cargo.lock', 'packaging/linux.sh') }}
-          restore-keys: phone-e2e-
       - name: static checks (features list, phone page, scripts)
         run: |
           node .agents/skills/verify-akuku/features.mjs
           node .agents/skills/verify-akuku/lint-phone.mjs src/phone.html
           shellcheck --severity=warning .agents/skills/verify-akuku/*.sh scripts/*.sh packaging/*.sh
-      - name: build Akuku from this commit
-        run: |
+      - run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 libclang-dev
-          export LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' | sort -V | tail -1)")
+          echo "LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' | sort -V | tail -1)")" >> "$GITHUB_ENV"
+      - id: cargo
+        uses: ./.github/actions/cargo-cache/restore
+        with:
+          name: phone-e2e
+      - name: build Akuku from this commit
+        run: |
           PROFILE=release packaging/linux.sh dist
           mkdir -p "$RUNNER_TEMP/this-commit" && tar -xzf dist/akuku-linux-x64.tar.gz -C "$RUNNER_TEMP/this-commit"
+      - uses: ./.github/actions/cargo-cache/save
+        with:
+          key: ${{ steps.cargo.outputs.key }}
+          cache-hit: ${{ steps.cargo.outputs.cache-hit }}
       - name: download the latest released Akuku
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,46 @@
+name: Restore Cargo dependencies
+description: Restore the compiled dependencies that main saved. Run it after checkout and after the job's packages are installed.
+inputs:
+  name:
+    description: The job's own cache name. Jobs differ in profile, target or system, so they do not share one.
+    required: true
+outputs:
+  key:
+    description: Key for the save action.
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: "'true' when main has a cache for this exact key."
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # Releases (v* tags) skip this action and compile everything from source.
+    # Everything outside Cargo.lock that a compiled dependency is built from. Cargo sees a new rustc by
+    # itself, but not a new system FFmpeg or libclang: ffmpeg-sys-next would keep its old bindings.
+    # The packages pin their FFmpeg in packaging/*.sh, so those are in the key too.
+    - id: key
+      if: github.ref_type != 'tag'
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        FILES: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'camera/Cargo.toml', 'packaging/linux.sh', 'packaging/windows.sh') }}
+      run: |
+        set -euo pipefail
+        [ -n "$FILES" ] || { echo "no Cargo.lock: run this after checkout" >&2; exit 1; }
+        rustc=$(rustc -vV)
+        if command -v pacman > /dev/null; then system=$(pacman -Q rust clang ffmpeg gcc glibc)
+        elif command -v dpkg-query > /dev/null; then system="${ImageOS:?} $(cc --version) $(dpkg-query -W 'libclang*' libc6-dev)"
+        else system=${ImageOS:?}; fi
+        printf '%s\n' "$rustc" "$system"
+        release=$(sed -n 's/^release: //p' <<< "$rustc")
+        toolchain=$(printf '%s\n' "$rustc" "$system" | sha256sum | cut -c1-16)
+        echo "key=cargo-v1-$NAME-rustc$release-$toolchain-$FILES" >> "$GITHUB_OUTPUT"
+    # No restore-keys: a cache of other dependencies or another compiler is never used.
+    - id: cache
+      if: github.ref_type != 'tag'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/registry
+          target
+        key: ${{ steps.key.outputs.key }}
