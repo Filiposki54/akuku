@@ -217,6 +217,7 @@ dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; =
 dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==> $('#o90').onclick = () => {};
 before-7-8 ;; contract/usb-60fps-waits-for-lenses contract/sizebusy-keeps-newer-status ;; @00726d7
 mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.state === 'ok') setKey('#sub', text); ==> if (false) setKey('#sub', text);
+usb-error-raw-on-phone ;; contract/usb-error-translated ;; /^\[server\] ERROR: Camera error(: \d+)?$/.test(error) ==> false
 cancelled-keeps-asking ;; contract/camera-comes-back ;; gen !== generation || e.name === 'NotAllowedError' ==> e.name === 'NotAllowedError'
 camera-asked-once ;; contract/camera-comes-back ;; tries < 10 ==> false
 usb-error-flashes ;; contract/usb-error-stays-readable ;; if (Status.held) setKey('#sub', Status.held); ==> if (false) setKey('#sub', Status.held);
@@ -279,6 +280,7 @@ framing-full-stretched ;; cargo:full_view_letterboxes_like_the_whole_picture ;; 
 framing-zoom-unlimited ;; cargo:crop_follows_faces_within_zoom_limits_and_the_picture ;; src/framing.rs: self.w.clamp(full.w / MAX_ZOOM, full.w) ==> self.w.min(full.w)
 framing-dead-zone-wide ;; cargo:dead_zone_ignores_small_moves_and_takes_big_ones ;; src/framing.rs: (ax - bx).abs() <= DEAD_MOVE * self.w ==> (ax - bx).abs() <= self.w
 framing-no-easing ;; cargo:easing_moves_smoothly_and_settles_on_the_aim ;; src/framing.rs: let k = 1.0 - (-dt.max(0.0) / EASE).exp(); ==> let k = 1.0;
+usb-error-untranslated ;; cargo:usb_errors_are_translated_in_the_window_and_on_the_phone ;; src/server.rs: This phone does not offer 4K ==> This phone has no 4K
 long-word-overflows ;; cargo:wraps_long_text ;; src/draw.rs: if !line.is_empty() && measure(font, size, &next) > max { ==> if false {
 framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; src/output.rs: x * src.plane_width(p) as usize / sw, ==> 0,
 framing-skips-edge ;; cargo:framing_keeps_the_smaller_face_at_the_edge ;; src/framing.rs: self.detect(input, true)? ==> self.detect(input, false)?
