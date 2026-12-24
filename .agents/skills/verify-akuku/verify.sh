@@ -259,8 +259,10 @@ orient-turn-broken ;; cargo:orientation_maps_every_pixel_of_planar_frames ;; src
 orient-echo-dropped ;; cargo:orient_message_sets_and_echoes ;; src/server.rs: out.push(orient.clone()); ==> out.push("orient:0".into());
 orient-parse-loose ;; cargo:orientation_parses_and_encodes_the_wire_format ;; src/shared.rs: "270" => 3, ==> "270" => 2,
 orient-save-garbage ;; cargo:orient_roundtrips_through_a_given_state_dir ;; src/setup.rs: format!("{}\n", orient.encode()).as_bytes() ==> b"bogus\n"
-jpeg-any-width ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: && frame.width() as usize <= MAX_FRAME_DIM ==> && true
-jpeg-any-pixels ;; cargo:jpeg_decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: options.set("max_pixels", ==> options.set("max_pixels_unused",
+jpeg-wrong-sampling ;; cargo:jpeg_gives_the_same_picture_as_ffmpeg ;; src/output.rs: (2, 2, 0) => Pixel::YUVJ420P, ==> (2, 2, 0) => Pixel::YUVJ422P,
+jpeg-any-width ;; cargo:jpeg_refuses_damaged_and_oversized_pictures ;; src/output.rs: .set_max_width(MAX_FRAME_DIM) ==> .set_max_width(usize::MAX)
+frame-any-width ;; cargo:decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: && frame.width() as usize <= MAX_FRAME_DIM ==> && true
+frame-any-pixels ;; cargo:decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: options.set("max_pixels", ==> options.set("max_pixels_unused",
 output-not-drained ;; cargo:run_output_caps_output_and_lets_the_command_finish ;; src/tools.rs: let _ = io::copy(&mut reader, &mut io::sink()); ==> ;
 unpaired-ignored ;; contract/pairing-reset ;; if (data === 'unpaired') { ==> if (false) {
 reset-not-saved ;; cargo:reset_pairing_saves_a_new_code ;; src/setup.rs: write_private(&dir.join("pairing"), code.as_bytes())?; ==> let _ = &code;

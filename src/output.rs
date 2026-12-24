@@ -6,6 +6,9 @@ use ffmpeg::format::Pixel;
 use ffmpeg::frame::Video;
 use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
+use zune_jpeg::JpegDecoder;
+use zune_jpeg::zune_core::bytestream::ZCursor;
+use zune_jpeg::zune_core::options::DecoderOptions;
 
 use crate::framing::{Framing, Rect};
 use crate::nametag::{self, Overlay, Placement};
@@ -92,8 +95,60 @@ impl Decoder {
     }
 }
 
+/// Decodes the pictures of a phone page that cannot send H.264. The FFmpeg libraries that the Windows
+/// package takes from scrcpy have no JPEG decoder (#162), so this one is built into the program.
+struct Jpeg;
+
+impl Jpeg {
+    fn decode(data: &[u8]) -> Result<Video, String> {
+        let options = DecoderOptions::default()
+            .set_max_width(MAX_FRAME_DIM)
+            .set_max_height(MAX_FRAME_DIM);
+        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+        decoder.decode_headers().map_err(|e| e.to_string())?;
+        let (width, height) = decoder.dimensions().ok_or("JPEG without a size")?;
+        let mut raw = decoder.raw_output();
+        let count = raw.num_components().unwrap_or(0);
+        let layout = raw.layout().ok_or("JPEG without a layout")?;
+        let layout = &layout[..count];
+        // How many luma samples share one chroma sample, across and down.
+        let factors = |i: usize| {
+            let plane = &layout[i];
+            (
+                plane.horizontal_sampling_factor,
+                plane.vertical_sampling_factor,
+            )
+        };
+        let format = match count {
+            1 => Pixel::GRAY8,
+            3 if factors(1) == factors(2) => {
+                let ((h, v), (ch, cv)) = (factors(0), factors(1));
+                match (h / ch, v / cv, h % ch + v % cv) {
+                    (2, 2, 0) => Pixel::YUVJ420P,
+                    (2, 1, 0) => Pixel::YUVJ422P,
+                    (1, 1, 0) => Pixel::YUVJ444P,
+                    _ => return Err(format!("unsupported JPEG sampling {h}x{v}, {ch}x{cv}")),
+                }
+            }
+            _ => return Err(format!("unsupported JPEG with {count} components")),
+        };
+        let mut planes: Vec<_> = layout.iter().map(|p| vec![0; p.byte_size]).collect();
+        let mut slices: Vec<_> = planes.iter_mut().map(Vec::as_mut_slice).collect();
+        raw.decode_into_planes(&mut slices)
+            .map_err(|e| e.to_string())?;
+        let mut frame = Video::new(format, width as u32, height as u32);
+        for (i, (plane, info)) in planes.iter().zip(layout).enumerate() {
+            let stride = frame.stride(i);
+            let rows = frame.data_mut(i).chunks_mut(stride);
+            for (to, from) in rows.zip(plane.chunks(info.stride)).take(info.height) {
+                to[..info.width].copy_from_slice(&from[..info.width]);
+            }
+        }
+        Ok(frame)
+    }
+}
+
 fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
-    let mut jpeg: Option<Decoder> = None;
     let mut h264: Option<Decoder> = None;
     let mut waiting_key = true;
     let mut errors = 0u32;
@@ -103,28 +158,20 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     loop {
         match shared.take(Duration::from_secs(1)) {
             None => {}
-            Some(Packet::Jpeg(data)) => {
-                let decoded = match &mut jpeg {
-                    Some(d) => d.decode(&data),
-                    None => Decoder::new(ffmpeg::codec::Id::MJPEG, false)
-                        .and_then(|d| jpeg.insert(d).decode(&data)),
-                };
-                match decoded {
-                    Ok(Some(frame)) => {
-                        errors = 0;
-                        if let Some(frame) = turned(&mut xform, &shared, frame) {
-                            slot.put(Decoded { frame, blend: None });
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        errors += 1;
-                        if errors == 1 {
-                            eprintln!("Damaged frame from the phone: {e}");
-                        }
+            Some(Packet::Jpeg(data)) => match Jpeg::decode(&data) {
+                Ok(frame) => {
+                    errors = 0;
+                    if let Some(frame) = turned(&mut xform, &shared, frame) {
+                        slot.put(Decoded { frame, blend: None });
                     }
                 }
-            }
+                Err(e) => {
+                    errors += 1;
+                    if errors == 1 {
+                        eprintln!("Damaged frame from the phone: {e}");
+                    }
+                }
+            },
             Some(Packet::Reset) => {
                 h264 = None;
                 waiting_key = true;
@@ -1430,20 +1477,18 @@ mod tests {
         }
     }
 
-    fn jpeg(width: u32, height: u32) -> Vec<u8> {
+    fn jpeg(picture: &Video) -> Vec<u8> {
         let codec = ffmpeg::encoder::find(ffmpeg::codec::Id::MJPEG).unwrap();
         let mut encoder = ffmpeg::codec::context::Context::new_with_codec(codec)
             .encoder()
             .video()
             .unwrap();
-        encoder.set_width(width);
-        encoder.set_height(height);
-        encoder.set_format(Pixel::YUVJ420P);
+        encoder.set_width(picture.width());
+        encoder.set_height(picture.height());
+        encoder.set_format(picture.format());
         encoder.set_time_base((1, 25));
         let mut encoder = encoder.open().unwrap();
-        encoder
-            .send_frame(&Video::new(Pixel::YUVJ420P, width, height))
-            .unwrap();
+        encoder.send_frame(picture).unwrap();
         encoder.send_eof().unwrap();
         let mut packet = ffmpeg::Packet::empty();
         encoder.receive_packet(&mut packet).unwrap();
@@ -1451,23 +1496,66 @@ mod tests {
     }
 
     #[test]
-    fn jpeg_decoder_keeps_frames_within_max_frame_dim() {
-        let mut decoder = Decoder::new(ffmpeg::codec::Id::MJPEG, false).unwrap();
-        assert!(decoder.decode(b"not a jpeg").is_err(), "garbage rejected");
+    fn jpeg_gives_the_same_picture_as_ffmpeg() {
+        for format in [Pixel::YUVJ420P, Pixel::YUVJ422P, Pixel::YUVJ444P] {
+            // An odd size: the last chroma column and row cover half a sample.
+            let mut picture = Video::new(format, 99, 57);
+            for p in 0..3 {
+                let (stride, width) = (picture.stride(p), picture.plane_width(p) as usize);
+                for (y, row) in picture.data_mut(p).chunks_mut(stride).enumerate() {
+                    for (x, px) in row[..width].iter_mut().enumerate() {
+                        *px = (40 + 60 * p + x + 2 * y) as u8;
+                    }
+                }
+            }
+            let data = jpeg(&picture);
+            let got = Jpeg::decode(&data).unwrap();
+            let want = Decoder::new(ffmpeg::codec::Id::MJPEG, false)
+                .and_then(|mut d| d.decode(&data))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (got.format(), got.width(), got.height()),
+                (want.format(), 99, 57)
+            );
+            for p in 0..3 {
+                let width = want.plane_width(p) as usize;
+                for y in 0..want.plane_height(p) as usize {
+                    let got = &got.data(p)[y * got.stride(p)..][..width];
+                    let want = &want.data(p)[y * want.stride(p)..][..width];
+                    for (x, (g, w)) in got.iter().zip(want).enumerate() {
+                        assert!(g.abs_diff(*w) <= 2, "{format:?} plane {p} {x},{y}: {g} {w}");
+                    }
+                }
+            }
+        }
+    }
 
-        let small = jpeg(16, 8);
-        assert!(
-            decoder.decode(&small[..small.len() / 2]).is_err(),
-            "truncated JPEG is an error"
-        );
-        let frame = decoder.decode(&small).unwrap().expect("16x8 decodes");
+    #[test]
+    fn jpeg_refuses_damaged_and_oversized_pictures() {
+        assert!(Jpeg::decode(b"not a jpeg").is_err(), "garbage");
+        let small = jpeg(&Video::new(Pixel::YUVJ420P, 16, 8));
+        assert!(Jpeg::decode(&small).is_ok());
+        assert!(Jpeg::decode(&small[..small.len() / 2]).is_err(), "cut");
+        for (width, height) in [(MAX_FRAME_DIM as u32 + 2, 8), (8, MAX_FRAME_DIM as u32 + 2)] {
+            let big = jpeg(&Video::new(Pixel::YUVJ420P, width, height));
+            assert!(Jpeg::decode(&big).is_err(), "{width}x{height}");
+        }
+    }
+
+    // The limits belong to every FFmpeg decoder. JPEG is the one codec whose encoder every FFmpeg has.
+    #[test]
+    fn decoder_keeps_frames_within_max_frame_dim() {
+        let blank = |width, height| jpeg(&Video::new(Pixel::YUVJ420P, width, height));
+        let mut decoder = Decoder::new(ffmpeg::codec::Id::MJPEG, false).unwrap();
+        let frame = decoder.decode(&blank(16, 8)).unwrap().expect("decodes");
         assert_eq!((frame.width(), frame.height()), (16, 8));
 
-        let wide = jpeg(MAX_FRAME_DIM as u32 + 2, 8);
+        let wide = blank(MAX_FRAME_DIM as u32 + 2, 8);
         assert!(decoder.decode(&wide).unwrap().is_none(), "too wide dropped");
 
         assert!(
-            decoder.decode(&jpeg(4200, 4200)).is_err(),
+            decoder.decode(&blank(4200, 4200)).is_err(),
             "frame over MAX_FRAME_DIM squared refused before allocation"
         );
     }
