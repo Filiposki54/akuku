@@ -34,7 +34,7 @@ When the computer joins another network, the QR code changes. Scan it again.
 | Phone as a microphone | ✅ | — | — |
 | Wi-Fi, no cable | ✅ | ✅ (tested with a simulated phone) | untested |
 | USB cable, 60 fps and 4K (Android) | ✅ | adb and scrcpy come with the installer, untested with a phone | untested |
-| USB cable, iPhone (Personal Hotspot), up to 4K and 60 fps | simulated, untested with a real iPhone | untested | untested |
+| USB cable, iPhone (Personal Hotspot), 4K at 30 fps or 1080p at 60 fps | simulated, untested with a real iPhone | untested | untested |
 
 Developed and tested with Chrome on Android. Other phones and browsers may work but are untested.
 
@@ -84,13 +84,19 @@ PCs, or only with accounts that trust each other. See
 ## Linux
 
 The install command ([`site/install.sh`](site/install.sh)) works on Arch, Debian/Ubuntu, Fedora (with
-RPM Fusion) and openSUSE. It installs the `v4l2loopback` webcam module, opens port 8443 in `ufw` or
-`firewalld`, and puts Akuku in `~/.local/share/akuku` with an app menu entry. Running it again updates
-Akuku. To remove it: `curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh -s -- --uninstall`.
+RPM Fusion) and openSUSE. It installs the `v4l2loopback` webcam module, `adb` and `scrcpy` for the USB
+cable, opens port 8443 in `ufw` or `firewalld`, and puts Akuku in `~/.local/share/akuku` with an app
+menu entry. Running it again updates Akuku. To remove it:
+`curl -fsSL https://filiposki54.github.io/akuku/install.sh | sh -s -- --uninstall` (the webcam module,
+`adb` and `scrcpy` stay).
 
 Akuku uses the virtual camera named “Akuku”, or the first `v4l2loopback` camera if there is none with
-that name. The phone microphone needs PipeWire with `pactl`; the USB cable needs `android-tools` and
-`scrcpy`.
+that name. The phone microphone needs PipeWire with `pactl`. The USB cable needs `adb` (the package is
+`android-tools`, or `adb` on Debian and Ubuntu). 60 fps and 4K over the cable also need `scrcpy` 2.2 or
+newer, which Debian, Fedora, openSUSE Leap and Ubuntu before 26.04 do not offer. The installer installs
+what your distribution has, leaves an `adb` you already have alone, and says what is missing. The phone
+needs no extra udev rules: the systemd of Arch and Fedora 42 or newer gives you access to it, and on
+Debian and Ubuntu the `adb` package brings the rules.
 
 ```
 akuku [--size 1920x1080] [--no-window] [--no-usb] [--no-update-check] [--ip ADDRESS] [--device /dev/videoN]
@@ -115,13 +121,13 @@ GNOME with the AppIndicator extension); without one Akuku runs as before. The pa
 ## USB
 
 Enable *Developer options → USB debugging* on the phone, plug it in and confirm. Akuku forwards the
-port with `adb` and opens the camera page. The cable adds 60 fps, 4K and extra lenses on phones that
-support them, through `scrcpy`. If `scrcpy-server` is in an unusual place, set `AKUKU_SCRCPY_SERVER`.
+port with `adb` and opens the camera page. The cable adds 1080p at 60 fps, 4K at 30 fps and extra
+lenses on phones that support them, through `scrcpy`. If `scrcpy-server` is in an unusual place, set `AKUKU_SCRCPY_SERVER`.
 
 An iPhone has no USB debugging. Turn on *Settings → Personal Hotspot → Allow Others to Join*, plug
 the iPhone in and tap *Trust*. Akuku finds the iPhone's network and shows a code for it. Scan it
-with the iPhone camera, and the video goes over the cable. Over the cable the page offers 60 fps and
-4K, as far as the iPhone camera gives them to Safari. The computer may also use the iPhone's
+with the iPhone camera, and the video goes over the cable. Over the cable the page offers up to
+1080p at 60 fps and 4K at 30 fps, as far as the iPhone camera gives them to Safari. The computer may also use the iPhone's
 mobile data for its internet while the hotspot is on. Linux needs the `ipheth` driver (built into
 most kernels) and usually `usbmuxd`. Windows needs Apple's iPhone driver, which comes with the Apple
 Devices app or iTunes.
