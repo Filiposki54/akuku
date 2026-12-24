@@ -370,8 +370,14 @@ impl Sink {
     }
 
     pub fn poll(&mut self, shared: &Shared, notify: &dyn Fn()) {
-        if let Some(in_use) = self.camera.as_ref().and_then(Loopback::read_by_others) {
-            shared.set_camera_in_use(in_use);
+        match &self.camera {
+            Some(camera) => {
+                if let Some(in_use) = camera.read_by_others() {
+                    shared.set_camera_in_use(in_use);
+                }
+            }
+            // Nothing reports readers while the camera is closed.
+            None => shared.set_camera_in_use(false),
         }
         if self.camera.is_some() || Instant::now() < self.next_open {
             return;
@@ -406,7 +412,6 @@ impl Sink {
     }
 
     fn opened(&mut self, cam: Loopback, shared: &Shared, notify: &dyn Fn()) {
-        shared.set_camera_in_use(false);
         cam.watch_readers();
         if cam.size != (self.width, self.height) {
             let (w, h) = cam.size;
@@ -449,7 +454,6 @@ impl Sink {
         if let Err(e) = cam.write(&self.yuyv) {
             eprintln!("Writing to {} stopped: {e}", cam.path);
             self.camera = None;
-            shared.set_camera_in_use(false);
             shared.set_camera_device(None);
             notify();
         }
