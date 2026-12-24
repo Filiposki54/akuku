@@ -193,7 +193,7 @@ async function runWindows() {
       // Edge's fake camera pulses, so one frame can be almost flat. Keep the most varied of 2 seconds.
       let { mean, sd } = lumaStats(capture(160, 90).data, false);
       for (let i = 0; i < 10; i++) {
-        await sleep(200);
+        await sleep(200); // sleep-ok: samples the pulse over time
         const next = lumaStats(capture(160, 90).data, false);
         if (next.sd > sd) ({ mean, sd } = next);
       }
