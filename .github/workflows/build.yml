@@ -52,7 +52,12 @@ jobs:
 
   windows-camera:
     needs: windows
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Server 2022 has Windows 10's camera stack, Server 2025 Windows 11's.
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -64,13 +69,18 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-camera
+          name: windows-camera-${{ matrix.os }}
           path: camera-proof/
           if-no-files-found: ignore
 
   windows-apps:
     needs: windows
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Server 2022 has Windows 10's camera stack, Server 2025 Windows 11's.
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -91,7 +101,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-apps
+          name: windows-apps-${{ matrix.os }}
           path: camera-proof/
           if-no-files-found: ignore
 

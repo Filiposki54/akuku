@@ -5,16 +5,17 @@
 No app on the phone, no account, no cable. The video goes straight from the phone to your
 computer over your own Wi-Fi.
 
-> Early test version. Works on Linux and Windows 11; macOS is untested. Windows 10 is not supported.
-> Windows is covered by CI on the Windows 11 camera stack, plus manual tests in a Windows 11 VM.
+> Early test version. Works on Linux, Windows 10 and Windows 11; macOS is untested.
+> Windows is covered by CI on the Windows 10 and Windows 11 camera stacks, plus manual tests in VMs.
+> On Windows 10 the Camera app and other Store apps cannot use Akuku.
 
 ## Install
 
-**Windows 11:** download **[AkukuSetup.exe](../../releases/latest/download/AkukuSetup.exe)** and open it.
+**Windows 10 and 11:** download **[AkukuSetup.exe](../../releases/latest/download/AkukuSetup.exe)** and open it.
 Akuku is not signed yet, so Windows may show a blue “Windows protected your PC” box: click
 *More info*, then *Run anyway*. When the firewall asks, click *Allow*. The installer adds Akuku to the
 Start menu and the desktop and registers the built-in **Akuku** camera: 64-bit and 32-bit DirectShow
-filters machine-wide, and a Media Foundation camera for the Camera app and Store apps. No OBS or any other helper is needed.
+filters machine-wide, and on Windows 11 also a Media Foundation camera for the Camera app and Store apps. No OBS or any other helper is needed.
 
 **Linux:** paste this in a terminal. It asks for your password once, to add the webcam driver.
 Paste it again later to update.
@@ -27,10 +28,10 @@ Akuku opens by itself when the install is done. Scan the QR code with your phone
 and allow the camera.
 When the computer joins another network, the QR code changes. Scan it again.
 
-| | Linux | Windows 11 | macOS |
+| | Linux | Windows 10 and 11 | macOS |
 | --- | --- | --- | --- |
 | Preview window | ✅ | ✅ | untested |
-| Webcam in Discord, Meet, OBS | ✅ built in | ✅ built in (registered by the installer: DirectShow for 64-bit and 32-bit apps, Media Foundation for the Camera app) | untested (no built-in camera yet) |
+| Webcam in Discord, Meet, OBS | ✅ built in | ✅ built in (registered by the installer: DirectShow for 64-bit and 32-bit apps, Media Foundation for the Camera app on Windows 11) | untested (no built-in camera yet) |
 | Phone as a microphone | ✅ | — | — |
 | Wi-Fi, no cable | ✅ | ✅ (tested with a simulated phone) | untested |
 | USB cable, 60 fps and 4K (Android) | ✅ | adb and scrcpy come with the installer, untested with a phone | untested |

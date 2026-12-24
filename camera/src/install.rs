@@ -310,13 +310,11 @@ impl VirtualCamera {
 
 #[cfg(windows)]
 impl VirtualCamera {
-    /// Registers the 64-bit and 32-bit DirectShow filters in `HKLM`, registers the Media
-    /// Foundation source, and starts the virtual camera. Caller must run elevated from
-    /// `Program Files\Akuku`.
+    /// Registers the 64-bit and 32-bit DirectShow filters in `HKLM`. On Windows 11 it also
+    /// registers the Media Foundation source and starts the virtual camera; Windows 10 has no
+    /// Media Foundation virtual cameras. Caller must run elevated from `Program Files\Akuku`.
     pub fn install(program: &Path) -> Result<()> {
-        let create = Self::api().ok_or_else(|| Error::new(E_FAIL, "Akuku needs Windows 11"))?;
         let dir = Self::verified_machine_dir(program)?;
-        let sid = Self::current_user()?;
         // Clear legacy HKCU keys before RegisterFilter runs: IFilterMapper2 writes through
         // HKEY_CLASSES_ROOT, which redirects to HKCU if the key already exists there.
         DirectShow::clear_user_keys();
@@ -330,8 +328,11 @@ impl VirtualCamera {
             Self::regsvr32(true, false, &dll32)?;
         }
 
+        let Some(create) = Self::api() else {
+            return Ok(());
+        };
         let key = Self::class_key();
-        let mut users = Self::users().with(&sid);
+        let mut users = Self::users().with(&Self::current_user()?);
         if let Some(shell_sid) = Self::shell_user() {
             users = users.with(&shell_sid);
         }
