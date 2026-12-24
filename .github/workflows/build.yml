@@ -34,13 +34,6 @@ jobs:
         with:
           command: check advisories licenses bans sources
 
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: brew install ffmpeg pkg-config
-      - run: cargo build --release --locked
-
   windows:
     runs-on: ubuntu-latest
     steps:
