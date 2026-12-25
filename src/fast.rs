@@ -157,7 +157,12 @@ fn explain(log: &str) -> String {
         .rev()
         .find(|l| l.contains("ERROR") || l.contains("Exception"))
     {
-        line.trim().chars().take(160).collect()
+        let line = line.trim();
+        if line.starts_with("[server] ERROR: Camera error") {
+            eprintln!("USB: {line}");
+            return "The camera on the phone stopped working".into();
+        }
+        line.chars().take(160).collect()
     } else {
         "The phone stopped the 60 fps mode".into()
     }

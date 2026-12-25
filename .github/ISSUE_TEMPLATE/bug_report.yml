@@ -26,6 +26,7 @@ body:
       options:
         - Linux
         - Windows 11
+        - Windows 10
         - macOS
         - Other
     validations:

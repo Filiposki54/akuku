@@ -26,8 +26,8 @@ VIAddVersionKey LegalCopyright "Filiposki54, MIT license"
 
 Function .onInit
   ${WinVerGetBuild} $0
-  ${If} $0 < 22000
-    MessageBox MB_OK|MB_ICONSTOP "Akuku needs Windows 11." /SD IDOK
+  ${If} $0 < 10240
+    MessageBox MB_OK|MB_ICONSTOP "Akuku needs Windows 10 or 11." /SD IDOK
     Abort
   ${EndIf}
   SetRegView 64

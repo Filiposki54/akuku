@@ -36,6 +36,8 @@ pub struct Cert {
 
 pub struct Server {
     cert: Cert,
+    /// Only names the local candidate. The socket takes every address, and phones use the one in
+    /// their link, so it does not follow the network.
     ip: Ipv4Addr,
     fingerprint: Vec<u8>,
 }
