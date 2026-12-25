@@ -129,8 +129,8 @@ async function runApps() {
         video.srcObject = null;
         const checkRate = requested !== null || params.get('rate') === 'default';
         const expected = requested ?? 30;
-        // Judges what the camera sent (`totalFrames`), not what the page painted: a busy CI machine
-        // paints as few as 45 of the 60 frames a second that Chrome receives. Firefox has no `stats`.
+        // Judges what the camera sent (`totalFrames`, with the frames a busy Chrome dropped), not what
+        // the page painted: a CI machine paints as few as 42 of 60 frames a second. Firefox has no `stats`.
         const received = after ? (after.totalFrames - before.totalFrames) / seconds : null;
         const trackOk = !checkRate || Math.round(s.frameRate) === expected;
         const receivedOk = !checkRate || (received !== null

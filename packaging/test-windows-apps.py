@@ -208,6 +208,7 @@ class Server:
 
     def opened(self, browser):
         with self.lock:
+            self.results.pop(browser, None)  # one that came after the previous round gave up
             self.stages[browser] = [(time.monotonic(), "opened")]
 
     def stage(self, path, text):
@@ -227,12 +228,12 @@ class Server:
         return url + ("&rate=default" if default_rate else "")
 
     def loaded(self, browser):
-        return any(text == "page loaded" for _, text in self.stages[browser])
+        return browser in self.results or any(text == "page loaded" for _, text in self.stages[browser])
 
     def wait(self, names, timeout):
         """Each browser's result, or None. `timeout` is for the camera part and starts once every
-        browser has loaded the page: the first start on a fresh CI machine reads the browser from
-        a slow disk and can take longer than the whole camera part."""
+        browser has loaded the page: the first start on a fresh CI machine took up to 55 s, almost
+        the whole limit that the camera part needs for itself."""
         with self.lock:
             if self.lock.wait_for(lambda: all(self.loaded(n) for n in names), self.START_LIMIT):
                 self.lock.wait_for(lambda: all(n in self.results for n in names), timeout)
