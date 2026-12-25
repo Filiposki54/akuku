@@ -91,8 +91,12 @@ async function runApps() {
     return [...size.split('x').map(Number), rate === undefined ? null : Number(rate)];
   });
   const result = { browser, agent: navigator.userAgent, cameras: [], runs: [] };
+  // Tells the server how far this browser got, so a missing result names the step that hung.
+  const stage = (text) => { fetch(`/stage?browser=${browser}`, { method: 'POST', body: text }).catch(() => {}); };
   try {
+    stage('page loaded');
     const { cameras } = await listCameras();
+    stage('cameras listed');
     result.cameras = cameras.map((d) => d.label);
     const akuku = cameras.find((d) => d.label === 'Akuku');
     if (!akuku) throw new Error('no camera named Akuku');
@@ -107,11 +111,15 @@ async function runApps() {
         const stream = await navigator.mediaDevices.getUserMedia(constraints);
         video.srcObject = stream;
         await video.play();
+        stage(`${asked} playing`);
         let frames = 0;
         const count = () => { frames++; video.requestVideoFrameCallback(count); };
         const started = performance.now();
         if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(count);
+        const track = stream.getVideoTracks()[0];
+        const before = track.stats?.toJSON();
         await sleep(hold);
+        const after = track.stats?.toJSON();
         const seconds = (performance.now() - started) / 1000;
         const [vw, vh] = [video.videoWidth, video.videoHeight];
         const { canvas, data } = capture(vw, vh);
@@ -132,7 +140,7 @@ async function runApps() {
           : `${picture}; expected ${expected} fps, track ${s.frameRate} fps, delivered ${fps} fps`;
         result.runs.push({
           asked, got: `${vw}x${vh}`, settings: `${s.width}x${s.height}@${Math.round(s.frameRate)}`,
-          fps, verdict, ok: picture.endsWith(' ok') && rateOk && vw === w && vh === h, opened, closed: Date.now(),
+          fps, stats: after && Object.fromEntries(Object.keys(after).map((k) => [k, +((after[k] - before[k]) / seconds).toFixed(1)])), verdict, ok: picture.endsWith(' ok') && rateOk && vw === w && vh === h, opened, closed: Date.now(),
           png: canvas.toDataURL('image/png'),
         });
       } catch (e) {

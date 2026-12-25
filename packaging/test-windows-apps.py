@@ -32,6 +32,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import winreg
 import zlib
 from pathlib import Path
@@ -172,20 +173,26 @@ class Server:
     def __init__(self):
         page = (ROOT / "test-camera.html").read_bytes()
         self.results = {}
+        self.stages = {}
         self.lock = threading.Condition()
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                owner.stage(self.path, "page requested")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(page)
 
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
                 self.send_response(204)
                 self.end_headers()
+                if self.path.startswith("/stage?"):
+                    owner.stage(self.path, body.decode())
+                    return
+                body = json.loads(body)
                 with owner.lock:
                     owner.results[body["browser"]] = body
                     owner.lock.notify_all()
@@ -196,6 +203,21 @@ class Server:
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def opened(self, browser):
+        with self.lock:
+            self.stages[browser] = [(time.monotonic(), "opened")]
+
+    def stage(self, path, text):
+        browser = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("browser", [None])[0]
+        with self.lock:
+            if browser in self.stages:
+                self.stages[browser].append((time.monotonic(), text))
+
+    def timeline(self, browser):
+        with self.lock:
+            stages = list(self.stages[browser])
+        return ", ".join(f"{text} {at - stages[0][0]:.1f} s" for at, text in stages[1:]) or "never asked for the page"
 
     def url(self, browser, expect, sizes, hold, default_rate=False):
         url = f"http://127.0.0.1:{self.port}/?browser={browser}&expect={expect}&sizes={','.join(sizes)}&hold={hold}"
@@ -298,12 +320,14 @@ class Run:
         try:
             for b in browsers:
                 print(f"{b.kind}: {b.version()}", flush=True)
+                self.server.opened(b.kind)
                 b.open(self.server.url(b.kind, expect, sizes, hold, default_rate))
             got = self.server.wait(kinds, timeout=60 + len(sizes) * hold * 2)
         finally:
             for b in browsers:
                 b.close()
         for kind, result in got.items():
+            print(f"{kind} ({expect}) steps: {self.server.timeline(kind)}", flush=True)
             if result is None:
                 self.results.check(False, f"{kind} ({expect}): no result", f"{kind} gave no result")
                 continue
