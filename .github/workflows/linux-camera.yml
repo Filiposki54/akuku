@@ -37,7 +37,15 @@ jobs:
             sudo dpkg -i ./*.deb
           fi
           v4l2-ctl --version
+      - id: cargo
+        uses: ./.github/actions/cargo-cache/restore
+        with:
+          name: linux-camera
       - run: packaging/linux.sh dist
+      - uses: ./.github/actions/cargo-cache/save
+        with:
+          key: ${{ steps.cargo.outputs.key }}
+          cache-hit: ${{ steps.cargo.outputs.cache-hit }}
       - run: packaging/test-linux-camera.sh dist/akuku-linux-x64.tar.gz camera-proof
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
