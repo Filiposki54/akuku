@@ -2,7 +2,7 @@
 
 Akuku makes a phone into a webcam. `src/` is the Rust desktop app. `src/phone.html` is the phone page, which GitHub Pages serves after a merge to `main`. `site/` is the install page. `packaging/` builds the Linux and Windows packages.
 
-Every change goes through a branch and a pull request, with one problem per PR. Opening a PR for work you were asked to do is pre-approved. Never push to `main`.
+Every change goes through a branch and a pull request. Small related fixes to the same place may share a PR, with proof for each; otherwise one problem per PR. Security, pairing, TLS, WebRTC, network, packaging, release and CI changes and large features always get their own PR. Opening a PR for work you were asked to do is pre-approved. Never push to `main`.
 
 ## Surfaces
 
@@ -30,7 +30,9 @@ Keep a needed regression test in the same PR as the fix. If the review found a m
 ## Merging
 
 - For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `linux-camera`, `windows`, `phone-e2e`, `GitGuardian Security Checks` and `public-check`.
-- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging, releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these.
+- Being `BEHIND` is not a reason to update a routine PR. Merge `main` into it only on a conflict, or when `main` changed the same files or behavior the PR depends on.
+- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging, releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these, and right before the merge the branch must be current with `main` and tested.
+- After a merge, the PR's author checks the runs on `main`. Fix or revert a red `main` before anything else is merged.
 - Never use `--admin`. It bypasses the checks.
 - Publish a release only when the maintainer asks for one.
 

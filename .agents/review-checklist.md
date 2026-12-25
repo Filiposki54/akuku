@@ -24,7 +24,7 @@ Review finished work on two axes: does it solve the reported problem, no more an
 
 ## 4. Verification, keep bar & PR rules
 - For a feature release PR, check that the independent usability session describes actions and visible results, with failures and skipped paths clearly identified. A code review score cannot establish usability.
-- One problem per PR; high-risk areas (security, pairing, TLS, WebRTC, network exposure, packaging, releases, CI) use `needs-maintainer` instead of auto-merge.
+- One problem per PR, or small related fixes to the same place with proof for each; high-risk areas (security, pairing, TLS, WebRTC, network exposure, packaging, releases, CI) use `needs-maintainer` instead of auto-merge.
 - Bug fixes were reproduced before the fix, and the same reproduction passes on the finished fix in the conditions of the report; `SKIP` is never reported as `PASS`.
 - Permanent Rust/phone tests have a mutation (`verify.sh mutate`) and a row in `docs/testing.md`.
 - Reject redundant or brittle tests (testing what Rust's types already guarantee, mocks/stubs, or cosmetic UI assertions). `Tests kept: none` is valid for narrow fixes.

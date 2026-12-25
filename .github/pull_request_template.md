@@ -1,6 +1,6 @@
 ## What & why
 
-<!-- One problem per PR. Explain what changes and why. -->
+<!-- One problem per PR, or small related fixes with proof for each. Explain what changes and why. -->
 
 ## Surfaces checked
 
