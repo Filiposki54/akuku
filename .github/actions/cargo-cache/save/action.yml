@@ -1,0 +1,28 @@
+name: Save Cargo dependencies
+description: Save the compiled dependencies, on a push to main only. Run it after the job's last cargo command.
+inputs:
+  key:
+    description: The restore action's key output.
+    required: true
+  cache-hit:
+    description: The restore action's cache-hit output.
+    required: true
+runs:
+  using: composite
+  steps:
+    # Akuku's own crates never enter the cache, so every run compiles and tests its own source.
+    # If this fails, nothing is saved and the job goes on to its tests.
+    - id: prune
+      continue-on-error: true
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.cache-hit != 'true'
+      shell: bash
+      run: .github/actions/cargo-cache/save/prune.sh target
+    # A pull request only reads: its copy would be readable by that pull request alone and would push
+    # main's caches out of the repository's 10 GB.
+    - if: steps.prune.outcome == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/registry
+          target
+        key: ${{ inputs.key }}
