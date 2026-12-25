@@ -331,6 +331,10 @@ replace_once() {
     if (s.split(a).length !== 2) process.exit(1); fs.writeFileSync(f, s.replace(a, () => b));' "$1" "$2" "$3"
 }
 
+# Every Rust mutation compiles with these, so all of them share one build of the dependencies.
+MUTANT_CARGO=(--release --locked --config 'profile.release.lto=false' --config 'profile.release.incremental=true'
+  -q --manifest-path "$ROOT/Cargo.toml")
+
 # Builds Akuku with one Rust edit into $target and restores the file, even on Ctrl-C.
 mutant_bin() {
   local id=$1 file=${2%%: *} edit=${2#*: } out=$3 target=$4 s
@@ -340,7 +344,7 @@ mutant_bin() {
   trap 'cp "$out/$id.orig" "$path"' EXIT INT TERM
   replace_once "$path" "${edit%% ==> *}" "${edit#* ==> }" \
     || { cp "$out/$id.orig" "$path"; trap - EXIT INT TERM; echo "FAIL: [mutant/$id] $file no longer has: ${edit%% ==> *}"; return 1; }
-  CARGO_TARGET_DIR=$target cargo build --release --locked -q --manifest-path "$ROOT/Cargo.toml" > "$out/$id-build.log" 2>&1; s=$?
+  CARGO_TARGET_DIR=$target cargo build "${MUTANT_CARGO[@]}" > "$out/$id-build.log" 2>&1; s=$?
   cp "$out/$id.orig" "$path"; trap - EXIT INT TERM
   (( s == 0 )) || { echo "FAIL: [mutant/$id] the mutated Akuku does not build; see $id-build.log"; return 1; }
 }
@@ -369,7 +373,8 @@ rust_mutant() {
   local path=$ROOT/$file target=${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}
   local pkg_args=()
   [[ $file == camera/* ]] && pkg_args=(-p akuku-camera)
-  local cargo_args=(--release --locked --config 'profile.release.lto=false' -q --manifest-path "$ROOT/Cargo.toml")
+  # The tests do not need an optimized Akuku, and without it one edit took 5 s in CI instead of 14 s.
+  local cargo_args=("${MUTANT_CARGO[@]}" --config 'profile.release.package.akuku.opt-level=0')
   git -C "$ROOT" diff --quiet -- "$file" || { echo "FAIL: [mutant/$id] $file has uncommitted changes; not touching it"; return 1; }
   if [[ ! -f $target/baseline-ok ]]; then
     CARGO_TARGET_DIR=$target cargo test "${cargo_args[@]}" > "$out/cargo-baseline.log" 2>&1 \
