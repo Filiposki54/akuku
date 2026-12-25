@@ -97,7 +97,7 @@ if ($mf) {
   if ($grab -notmatch 'mean luma [\d.]+') { $fail.Add('no frame from the Media Foundation camera without Akuku running') }
 }
 
-$app = Start-Process "$installDir\akuku.exe" -ArgumentList '--no-usb' -WorkingDirectory $installDir -PassThru
+$app = Start-Process "$installDir\akuku.exe" -ArgumentList '--no-usb' -WorkingDirectory $installDir -PassThru -RedirectStandardError "$work\akuku-stderr.txt"
 $deadline = [DateTime]::UtcNow.AddSeconds(30)
 $fed = -1
 do {
@@ -115,7 +115,39 @@ if ($mf) {
     if ($grab -notmatch ([regex]::Escape($spec) + ' .*mean luma [\d.]+')) { $fail.Add("the Media Foundation camera does not deliver $spec") }
   }
 }
+
+# #162: a phone page without H.264 sends JPEG, which the packaged program has to decode by itself.
+cmd /c "`"$ff`" -hide_banner -loglevel error -y -f lavfi -i color=white:s=640x360 -pix_fmt yuvj420p -frames:v 1 `"$work\phone.jpg`" 2>&1" | Out-Host
+$phone = Start-ThreadJob -ArgumentList "$work\phone.jpg", (Join-Path $env:LOCALAPPDATA 'akuku\pairing') {
+  param($jpeg, $pairing)
+  $ErrorActionPreference = 'Stop'
+  $none = [Threading.CancellationToken]::None
+  $url = "ws://127.0.0.1:8765/ws?t=$((Get-Content $pairing -Raw).Trim())"
+  # Akuku may draw its idle picture before the port is open.
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  while ($true) {
+    $ws = [Net.WebSockets.ClientWebSocket]::new()
+    $ws.Options.SetRequestHeader('Origin', 'http://localhost:8765')
+    try { $ws.ConnectAsync($url, $none).Wait(); break } catch { if ([DateTime]::UtcNow -gt $deadline) { throw } }
+  }
+  # The first byte says what the message holds: 0 is a JPEG picture.
+  $frame = [ArraySegment[byte]]::new([byte[]](@([byte]0) + [IO.File]::ReadAllBytes($jpeg)))
+  while ($true) {
+    $ws.SendAsync($frame, [Net.WebSockets.WebSocketMessageType]::Binary, $true, $none).Wait()
+    [Threading.Thread]::Sleep(50) # sleep-ok: 20 fps, the pace of a phone
+  }
+}
+$deadline = [DateTime]::UtcNow.AddSeconds(30)
+do {
+  $jpegLuma = Grab 'phone-sends-jpeg'
+} while ($jpegLuma -lt 200 -and $phone.State -in 'NotStarted', 'Running' -and [DateTime]::UtcNow -lt $deadline)
+"frame while the phone sends white JPEG pictures: mean luma $jpegLuma, sender $($phone.State)"
+if ($jpegLuma -lt 200) { $fail.Add("the packaged Akuku shows no picture from a phone that sends JPEG (mean luma $jpegLuma)") }
+if ($phone.State -ne 'Running') { $fail.Add("the JPEG sender stopped: $($phone.JobStateInfo.Reason.Message)") }
+Remove-Job $phone -Force
 Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+$app.WaitForExit()
+"akuku stderr: $(Get-Content "$work\akuku-stderr.txt" -Raw)"
 if ($createdLegacy) {
   Remove-Item $legacyDir -Recurse -Force -ErrorAction SilentlyContinue
 }
