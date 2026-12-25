@@ -170,6 +170,8 @@ class Check:
 class Server:
     """Serves the test page on localhost and collects each browser's result."""
 
+    START_LIMIT = 180
+
     def __init__(self):
         page = (ROOT / "test-camera.html").read_bytes()
         self.results = {}
@@ -213,6 +215,7 @@ class Server:
         with self.lock:
             if browser in self.stages:
                 self.stages[browser].append((time.monotonic(), text))
+                self.lock.notify_all()
 
     def timeline(self, browser):
         with self.lock:
@@ -223,11 +226,16 @@ class Server:
         url = f"http://127.0.0.1:{self.port}/?browser={browser}&expect={expect}&sizes={','.join(sizes)}&hold={hold}"
         return url + ("&rate=default" if default_rate else "")
 
+    def loaded(self, browser):
+        return any(text == "page loaded" for _, text in self.stages[browser])
+
     def wait(self, names, timeout):
-        end = time.time() + timeout
+        """Each browser's result, or None. `timeout` is for the camera part and starts once every
+        browser has loaded the page: the first start on a fresh CI machine reads the browser from
+        a slow disk and can take longer than the whole camera part."""
         with self.lock:
-            while not all(n in self.results for n in names) and time.time() < end:
-                self.lock.wait(1)
+            if self.lock.wait_for(lambda: all(self.loaded(n) for n in names), self.START_LIMIT):
+                self.lock.wait_for(lambda: all(n in self.results for n in names), timeout)
             return {n: self.results.pop(n, None) for n in names}
 
 
@@ -329,7 +337,8 @@ class Run:
         for kind, result in got.items():
             print(f"{kind} ({expect}) steps: {self.server.timeline(kind)}", flush=True)
             if result is None:
-                self.results.check(False, f"{kind} ({expect}): no result", f"{kind} gave no result")
+                problem = "gave no result" if self.server.loaded(kind) else f"did not load the page in {self.server.START_LIMIT} s"
+                self.results.check(False, f"{kind} ({expect}): {problem}", f"{kind} {problem}")
                 continue
             if "error" in result:
                 self.results.check(False, f"{kind} ({expect}): {result['error']}; cameras: {result['cameras']}", f"{kind}: {result['error']}")
@@ -339,7 +348,7 @@ class Run:
                 if png:
                     suffix = "-default-rate" if default_rate else ""
                     (PROOF / f"{kind}-{expect}-{r['asked']}{suffix}.png").write_bytes(base64.b64decode(png.split(",", 1)[1]))
-                line = f"{kind} ({expect}) asked {r['asked']}: got {r.get('got')} (track {r.get('settings')}, {r.get('fps')} fps), {r['verdict']}"
+                line = f"{kind} ({expect}) asked {r['asked']}: got {r.get('got')} (track {r.get('settings')}, received {r.get('received')} fps, painted {r.get('painted')} fps), {r['verdict']}"
                 self.results.check(r["ok"], line, f"{kind} {expect} {r['asked']}: {r['verdict']}")
         return got
 

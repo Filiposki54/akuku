@@ -129,18 +129,21 @@ async function runApps() {
         video.srcObject = null;
         const checkRate = requested !== null || params.get('rate') === 'default';
         const expected = requested ?? 30;
-        const delivered = video.requestVideoFrameCallback ? frames / seconds : null;
+        // Judges what the camera sent (`totalFrames`), not what the page painted: a busy CI machine
+        // paints as few as 45 of the 60 frames a second that Chrome receives. Firefox has no `stats`.
+        const received = after ? (after.totalFrames - before.totalFrames) / seconds : null;
         const trackOk = !checkRate || Math.round(s.frameRate) === expected;
-        const deliveredOk = !checkRate || (delivered !== null
-          && delivered >= expected * 0.75 && delivered <= expected * 1.25);
-        const fps = delivered === null ? 'n/a' : delivered.toFixed(1);
-        const rateOk = trackOk && deliveredOk;
+        const receivedOk = !checkRate || (received !== null
+          && received >= expected * 0.75 && received <= expected * 1.25);
+        const shown = (rate) => (rate === null ? 'n/a' : rate.toFixed(1));
+        const rateOk = trackOk && receivedOk;
         const verdict = rateOk
           ? picture
-          : `${picture}; expected ${expected} fps, track ${s.frameRate} fps, delivered ${fps} fps`;
+          : `${picture}; expected ${expected} fps, track ${s.frameRate} fps, received ${shown(received)} fps`;
         result.runs.push({
           asked, got: `${vw}x${vh}`, settings: `${s.width}x${s.height}@${Math.round(s.frameRate)}`,
-          fps, stats: after && Object.fromEntries(Object.keys(after).map((k) => [k, +((after[k] - before[k]) / seconds).toFixed(1)])), verdict, ok: picture.endsWith(' ok') && rateOk && vw === w && vh === h, opened, closed: Date.now(),
+          received: shown(received), painted: shown(video.requestVideoFrameCallback ? frames / seconds : null),
+          verdict, ok: picture.endsWith(' ok') && rateOk && vw === w && vh === h, opened, closed: Date.now(),
           png: canvas.toDataURL('image/png'),
         });
       } catch (e) {
