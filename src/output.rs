@@ -8,6 +8,7 @@ use ffmpeg::software::scaling;
 use ffmpeg_next as ffmpeg;
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
+use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
 use crate::framing::{Framing, Rect};
@@ -107,6 +108,11 @@ impl Jpeg {
         let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
         decoder.decode_headers().map_err(|e| e.to_string())?;
         let (width, height) = decoder.dimensions().ok_or("JPEG without a size")?;
+        // The planes below are taken for YCbCr, the only colours a browser writes.
+        let colors = decoder.input_colorspace();
+        if !matches!(colors, Some(ColorSpace::YCbCr | ColorSpace::Luma)) {
+            return Err(format!("unsupported JPEG colours {colors:?}"));
+        }
         let mut raw = decoder.raw_output();
         let count = raw.num_components().unwrap_or(0);
         let layout = raw.layout().ok_or("JPEG without a layout")?;
@@ -1537,6 +1543,11 @@ mod tests {
         let small = jpeg(&Video::new(Pixel::YUVJ420P, 16, 8));
         assert!(Jpeg::decode(&small).is_ok());
         assert!(Jpeg::decode(&small[..small.len() / 2]).is_err(), "cut");
+        // An Adobe segment whose last byte is 0 says that the three planes are RGB.
+        let adobe = b"\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00\x00";
+        let rgb = [&small[..2], adobe, &small[2..]].concat();
+        let error = Jpeg::decode(&rgb).err().unwrap();
+        assert!(error.contains("colours"), "{error}");
         for (width, height) in [(MAX_FRAME_DIM as u32 + 2, 8), (8, MAX_FRAME_DIM as u32 + 2)] {
             let big = jpeg(&Video::new(Pixel::YUVJ420P, width, height));
             assert!(Jpeg::decode(&big).is_err(), "{width}x{height}");

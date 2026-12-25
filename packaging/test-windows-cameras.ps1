@@ -121,10 +121,15 @@ cmd /c "`"$ff`" -hide_banner -loglevel error -y -f lavfi -i color=white:s=640x36
 $phone = Start-ThreadJob -ArgumentList "$work\phone.jpg", (Join-Path $env:LOCALAPPDATA 'akuku\pairing') {
   param($jpeg, $pairing)
   $ErrorActionPreference = 'Stop'
-  $ws = [Net.WebSockets.ClientWebSocket]::new()
-  $ws.Options.SetRequestHeader('Origin', 'http://localhost:8765')
   $none = [Threading.CancellationToken]::None
-  $ws.ConnectAsync("ws://127.0.0.1:8765/ws?t=$((Get-Content $pairing -Raw).Trim())", $none).Wait()
+  $url = "ws://127.0.0.1:8765/ws?t=$((Get-Content $pairing -Raw).Trim())"
+  # Akuku may draw its idle picture before the port is open.
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  while ($true) {
+    $ws = [Net.WebSockets.ClientWebSocket]::new()
+    $ws.Options.SetRequestHeader('Origin', 'http://localhost:8765')
+    try { $ws.ConnectAsync($url, $none).Wait(); break } catch { if ([DateTime]::UtcNow -gt $deadline) { throw } }
+  }
   # The first byte says what the message holds: 0 is a JPEG picture.
   $frame = [ArraySegment[byte]]::new([byte[]](@([byte]0) + [IO.File]::ReadAllBytes($jpeg)))
   while ($true) {
