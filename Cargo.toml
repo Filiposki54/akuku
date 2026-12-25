@@ -24,6 +24,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "t
 tract-tflite = "0.23.11"
 webpki-roots = "1.0.12"
 winit = "0.30.13"
+zune-jpeg = { version = "0.5.19", default-features = false, features = ["neon", "std", "x86"] }
 
 [profile.release]
 lto = "thin"
