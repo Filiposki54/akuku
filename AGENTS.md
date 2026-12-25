@@ -31,7 +31,7 @@ Keep a needed regression test in the same PR as the fix. If the review found a m
 
 - For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `linux-camera`, `windows`, `phone-e2e`, `GitGuardian Security Checks` and `public-check`.
 - Being `BEHIND` is not a reason to update a routine PR. Merge `main` into it only on a conflict, or when `main` changed the same files or behavior the PR depends on.
-- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging (except the tests in `ROUTINE_TESTS` in `scripts/pr-policy.mjs`), releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these, and right before the merge the branch must be current with `main` and tested.
+- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging (except `packaging/test-camera.html`), releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these, and right before the merge the branch must be current with `main` and tested.
 - After a merge, the PR's author (for a Dependabot PR, whoever handled it) checks the runs on `main`. If `main` is red, turn off pending auto-merges and fix or revert it before anything else is merged.
 - Never use `--admin`. It bypasses the checks.
 - Publish a release only when the maintainer asks for one.

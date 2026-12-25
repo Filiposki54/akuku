@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -255,14 +255,14 @@ test('Final tested SHA is enforced for code PRs and skipped for docs-only PRs', 
   assert.deepEqual(docsOnly, []);
 });
 
-test('only the listed packaging tests need no maintainer', () => {
+test('in packaging/ only an edit of the camera test page needs no maintainer', () => {
   const errorsFor = (...changedFiles) =>
     checkPolicy({ changedFiles, diffText: '', readFile: () => '', labels: [], autoMerge: true, prBody: VALID_BODY, headSha: HEAD });
 
-  for (const file of ['test-camera.html', 'test-linux-camera.sh', 'test-windows-apps.py']) {
-    assert.deepEqual(errorsFor(`packaging/${file}`), []);
-  }
+  assert.deepEqual(errorsFor('packaging/test-camera.html'), []);
   for (const file of [
+    'packaging/test-linux-camera.sh',
+    'packaging/test-windows-apps.py',
     'packaging/test-install.sh',
     'packaging/test-install-usb.sh',
     'packaging/test-windows.sh',
@@ -274,8 +274,23 @@ test('only the listed packaging tests need no maintainer', () => {
     'src/crypto.rs',
   ]) {
     assert.equal(errorsFor(file).length, 2, file);
-    assert.equal(errorsFor('packaging/test-camera.html', file).length, 2, `${file} with a listed test`);
+    assert.equal(errorsFor('packaging/test-camera.html', file).length, 2, `${file} with the camera page`);
   }
+});
+
+test('turning the camera test page into a symlink needs the maintainer', (t) => {
+  const repo = new Repo(t);
+  repo.commit('page', { 'packaging/test-camera.html': 'x\n' });
+  rmSync(join(repo.dir, 'packaging/test-camera.html'));
+  symlinkSync('/etc/hostname', join(repo.dir, 'packaging/test-camera.html'));
+  repo.commit('symlink', {});
+  const errors = checkPolicy({
+    changedFiles: changedFilesBetween('HEAD^', 'HEAD', repo.dir),
+    diffText: repo.git('diff', '-U0', 'HEAD^...HEAD'),
+    readFile: () => '',
+    labels: [],
+  });
+  assert.match(errors.join(), /sensitive paths changed \(packaging\/test-camera\.html\)/);
 });
 
 test('a path with special characters stays sensitive', (t) => {
@@ -394,6 +409,11 @@ test('any other commit after the tested one needs a new test', (t) => {
       repo.tested = repo.commit('attributes', { '.gitattributes': '* merge=union\n' });
       repo.onMain('conflict', { 'src/draw.rs': 'uno\ntwo\nthree\nfour\nFIVE\n' });
       repo.merge('main');
+    },
+    'a conflict caused by -merge and resolved by hand': (repo) => {
+      repo.tested = repo.commit('attributes', { '.gitattributes': 'src/draw.rs -merge\n' });
+      assert.throws(() => repo.merge('main'));
+      repo.commit("Merge branch 'main' into pr", { 'src/draw.rs': 'ONE\ntwo\nthree\nfour\nFIVE\n' });
     },
     'a merge of a branch that is not main': (repo) => {
       repo.git('switch', '-q', '-c', 'side', 'main');

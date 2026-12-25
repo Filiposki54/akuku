@@ -29,18 +29,10 @@ const SENSITIVE_EXACT = new Set([
 
 const SENSITIVE_PREFIXES = ['packaging/', '.github/', '.claude/hooks/'];
 
-// Tests that no package contains; CI runs them on finished packages. List exact files only, so a new
-// file in packaging/ stays sensitive. test-camera.html is also the camera page of the release test in
-// the maintainer's VM: a wrong edit can spoil that verdict, but not a package.
-// These stay sensitive on purpose:
-// - test-install.sh and test-install-usb.sh run in the job that then uploads the Linux package;
-// - test-windows.sh and test-windows.ps1 give the release verdict on the maintainer's machine;
-// - test-windows-cameras.ps1 checks that the elevated installer refuses untrusted files.
-const ROUTINE_TESTS = new Set([
-  'packaging/test-camera.html',
-  'packaging/test-linux-camera.sh',
-  'packaging/test-windows-apps.py',
-]);
+// The only file in packaging/ that needs no maintainer: the camera page of the tests, which no package
+// contains. The release test in the maintainer's VM opens it too, so a wrong edit can spoil that
+// verdict. The test scripts stay sensitive: each decides alone whether its CI job or release test passes.
+const CAMERA_TEST_PAGE = 'packaging/test-camera.html';
 
 const MAIN_REF = 'refs/remotes/origin/main';
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -56,7 +48,6 @@ const CODE_PREFIXES = [
 const CODE_EXACT = new Set(['Cargo.toml', 'Cargo.lock']);
 
 export function isSensitivePath(path) {
-  if (ROUTINE_TESTS.has(path)) return false;
   return SENSITIVE_EXACT.has(path) || SENSITIVE_PREFIXES.some((p) => path.startsWith(p));
 }
 
@@ -183,8 +174,9 @@ function hasBlanketKill(text) {
 
 // True when only clean merges of main follow `tested` on the way to `head`. Git repeats every merge:
 // a conflict is an error, an extra edit gives another tree. The merged commit must have been the tip
-// of main (first parents), not a commit of a branch merged there. The empty attribute source keeps a
-// `merge=union` in .gitattributes from hiding a conflict. Any git error means false.
+// of main (first parents), not a commit of a branch merged there. .gitattributes can hide a conflict
+// (`merge=union`) or cause one (`-merge`), so the merge must be clean without it and with it. Any git
+// error means false.
 export function onlyCleanMainMerges(tested, head, cwd = process.cwd()) {
   const git = (...args) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -194,8 +186,10 @@ export function onlyCleanMainMerges(tested, head, cwd = process.cwd()) {
     while (!commit.startsWith(tested.toLowerCase())) {
       const [, branch, main, ...others] = git('rev-list', '--parents', '-n', '1', commit).split(' ');
       if (!mainTips.has(main) || others.length > 0) return false;
-      const cleanTree = git(`--attr-source=${EMPTY_TREE}`, 'merge-tree', '--write-tree', branch, main);
-      if (cleanTree !== git('rev-parse', `${commit}^{tree}`)) return false;
+      const tree = git('rev-parse', `${commit}^{tree}`);
+      for (const attributes of [EMPTY_TREE, branch]) {
+        if (git(`--attr-source=${attributes}`, 'merge-tree', '--write-tree', branch, main) !== tree) return false;
+      }
       commit = branch;
     }
     return true;
@@ -218,7 +212,11 @@ export function checkPolicy({
   const added = parseAddedLines(diffText);
 
   // 1. Sensitive paths -> needs-maintainer label and no auto-merge.
-  const sensitive = changedFiles.filter(isSensitivePath);
+  // A symlink could make the release test copy another file of the maintainer's computer.
+  const addsSymlink = /^new file mode 120000$/m.test(diffText);
+  const sensitive = changedFiles.filter(
+    (path) => isSensitivePath(path) && (path !== CAMERA_TEST_PAGE || addsSymlink),
+  );
   if (cargoVersionChanged(added, readFile)) {
     sensitive.push('Cargo.toml (version bump)');
   }
