@@ -32,6 +32,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import winreg
 import zlib
 from pathlib import Path
@@ -169,23 +170,31 @@ class Check:
 class Server:
     """Serves the test page on localhost and collects each browser's result."""
 
+    START_LIMIT = 180
+
     def __init__(self):
         page = (ROOT / "test-camera.html").read_bytes()
         self.results = {}
+        self.stages = {}
         self.lock = threading.Condition()
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                owner.stage(self.path, "page requested")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(page)
 
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
                 self.send_response(204)
                 self.end_headers()
+                if self.path.startswith("/stage?"):
+                    owner.stage(self.path, body.decode())
+                    return
+                body = json.loads(body)
                 with owner.lock:
                     owner.results[body["browser"]] = body
                     owner.lock.notify_all()
@@ -197,15 +206,36 @@ class Server:
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
+    def opened(self, browser):
+        with self.lock:
+            self.stages[browser] = [(time.monotonic(), "opened")]
+
+    def stage(self, path, text):
+        browser = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("browser", [None])[0]
+        with self.lock:
+            if browser in self.stages:
+                self.stages[browser].append((time.monotonic(), text))
+                self.lock.notify_all()
+
+    def timeline(self, browser):
+        with self.lock:
+            stages = list(self.stages[browser])
+        return ", ".join(f"{text} {at - stages[0][0]:.1f} s" for at, text in stages[1:]) or "never asked for the page"
+
     def url(self, browser, expect, sizes, hold, default_rate=False):
         url = f"http://127.0.0.1:{self.port}/?browser={browser}&expect={expect}&sizes={','.join(sizes)}&hold={hold}"
         return url + ("&rate=default" if default_rate else "")
 
+    def loaded(self, browser):
+        return browser in self.results or any(text == "page loaded" for _, text in self.stages[browser])
+
     def wait(self, names, timeout):
-        end = time.time() + timeout
+        """Each browser's result, or None. `timeout` is for the camera part and starts once every
+        browser has loaded the page: on a fresh CI machine the first round, browser start included,
+        took up to 55 s even when it passed."""
         with self.lock:
-            while not all(n in self.results for n in names) and time.time() < end:
-                self.lock.wait(1)
+            if self.lock.wait_for(lambda: all(self.loaded(n) for n in names), self.START_LIMIT):
+                self.lock.wait_for(lambda: all(n in self.results for n in names), timeout)
             return {n: self.results.pop(n, None) for n in names}
 
 
@@ -231,6 +261,7 @@ class Browser:
         self.kind = kind
         self.exe = next((p for p in self.PATHS[kind] if Path(p).exists()), None)
         self.profile = Path(tempfile.mkdtemp(prefix=f"{kind}-", dir=work))
+        self.name = self.profile.name  # new in each round, so a late message cannot count for the next one
         self.proc = None
 
     def version(self):
@@ -298,14 +329,18 @@ class Run:
         try:
             for b in browsers:
                 print(f"{b.kind}: {b.version()}", flush=True)
-                b.open(self.server.url(b.kind, expect, sizes, hold, default_rate))
-            got = self.server.wait(kinds, timeout=60 + len(sizes) * hold * 2)
+                self.server.opened(b.name)
+                b.open(self.server.url(b.name, expect, sizes, hold, default_rate))
+            got = self.server.wait([b.name for b in browsers], timeout=60 + len(sizes) * hold * 2)
         finally:
             for b in browsers:
                 b.close()
-        for kind, result in got.items():
+        for b in browsers:
+            kind, result = b.kind, got[b.name]
+            print(f"{kind} ({expect}) steps: {self.server.timeline(b.name)}", flush=True)
             if result is None:
-                self.results.check(False, f"{kind} ({expect}): no result", f"{kind} gave no result")
+                problem = "gave no result" if self.server.loaded(b.name) else f"did not load the page in {self.server.START_LIMIT} s"
+                self.results.check(False, f"{kind} ({expect}): {problem}", f"{kind} {problem}")
                 continue
             if "error" in result:
                 self.results.check(False, f"{kind} ({expect}): {result['error']}; cameras: {result['cameras']}", f"{kind}: {result['error']}")
@@ -315,9 +350,9 @@ class Run:
                 if png:
                     suffix = "-default-rate" if default_rate else ""
                     (PROOF / f"{kind}-{expect}-{r['asked']}{suffix}.png").write_bytes(base64.b64decode(png.split(",", 1)[1]))
-                line = f"{kind} ({expect}) asked {r['asked']}: got {r.get('got')} (track {r.get('settings')}, {r.get('fps')} fps), {r['verdict']}"
+                line = f"{kind} ({expect}) asked {r['asked']}: got {r.get('got')} (track {r.get('settings')}, received {r.get('received')} fps, painted {r.get('painted')} fps), {r['verdict']}"
                 self.results.check(r["ok"], line, f"{kind} {expect} {r['asked']}: {r['verdict']}")
-        return got
+        return {b.kind: got[b.name] for b in browsers}
 
     def overlap(self, got):
         """How long Chrome and Firefox held the camera at the same time."""
