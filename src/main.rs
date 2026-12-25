@@ -15,6 +15,7 @@ mod framing;
 mod i18n;
 mod iphone;
 mod nametag;
+mod network;
 mod output;
 mod rtc;
 mod server;
@@ -175,7 +176,7 @@ fn handle_signals(shared: Arc<shared::Shared>) {
 #[cfg(not(target_os = "linux"))]
 fn handle_signals(_: Arc<shared::Shared>) {}
 
-/// Installer steps for the Windows 11 camera. They are not in --help.
+/// Installer steps for the Windows camera. They are not in --help.
 #[cfg(windows)]
 fn camera_command() -> Option<i32> {
     use akuku_camera::VirtualCamera;
@@ -211,7 +212,8 @@ fn main() {
     update::Updater::cleanup_temp(&setup.state_dir);
     #[cfg(windows)]
     akuku_camera::VirtualCamera::cleanup_legacy_user_install();
-    let shared = Arc::new(shared::Shared::new(setup.token.clone(), setup.wifi.clone()));
+    let reach = setup.network.reach(setup.ip);
+    let shared = Arc::new(shared::Shared::new(setup.token.clone(), reach.wifi.clone()));
     shared.set_size(
         cfg.size
             .or_else(setup::saved_size)
@@ -228,25 +230,8 @@ fn main() {
         "USB:   plug in an Android phone with USB debugging enabled, the page opens by itself"
     );
     println!("       or turn on Personal Hotspot on an iPhone, plug it in and scan the code");
-    match &setup.wifi {
-        Some(link) => {
-            let url = link.url(&setup.token);
-            println!("Wi-Fi: scan the code in the window or open on the phone:\n       {url}");
-        }
-        None => println!("Wi-Fi: no local network address found (use --ip)"),
-    }
-
-    if let Some(link) = setup
-        .local
-        .as_ref()
-        .filter(|l| Some(*l) != setup.wifi.as_ref())
-    {
-        println!(
-            "       without internet (the browser will warn about the certificate):\n       {}",
-            link.url(&setup.token)
-        );
-    }
-    if let Some(rtc) = setup.rtc.map(Arc::new) {
+    reach.print(&setup.token);
+    if let Some(rtc) = setup.network.rtc.clone() {
         let watch = (shared.clone(), rtc.clone());
         thread::Builder::new()
             .name("iphone".into())
@@ -265,7 +250,15 @@ fn main() {
     }
     {
         let shared = shared.clone();
-        let tls = setup.tls.clone();
+        let (follow, tls) = tokio::sync::watch::channel(reach.tls);
+        if cfg.ip.is_none() {
+            let shared = shared.clone();
+            let (network, ip) = (setup.network, setup.ip);
+            thread::Builder::new()
+                .name("network".into())
+                .spawn(move || network.watch(shared, ip, follow))
+                .unwrap();
+        }
         thread::Builder::new()
             .name("server".into())
             .spawn(move || server::run(shared, tls))

@@ -5,6 +5,9 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- Windows 10 works again: AkukuSetup.exe installs there and adds the DirectShow camera that browsers and
+  call apps read. The Camera app and other Store apps still need Windows 11.
+
 ## v0.7.0
 
 - Desktop & tray: added language switching (`Auto`, English, Polish, Spanish, Japanese) persisted across restarts, with localized desktop UI, tray menus, and update notices. (#105)

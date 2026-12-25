@@ -190,8 +190,13 @@ async function runWindows() {
       video.srcObject = stream;
       await video.play();
       await sleep(3000);
-      const { data } = capture(160, 90);
-      const { mean, sd } = lumaStats(data, false);
+      // Edge's fake camera pulses, so one frame can be almost flat. Keep the most varied of 2 seconds.
+      let { mean, sd } = lumaStats(capture(160, 90).data, false);
+      for (let i = 0; i < 10; i++) {
+        await sleep(200); // sleep-ok: samples the pulse over time
+        const next = lumaStats(capture(160, 90).data, false);
+        if (next.sd > sd) ({ mean, sd } = next);
+      }
       const s = stream.getVideoTracks()[0].getSettings();
       text += `\n${cam.label}: ${s.width}x${s.height} ${Math.round(s.frameRate)} fps mean=${mean.toFixed(1)} sd=${sd.toFixed(1)}`;
       // The DirectShow camera is "Akuku". Windows adds a translated suffix to the Media Foundation

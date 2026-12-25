@@ -19,6 +19,8 @@ pub enum Link {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UsbState {
     Absent,
+    /// An Android phone is on USB, but this computer has no adb.
+    NoAdb,
     NoDebugging,
     Unauthorized,
     Ready,
@@ -225,6 +227,7 @@ impl ActiveLink {
 }
 
 struct State {
+    wifi: Option<PageLink>,
     iphone: Option<PageLink>,
     active: ActiveLink,
     usb: UsbState,
@@ -242,6 +245,8 @@ struct State {
     size: (u32, u32),
     base_size: (u32, u32),
     size_busy: bool,
+    camera_in_use: bool,
+    size_refused: bool,
     lenses: Vec<Lens>,
     direct: Option<Direct>,
     generation: u64,
@@ -256,6 +261,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         State {
+            wifi: None,
             iphone: None,
             active: ActiveLink::default(),
             usb: UsbState::Absent,
@@ -273,6 +279,8 @@ impl Default for State {
             size: (1280, 720),
             base_size: (1280, 720),
             size_busy: false,
+            camera_in_use: false,
+            size_refused: false,
             lenses: Vec::new(),
             direct: None,
             generation: 0,
@@ -288,7 +296,6 @@ impl Default for State {
 
 pub struct Shared {
     pairing: Mutex<Pairing>,
-    wifi: Option<PageLink>,
     queue: Mutex<Queue>,
     wake: Condvar,
     need_key: AtomicBool,
@@ -306,13 +313,15 @@ impl Shared {
                 token,
                 generation: 0,
             }),
-            wifi,
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
             need_key: AtomicBool::new(false),
             framing: AtomicBool::new(false),
             frame: Mutex::new(None),
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                wifi,
+                ..State::default()
+            }),
             state_dir: OnceLock::new(),
             tag: crate::nametag::Tag::default(),
         }
@@ -346,8 +355,12 @@ impl Shared {
     }
 
     pub fn wifi_url(&self) -> Option<String> {
-        let token = self.pairing().token;
-        self.wifi.as_ref().map(|link| link.url(&token))
+        let link = self.state.lock().unwrap().wifi.clone()?;
+        Some(link.url(&self.pairing().token))
+    }
+
+    pub fn set_wifi_link(&self, link: Option<PageLink>) {
+        self.state.lock().unwrap().wifi = link;
     }
 
     /// The state directory, set once at startup. While it is unset (in tests) nothing is
@@ -720,6 +733,7 @@ impl Shared {
     pub fn set_size(&self, size: (u32, u32)) {
         let mut s = self.state.lock().unwrap();
         s.size = size;
+        s.size_refused = false;
         if size != crate::setup::UHD {
             s.base_size = size;
         }
@@ -732,6 +746,31 @@ impl Shared {
     #[cfg(target_os = "linux")]
     pub fn set_size_busy(&self) {
         self.state.lock().unwrap().size_busy = true;
+    }
+
+    /// Another program started or stopped reading the virtual camera.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn set_camera_in_use(&self, in_use: bool) {
+        let mut s = self.state.lock().unwrap();
+        s.camera_in_use = in_use;
+        s.size_refused &= in_use;
+    }
+
+    /// Refuses a new size while another program reads the virtual camera: the driver keeps the
+    /// old one until that program stops, so trying would only restart the phone's camera.
+    pub fn refuse_size(&self, size: (u32, u32)) -> bool {
+        let mut s = self.state.lock().unwrap();
+        let refused = s.camera_in_use && s.size != size;
+        if refused {
+            s.size_busy = true;
+            s.size_refused = true;
+        }
+        refused
+    }
+
+    /// A new size was refused and the program that blocks it still reads the camera.
+    pub fn size_refused(&self) -> bool {
+        self.state.lock().unwrap().size_refused
     }
 
     pub fn take_size_busy(&self) -> bool {
