@@ -5,7 +5,8 @@
 // 2. Added lines in tests must not introduce blind sleep / Start-Sleep polling unless
 //    explicitly justified with `sleep-ok: <reason>`.
 // 3. Scripts must not introduce blanket `pkill`/`killall` against `akuku` or `adb`.
-// 4. PRs touching code/packaging/CI must declare a `Final tested SHA:` matching HEAD.
+// 4. PRs touching code/packaging/CI must declare a `Final tested SHA:` matching HEAD. On a PR that
+//    needs no maintainer, clean merges of main may follow the tested commit.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,15 @@ const SENSITIVE_EXACT = new Set([
 ]);
 
 const SENSITIVE_PREFIXES = ['packaging/', '.github/', '.claude/hooks/'];
+
+// The only file in packaging/ that needs no maintainer: the camera page of the tests, which no package
+// contains. The CI camera tests and the release test in the maintainer's VM read the picture result from
+// it, so a wrong edit can spoil those verdicts. The test scripts stay sensitive: each decides alone
+// whether its CI job or release test passes.
+const CAMERA_TEST_PAGE = 'packaging/test-camera.html';
+
+const MAIN_REF = 'refs/remotes/origin/main';
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 const CODE_PREFIXES = [
   'src/',
@@ -163,6 +173,32 @@ function hasBlanketKill(text) {
   return /\b(?:pkill|killall)\b[^\n]*\b(?:akuku|adb)\b/.test(text);
 }
 
+// True when only clean merges of main follow `tested` on the way to `head`. Git repeats every merge:
+// a conflict is an error, an extra edit gives another tree. The merged commit must have been the tip
+// of main (first parents), not a commit of a branch merged there. .gitattributes can hide a conflict
+// (`merge=union`) or cause one (`-merge`), so the merge must be clean without it and with it. Any git
+// error means false.
+export function onlyCleanMainMerges(tested, head, cwd = process.cwd()) {
+  const git = (...args) =>
+    execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  try {
+    const mainTips = new Set(git('rev-list', '--first-parent', MAIN_REF).split('\n'));
+    let commit = git('rev-parse', '--verify', `${head}^{commit}`);
+    while (!commit.startsWith(tested.toLowerCase())) {
+      const [, branch, main, ...others] = git('rev-list', '--parents', '-n', '1', commit).split(' ');
+      if (!mainTips.has(main) || others.length > 0) return false;
+      const tree = git('rev-parse', `${commit}^{tree}`);
+      for (const attributes of [EMPTY_TREE, branch]) {
+        if (git(`--attr-source=${attributes}`, 'merge-tree', '--write-tree', branch, main) !== tree) return false;
+      }
+      commit = branch;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function checkPolicy({
   changedFiles,
   diffText,
@@ -171,12 +207,17 @@ export function checkPolicy({
   autoMerge = false,
   prBody = null,
   headSha = null,
+  cleanMainMerges = onlyCleanMainMerges,
 }) {
   const errors = [];
   const added = parseAddedLines(diffText);
 
   // 1. Sensitive paths -> needs-maintainer label and no auto-merge.
-  const sensitive = changedFiles.filter(isSensitivePath);
+  // A symlink could make the release test copy another file of the maintainer's computer.
+  const addsSymlink = /^new file mode 120000$/m.test(diffText);
+  const sensitive = changedFiles.filter(
+    (path) => isSensitivePath(path) && (path !== CAMERA_TEST_PAGE || addsSymlink),
+  );
   if (cargoVersionChanged(added, readFile)) {
     sensitive.push('Cargo.toml (version bump)');
   }
@@ -219,21 +260,37 @@ export function checkPolicy({
     }
   }
 
-  // 3. Final tested SHA matches HEAD when PR touches code/packaging/CI.
+  // 3. Final tested SHA matches HEAD when PR touches code/packaging/CI. Clean merges of main may
+  // follow it only when neither the paths nor the label say that the maintainer must merge.
+  const routine = sensitive.length === 0 && labels !== null && !labels.includes('needs-maintainer');
   if (prBody !== null && headSha && changedFiles.some(isCodePath)) {
     const m = prBody.match(/Final tested SHA:\s*`?([0-9a-fA-F]{7,40})`?/);
     if (!m) {
       errors.push(
         `PR body must include 'Final tested SHA: <sha>' matching ${headSha.slice(0, 7)} (re-verify on the final pushed commit)`,
       );
-    } else if (!headSha.toLowerCase().startsWith(m[1].toLowerCase())) {
+    } else if (
+      !headSha.toLowerCase().startsWith(m[1].toLowerCase()) &&
+      !(routine && cleanMainMerges(m[1], headSha))
+    ) {
       errors.push(
-        `Final tested SHA (${m[1]}) does not match PR head (${headSha.slice(0, 7)}); re-verify and update the PR body`,
+        `Final tested SHA (${m[1]}) does not match PR head (${headSha.slice(0, 7)}); re-verify and update the PR body` +
+          (routine ? ' (only clean merges of main may follow the tested commit)' : ''),
       );
     }
   }
 
   return errors;
+}
+
+// `-z` keeps git from quoting a path with special characters, which would hide its folder.
+export function changedFilesBetween(base, head, cwd = process.cwd()) {
+  return execFileSync('git', ['diff', '-z', '--name-only', '--no-renames', `${base}...${head}`], {
+    cwd,
+    encoding: 'utf8',
+  })
+    .split('\0')
+    .filter(Boolean);
 }
 
 function main() {
@@ -247,11 +304,7 @@ function main() {
     process.exit(2);
   }
 
-  const changedFiles = execFileSync('git', ['diff', '--name-only', '--no-renames', `${base}...${head}`], {
-    encoding: 'utf8',
-  })
-    .split('\n')
-    .filter(Boolean);
+  const changedFiles = changedFilesBetween(base, head);
 
   const diffText = execFileSync('git', ['diff', '-U0', `${base}...${head}`], {
     encoding: 'utf8',
