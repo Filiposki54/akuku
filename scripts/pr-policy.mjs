@@ -5,7 +5,8 @@
 // 2. Added lines in tests must not introduce blind sleep / Start-Sleep polling unless
 //    explicitly justified with `sleep-ok: <reason>`.
 // 3. Scripts must not introduce blanket `pkill`/`killall` against `akuku` or `adb`.
-// 4. PRs touching code/packaging/CI must declare a `Final tested SHA:` matching HEAD.
+// 4. PRs touching code/packaging/CI must declare a `Final tested SHA:` matching HEAD. On a PR that
+//    needs no maintainer, clean merges of main may follow the tested commit.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,20 @@ const SENSITIVE_EXACT = new Set([
 
 const SENSITIVE_PREFIXES = ['packaging/', '.github/', '.claude/hooks/'];
 
+// Tests that no package contains and that cannot change a release: CI runs them on finished packages.
+// List exact files only, so a new file in packaging/ stays sensitive. These stay sensitive on purpose:
+// - test-install.sh and test-install-usb.sh run in the job that then uploads the Linux package;
+// - test-windows.sh and test-windows.ps1 give the release verdict on the maintainer's machine;
+// - test-windows-cameras.ps1 checks that the elevated installer refuses untrusted files.
+const RELEASE_NEUTRAL_TESTS = new Set([
+  'packaging/test-camera.html',
+  'packaging/test-linux-camera.sh',
+  'packaging/test-windows-apps.py',
+]);
+
+const MAIN_REF = 'refs/remotes/origin/main';
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
 const CODE_PREFIXES = [
   'src/',
   'camera/',
@@ -39,6 +54,7 @@ const CODE_PREFIXES = [
 const CODE_EXACT = new Set(['Cargo.toml', 'Cargo.lock']);
 
 export function isSensitivePath(path) {
+  if (RELEASE_NEUTRAL_TESTS.has(path)) return false;
   return SENSITIVE_EXACT.has(path) || SENSITIVE_PREFIXES.some((p) => path.startsWith(p));
 }
 
@@ -163,6 +179,28 @@ function hasBlanketKill(text) {
   return /\b(?:pkill|killall)\b[^\n]*\b(?:akuku|adb)\b/.test(text);
 }
 
+// True when only clean merges of main follow `tested` on the way to `head`. Git repeats every merge:
+// a resolved conflict or an extra edit gives another tree. The empty attribute source keeps a
+// `merge=union` in .gitattributes from hiding a conflict. Any git error means false.
+export function onlyCleanMainMerges(tested, head, cwd = process.cwd()) {
+  const git = (...args) =>
+    execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  try {
+    let commit = git('rev-parse', '--verify', `${head}^{commit}`);
+    while (!commit.startsWith(tested.toLowerCase())) {
+      const [, branch, main] = git('rev-list', '--parents', '-n', '1', commit).split(' ');
+      if (!main) return false;
+      git('merge-base', '--is-ancestor', main, MAIN_REF);
+      const cleanTree = git(`--attr-source=${EMPTY_TREE}`, 'merge-tree', '--write-tree', branch, main);
+      if (cleanTree !== git('rev-parse', `${commit}^{tree}`)) return false;
+      commit = branch;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function checkPolicy({
   changedFiles,
   diffText,
@@ -171,6 +209,7 @@ export function checkPolicy({
   autoMerge = false,
   prBody = null,
   headSha = null,
+  cleanMainMerges = onlyCleanMainMerges,
 }) {
   const errors = [];
   const added = parseAddedLines(diffText);
@@ -219,16 +258,22 @@ export function checkPolicy({
     }
   }
 
-  // 3. Final tested SHA matches HEAD when PR touches code/packaging/CI.
+  // 3. Final tested SHA matches HEAD when PR touches code/packaging/CI. Clean merges of main may
+  // follow it only when neither the paths nor the label say that the maintainer must merge.
+  const routine = sensitive.length === 0 && labels !== null && !labels.includes('needs-maintainer');
   if (prBody !== null && headSha && changedFiles.some(isCodePath)) {
     const m = prBody.match(/Final tested SHA:\s*`?([0-9a-fA-F]{7,40})`?/);
     if (!m) {
       errors.push(
         `PR body must include 'Final tested SHA: <sha>' matching ${headSha.slice(0, 7)} (re-verify on the final pushed commit)`,
       );
-    } else if (!headSha.toLowerCase().startsWith(m[1].toLowerCase())) {
+    } else if (
+      !headSha.toLowerCase().startsWith(m[1].toLowerCase()) &&
+      !(routine && cleanMainMerges(m[1], headSha))
+    ) {
       errors.push(
-        `Final tested SHA (${m[1]}) does not match PR head (${headSha.slice(0, 7)}); re-verify and update the PR body`,
+        `Final tested SHA (${m[1]}) does not match PR head (${headSha.slice(0, 7)}); re-verify and update the PR body` +
+          (routine ? ' (only clean merges of main may follow the tested commit)' : ''),
       );
     }
   }
