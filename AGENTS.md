@@ -31,7 +31,7 @@ Keep a needed regression test in the same PR as the fix. If the review found a m
 
 - For a routine change, such as a bug fix or a small feature, enable auto-merge with `gh pr merge <n> --auto --squash`. GitHub merges it when the required checks pass: `linux`, `linux-package`, `linux-camera`, `windows`, `phone-e2e`, `GitGuardian Security Checks` and `public-check`.
 - Being `BEHIND` is not a reason to update a routine PR. Merge `main` into it only on a conflict, or when `main` changed the same files or behavior the PR depends on.
-- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging, releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these, and right before the merge the branch must be current with `main` and tested.
+- Do not enable auto-merge on a change to security, pairing, TLS, WebRTC, network exposure, packaging (except `packaging/test-camera.html`), releases or CI. Add the `needs-maintainer` label and a one-line comment that gives the reason. The maintainer merges these, and right before the merge the branch must be current with `main` and tested.
 - After a merge, the PR's author (for a Dependabot PR, whoever handled it) checks the runs on `main`. If `main` is red, turn off pending auto-merges and fix or revert it before anything else is merged.
 - Never use `--admin`. It bypasses the checks.
 - Publish a release only when the maintainer asks for one.
@@ -60,7 +60,7 @@ Proof is not automatically a permanent test:
 - **Frontend/UI changes** are verified by running the real surface and attaching cropped before/after screenshots. New user-visible features get a `features.json` scenario, while cosmetic or layout tweaks do not need brittle unit tests.
 - **Narrow or type-guaranteed fixes** may keep zero permanent tests (`Tests kept: none` in the PR body with a short reason). Do not test what Rust's types already guarantee or test your own mocks.
 - **No blind sleeps** (`sleep`, `Start-Sleep`) in new tests; wait on the actual state or event.
-- **Re-verify after review edits:** the tested commit SHA must match the final pushed commit SHA.
+- **Re-verify after review edits:** the tested commit SHA must match the final pushed commit SHA. On a routine PR, only conflict-free merges of `main` with no edits of their own may follow the tested commit.
 
 A check that stays green under its mutation is fixed or deleted, never kept. A step that could not run is reported as `SKIP`, never as `PASS`. The `phone-e2e` workflow fails when a feature has no passing check. It runs this commit's phone page with this commit's Akuku and with the latest release, because Pages publishes the page to every user at once.
 
