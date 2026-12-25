@@ -331,8 +331,7 @@ replace_once() {
     if (s.split(a).length !== 2) process.exit(1); fs.writeFileSync(f, s.replace(a, () => b));' "$1" "$2" "$3"
 }
 
-# Every mutation compiles with these, so all of them share one build of the dependencies, and only
-# the code an edit reaches is compiled again.
+# Every Rust mutation compiles with these, so all of them share one build of the dependencies.
 MUTANT_CARGO=(--release --locked --config 'profile.release.lto=false' --config 'profile.release.incremental=true'
   -q --manifest-path "$ROOT/Cargo.toml")
 
@@ -374,9 +373,11 @@ rust_mutant() {
   local path=$ROOT/$file target=${AKUKU_VERIFY_MUTATE_TARGET:-${TMPDIR:-/tmp}/akuku-mutate-target}
   local pkg_args=()
   [[ $file == camera/* ]] && pkg_args=(-p akuku-camera)
+  # The tests do not need an optimized Akuku, and without it one edit took 5 s in CI instead of 14 s.
+  local cargo_args=("${MUTANT_CARGO[@]}" --config 'profile.release.package.akuku.opt-level=0')
   git -C "$ROOT" diff --quiet -- "$file" || { echo "FAIL: [mutant/$id] $file has uncommitted changes; not touching it"; return 1; }
   if [[ ! -f $target/baseline-ok ]]; then
-    CARGO_TARGET_DIR=$target cargo test "${MUTANT_CARGO[@]}" > "$out/cargo-baseline.log" 2>&1 \
+    CARGO_TARGET_DIR=$target cargo test "${cargo_args[@]}" > "$out/cargo-baseline.log" 2>&1 \
       || { echo "FAIL: [mutant/$id] cargo test fails without any mutation (baseline)"; return 1; }
     touch "$target/baseline-ok"
   fi
@@ -384,7 +385,7 @@ rust_mutant() {
   trap 'cp "$out/$id.orig" "$path"' EXIT INT TERM
   replace_once "$path" "${edit%% ==> *}" "${edit#* ==> }" \
     || { cp "$out/$id.orig" "$path"; trap - EXIT INT TERM; echo "FAIL: [mutant/$id] $file no longer has: ${edit%% ==> *}"; return 1; }
-  CARGO_TARGET_DIR=$target cargo test "${MUTANT_CARGO[@]}" "${pkg_args[@]}" "$test" > "$out/$id.log" 2>&1; s=$?
+  CARGO_TARGET_DIR=$target cargo test "${cargo_args[@]}" "${pkg_args[@]}" "$test" > "$out/$id.log" 2>&1; s=$?
   cp "$out/$id.orig" "$path"; trap - EXIT INT TERM
   if grep -q 'could not compile' "$out/$id.log"; then echo "FAIL: [mutant/$id] the mutated code does not compile"; return 1; fi
   # Red counts only when the named test failed and no other test did.
