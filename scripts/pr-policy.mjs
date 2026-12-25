@@ -30,8 +30,9 @@ const SENSITIVE_EXACT = new Set([
 const SENSITIVE_PREFIXES = ['packaging/', '.github/', '.claude/hooks/'];
 
 // The only file in packaging/ that needs no maintainer: the camera page of the tests, which no package
-// contains. The release test in the maintainer's VM opens it too, so a wrong edit can spoil that
-// verdict. The test scripts stay sensitive: each decides alone whether its CI job or release test passes.
+// contains. The CI camera tests and the release test in the maintainer's VM read the picture result from
+// it, so a wrong edit can spoil those verdicts. The test scripts stay sensitive: each decides alone
+// whether its CI job or release test passes.
 const CAMERA_TEST_PAGE = 'packaging/test-camera.html';
 
 const MAIN_REF = 'refs/remotes/origin/main';
