@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { checkPolicy, onlyCleanMainMerges } from './pr-policy.mjs';
+import { changedFilesBetween, checkPolicy, isSensitivePath, onlyCleanMainMerges } from './pr-policy.mjs';
 
 const HEAD = '1234567890abcdef1234567890abcdef12345678';
 const VALID_BODY = `## Verification\n- Final tested SHA: \`1234567\`\n`;
@@ -278,6 +278,13 @@ test('only the listed packaging tests need no maintainer', () => {
   }
 });
 
+test('a path with special characters stays sensitive', (t) => {
+  const repo = new Repo(t);
+  repo.commit('odd name', { 'packaging/t\u00e9st.txt': 'x\n' });
+  const files = changedFilesBetween('HEAD^', 'HEAD', repo.dir);
+  assert.deepEqual(files.filter(isSensitivePath), ['packaging/t\u00e9st.txt']);
+});
+
 // A repository with a tested commit on `pr`, while main has moved on without touching the same lines.
 class Repo {
   constructor(t) {
@@ -369,6 +376,20 @@ test('any other commit after the tested one needs a new test', (t) => {
       assert.throws(() => repo.merge('main'));
       repo.commit("Merge branch 'main' into pr", { 'src/draw.rs': 'ONE\ntwo\nthree\nfour\nFIVE\n' });
     },
+    'a conflict committed with its markers': (repo) => {
+      repo.onMain('conflict', { 'src/draw.rs': 'uno\ntwo\nthree\nfour\nFIVE\n' });
+      const parents = [repo.git('rev-parse', 'pr'), repo.git('rev-parse', 'main')];
+      let tree;
+      assert.throws(
+        () => repo.git('merge-tree', '--write-tree', ...parents),
+        ({ status, stdout }) => {
+          tree = stdout.split('\n')[0];
+          return status === 1;
+        },
+      );
+      const flags = parents.flatMap((p) => ['-p', p]);
+      repo.git('reset', '-q', '--hard', repo.git('commit-tree', tree, ...flags, '-m', 'merge'));
+    },
     'a conflict hidden by merge=union': (repo) => {
       repo.tested = repo.commit('attributes', { '.gitattributes': '* merge=union\n' });
       repo.onMain('conflict', { 'src/draw.rs': 'uno\ntwo\nthree\nfour\nFIVE\n' });
@@ -379,6 +400,22 @@ test('any other commit after the tested one needs a new test', (t) => {
       repo.commit('side', { 'src/side.rs': 'x\n' });
       repo.git('switch', '-q', 'pr');
       repo.merge('side');
+    },
+    'a branch that main merged and reverted': (repo) => {
+      repo.git('switch', '-q', '-c', 'side', 'main');
+      repo.commit('side', { 'src/side.rs': 'x\n' });
+      repo.git('switch', '-q', 'main');
+      repo.merge('--no-ff', 'side');
+      repo.git('revert', '--no-edit', '-m', '1', 'HEAD');
+      repo.git('update-ref', 'refs/remotes/origin/main', 'main');
+      repo.git('switch', '-q', 'pr');
+      repo.merge('side');
+    },
+    'a third parent': (repo) => {
+      repo.merge('main');
+      const other = repo.git('commit-tree', 'HEAD^{tree}', '-m', 'other');
+      const parents = ['HEAD^1', 'HEAD^2', other].flatMap((p) => ['-p', p]);
+      repo.git('reset', '-q', '--hard', repo.git('commit-tree', 'HEAD^{tree}', ...parents, '-m', 'merge'));
     },
     'a commit between two clean merges': (repo) => {
       repo.merge('main');

@@ -29,12 +29,14 @@ const SENSITIVE_EXACT = new Set([
 
 const SENSITIVE_PREFIXES = ['packaging/', '.github/', '.claude/hooks/'];
 
-// Tests that no package contains and that cannot change a release: CI runs them on finished packages.
-// List exact files only, so a new file in packaging/ stays sensitive. These stay sensitive on purpose:
+// Tests that no package contains; CI runs them on finished packages. List exact files only, so a new
+// file in packaging/ stays sensitive. test-camera.html is also the camera page of the release test in
+// the maintainer's VM: a wrong edit can spoil that verdict, but not a package.
+// These stay sensitive on purpose:
 // - test-install.sh and test-install-usb.sh run in the job that then uploads the Linux package;
 // - test-windows.sh and test-windows.ps1 give the release verdict on the maintainer's machine;
 // - test-windows-cameras.ps1 checks that the elevated installer refuses untrusted files.
-const RELEASE_NEUTRAL_TESTS = new Set([
+const ROUTINE_TESTS = new Set([
   'packaging/test-camera.html',
   'packaging/test-linux-camera.sh',
   'packaging/test-windows-apps.py',
@@ -54,7 +56,7 @@ const CODE_PREFIXES = [
 const CODE_EXACT = new Set(['Cargo.toml', 'Cargo.lock']);
 
 export function isSensitivePath(path) {
-  if (RELEASE_NEUTRAL_TESTS.has(path)) return false;
+  if (ROUTINE_TESTS.has(path)) return false;
   return SENSITIVE_EXACT.has(path) || SENSITIVE_PREFIXES.some((p) => path.startsWith(p));
 }
 
@@ -180,17 +182,18 @@ function hasBlanketKill(text) {
 }
 
 // True when only clean merges of main follow `tested` on the way to `head`. Git repeats every merge:
-// a resolved conflict or an extra edit gives another tree. The empty attribute source keeps a
+// a conflict is an error, an extra edit gives another tree. The merged commit must have been the tip
+// of main (first parents), not a commit of a branch merged there. The empty attribute source keeps a
 // `merge=union` in .gitattributes from hiding a conflict. Any git error means false.
 export function onlyCleanMainMerges(tested, head, cwd = process.cwd()) {
   const git = (...args) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   try {
+    const mainTips = new Set(git('rev-list', '--first-parent', MAIN_REF).split('\n'));
     let commit = git('rev-parse', '--verify', `${head}^{commit}`);
     while (!commit.startsWith(tested.toLowerCase())) {
-      const [, branch, main] = git('rev-list', '--parents', '-n', '1', commit).split(' ');
-      if (!main) return false;
-      git('merge-base', '--is-ancestor', main, MAIN_REF);
+      const [, branch, main, ...others] = git('rev-list', '--parents', '-n', '1', commit).split(' ');
+      if (!mainTips.has(main) || others.length > 0) return false;
       const cleanTree = git(`--attr-source=${EMPTY_TREE}`, 'merge-tree', '--write-tree', branch, main);
       if (cleanTree !== git('rev-parse', `${commit}^{tree}`)) return false;
       commit = branch;
@@ -281,6 +284,16 @@ export function checkPolicy({
   return errors;
 }
 
+// `-z` keeps git from quoting a path with special characters, which would hide its folder.
+export function changedFilesBetween(base, head, cwd = process.cwd()) {
+  return execFileSync('git', ['diff', '-z', '--name-only', '--no-renames', `${base}...${head}`], {
+    cwd,
+    encoding: 'utf8',
+  })
+    .split('\0')
+    .filter(Boolean);
+}
+
 function main() {
   const args = process.argv.slice(2);
   let base;
@@ -292,11 +305,7 @@ function main() {
     process.exit(2);
   }
 
-  const changedFiles = execFileSync('git', ['diff', '--name-only', '--no-renames', `${base}...${head}`], {
-    encoding: 'utf8',
-  })
-    .split('\n')
-    .filter(Boolean);
+  const changedFiles = changedFilesBetween(base, head);
 
   const diffText = execFileSync('git', ['diff', '-U0', `${base}...${head}`], {
     encoding: 'utf8',
