@@ -5,8 +5,9 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-    # Only version updates are grouped. Security updates and major versions stay in their own PRs;
-    # Dependabot counts a 0.x minor bump of a crate (0.8 to 0.9) as major, as Cargo does.
+    # These groups cover version updates only; how security updates are grouped is a repository setting.
+    # Major versions keep their own PRs. Dependabot counts a 0.x minor bump of a crate (0.8 to 0.9) as
+    # major, as Cargo does.
     groups:
       cargo-minor-patch:
         update-types: ["minor", "patch"]
@@ -17,26 +18,39 @@ updates:
           - "rustls"
           - "str0m"
           - "webpki-roots"
-          # What they pull in. Dependabot skips indirect crates unless one becomes a direct dependency.
+          # The crates under them that do TLS, WebRTC or crypto work. By default Dependabot proposes only
+          # direct dependencies, so these matter once one becomes direct. A direct update that needs a
+          # newer indirect crate still moves it in Cargo.lock.
           - "rustls-*"
           - "tokio-rustls"
           - "ring"
           - "aws-lc-*"
           - "x509-*"
           - "str0m-*"
+          - "is"
           - "dimpl"
           - "sctp-proto"
           - "ecdsa"
+          - "elliptic-curve"
           - "p256"
           - "p384"
           - "*-dalek"
+          - "crypto-*"
+          - "fiat-crypto"
+          - "rfc6979"
+          - "aead"
           - "aes*"
           - "ccm"
+          - "ghash"
+          - "polyval"
           - "chacha20*"
+          - "poly1305"
           - "hkdf"
           - "hmac"
           - "sha1"
           - "sha2"
+          - "subtle"
+          - "zeroize"
           - "rand*"
           - "getrandom"
 
