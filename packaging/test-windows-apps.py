@@ -208,7 +208,6 @@ class Server:
 
     def opened(self, browser):
         with self.lock:
-            self.results.pop(browser, None)  # one that came after the previous round gave up
             self.stages[browser] = [(time.monotonic(), "opened")]
 
     def stage(self, path, text):
@@ -232,8 +231,8 @@ class Server:
 
     def wait(self, names, timeout):
         """Each browser's result, or None. `timeout` is for the camera part and starts once every
-        browser has loaded the page: the first start on a fresh CI machine took up to 55 s, almost
-        the whole limit that the camera part needs for itself."""
+        browser has loaded the page: on a fresh CI machine the first round, browser start included,
+        took up to 55 s even when it passed."""
         with self.lock:
             if self.lock.wait_for(lambda: all(self.loaded(n) for n in names), self.START_LIMIT):
                 self.lock.wait_for(lambda: all(n in self.results for n in names), timeout)
@@ -262,6 +261,7 @@ class Browser:
         self.kind = kind
         self.exe = next((p for p in self.PATHS[kind] if Path(p).exists()), None)
         self.profile = Path(tempfile.mkdtemp(prefix=f"{kind}-", dir=work))
+        self.name = self.profile.name  # new in each round, so a late message cannot count for the next one
         self.proc = None
 
     def version(self):
@@ -329,16 +329,17 @@ class Run:
         try:
             for b in browsers:
                 print(f"{b.kind}: {b.version()}", flush=True)
-                self.server.opened(b.kind)
-                b.open(self.server.url(b.kind, expect, sizes, hold, default_rate))
-            got = self.server.wait(kinds, timeout=60 + len(sizes) * hold * 2)
+                self.server.opened(b.name)
+                b.open(self.server.url(b.name, expect, sizes, hold, default_rate))
+            got = self.server.wait([b.name for b in browsers], timeout=60 + len(sizes) * hold * 2)
         finally:
             for b in browsers:
                 b.close()
-        for kind, result in got.items():
-            print(f"{kind} ({expect}) steps: {self.server.timeline(kind)}", flush=True)
+        for b in browsers:
+            kind, result = b.kind, got[b.name]
+            print(f"{kind} ({expect}) steps: {self.server.timeline(b.name)}", flush=True)
             if result is None:
-                problem = "gave no result" if self.server.loaded(kind) else f"did not load the page in {self.server.START_LIMIT} s"
+                problem = "gave no result" if self.server.loaded(b.name) else f"did not load the page in {self.server.START_LIMIT} s"
                 self.results.check(False, f"{kind} ({expect}): {problem}", f"{kind} {problem}")
                 continue
             if "error" in result:
@@ -351,7 +352,7 @@ class Run:
                     (PROOF / f"{kind}-{expect}-{r['asked']}{suffix}.png").write_bytes(base64.b64decode(png.split(",", 1)[1]))
                 line = f"{kind} ({expect}) asked {r['asked']}: got {r.get('got')} (track {r.get('settings')}, received {r.get('received')} fps, painted {r.get('painted')} fps), {r['verdict']}"
                 self.results.check(r["ok"], line, f"{kind} {expect} {r['asked']}: {r['verdict']}")
-        return got
+        return {b.kind: got[b.name] for b in browsers}
 
     def overlap(self, got):
         """How long Chrome and Firefox held the camera at the same time."""
