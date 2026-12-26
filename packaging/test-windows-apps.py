@@ -171,9 +171,11 @@ class Server:
     """Serves the test page on localhost and collects each browser's result."""
 
     START_LIMIT = 180
+    ASK_LIMIT = 60  # a Firefox that does not hang asked for the page within 16 s in 916 starts
 
     def __init__(self):
         page = (ROOT / "test-camera.html").read_bytes()
+        self.round = []
         self.results = {}
         self.stages = {}
         self.lock = threading.Condition()
@@ -182,6 +184,7 @@ class Server:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.stage(self.path, "page requested")
+                owner.wait_for_round()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
@@ -221,6 +224,19 @@ class Server:
         with self.lock:
             stages = list(self.stages[browser])
         return ", ".join(f"{text} {at - stages[0][0]:.1f} s" for at, text in stages[1:]) or "never asked for the page"
+
+    def asked(self, browser):
+        return len(self.stages.get(browser, [])) > 1
+
+    def wait_asked(self, browser):
+        with self.lock:
+            return self.lock.wait_for(lambda: self.asked(browser), self.ASK_LIMIT)
+
+    def wait_for_round(self):
+        """Holds the page back until every browser of the round has asked for it. They then use the
+        camera at the same time even when Firefox had to be started again."""
+        with self.lock:
+            self.lock.wait_for(lambda: all(self.asked(n) for n in self.round), 2 * self.ASK_LIMIT)
 
     def url(self, browser, expect, sizes, hold, default_rate=False):
         url = f"http://127.0.0.1:{self.port}/?browser={browser}&expect={expect}&sizes={','.join(sizes)}&hold={hold}"
@@ -302,6 +318,7 @@ class Run:
         Run.allow_camera()
         self.install = Install(dist, self.work)
         self.server = Server()
+        self.restarted = False
 
     @staticmethod
     def allow_camera():
@@ -326,11 +343,27 @@ class Run:
             self.results.check(False, f"{b.kind}: not installed", f"{b.kind} missing")
         if missing:
             return
+
+        def start(b):
+            self.server.opened(b.name)
+            b.open(self.server.url(b.name, expect, sizes, hold, default_rate))
+
         try:
+            self.server.round = [b.name for b in browsers]
             for b in browsers:
                 print(f"{b.kind}: {b.version()}", flush=True)
-                self.server.opened(b.name)
-                b.open(self.server.url(b.name, expect, sizes, hold, default_rate))
+                start(b)
+            for i, b in enumerate(browsers):
+                # On CI runners about 1 Firefox start in 20 hangs before it opens any page, with or
+                # without Akuku installed. The test may start it again once in the whole run, and only
+                # then: a browser that asked for the page gets no second chance.
+                if b.kind == "firefox" and not self.restarted and not self.server.wait_asked(b.name):
+                    self.restarted = True
+                    print(f"::warning::RESTART: firefox ({expect}) never asked for the page in {self.server.ASK_LIMIT} s, starting it again, once", flush=True)
+                    b.close()
+                    browsers[i] = Browser("firefox", self.work)
+                    self.server.round[i] = browsers[i].name
+                    start(browsers[i])
             got = self.server.wait([b.name for b in browsers], timeout=60 + len(sizes) * hold * 2)
         finally:
             for b in browsers:
