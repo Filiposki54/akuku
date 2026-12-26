@@ -183,7 +183,9 @@ class Server:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                owner.stage(self.path, "page requested")
+                if not owner.stage(self.path, "page requested"):  # a dropped browser, or a favicon
+                    self.send_error(404)
+                    return
                 owner.wait_for_round()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -216,9 +218,11 @@ class Server:
     def stage(self, path, text):
         browser = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("browser", [None])[0]
         with self.lock:
-            if browser in self.stages:
-                self.stages[browser].append((time.monotonic(), text))
-                self.lock.notify_all()
+            if browser not in self.stages:
+                return False
+            self.stages[browser].append((time.monotonic(), text))
+            self.lock.notify_all()
+            return True
 
     def timeline(self, browser):
         with self.lock:
@@ -228,13 +232,19 @@ class Server:
     def asked(self, browser):
         return len(self.stages.get(browser, [])) > 1
 
-    def wait_asked(self, browser):
+    def asked_or_dropped(self, browser):
+        """False if the browser never asked for the page. It is then dropped under the same lock that
+        records requests, so a request that comes later gets no page."""
         with self.lock:
-            return self.lock.wait_for(lambda: self.asked(browser), self.ASK_LIMIT)
+            if self.lock.wait_for(lambda: self.asked(browser), self.ASK_LIMIT):
+                return True
+            del self.stages[browser]
+            return False
 
     def wait_for_round(self):
         """Holds the page back until every browser of the round has asked for it. They then use the
-        camera at the same time even when Firefox had to be started again."""
+        camera at the same time even when Firefox had to be started again. A browser that asks later
+        than this limit still gets the page, but the others go first and the overlap check fails."""
         with self.lock:
             self.lock.wait_for(lambda: all(self.asked(n) for n in self.round), 2 * self.ASK_LIMIT)
 
@@ -357,7 +367,7 @@ class Run:
                 # On CI runners about 1 Firefox start in 20 hangs before it opens any page, with or
                 # without Akuku installed. The test may start it again once in the whole run, and only
                 # then: a browser that asked for the page gets no second chance.
-                if b.kind == "firefox" and not self.restarted and not self.server.wait_asked(b.name):
+                if b.kind == "firefox" and not self.restarted and not self.server.asked_or_dropped(b.name):
                     self.restarted = True
                     print(f"::warning::RESTART: firefox ({expect}) never asked for the page in {self.server.ASK_LIMIT} s, starting it again, once", flush=True)
                     b.close()
