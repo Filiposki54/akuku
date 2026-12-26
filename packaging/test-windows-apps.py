@@ -243,8 +243,8 @@ class Server:
 
     def wait_for_round(self):
         """Holds the page back until every browser of the round has asked for it. They then use the
-        camera at the same time even when Firefox had to be started again. A browser that asks later
-        than this limit still gets the page, but the others go first and the overlap check fails."""
+        camera at the same time even when Firefox had to be started again. After the limit the
+        others go first, and the overlap check decides whether that was too early."""
         with self.lock:
             self.lock.wait_for(lambda: all(self.asked(n) for n in self.round), 2 * self.ASK_LIMIT)
 
