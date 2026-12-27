@@ -15,6 +15,7 @@ tmp=""
 keepalive=""
 explained=""
 refused=""
+omarchy=""
 root_reason="to add the webcam driver and the USB cable tools, and to open the firewall"
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
@@ -69,7 +70,7 @@ uninstall() {
   if [ -L "$BIN/akuku" ]; then rm -f "$BIN/akuku"; fi
   say "Akuku is removed."
   note "The virtual camera module stays. To remove it too:"
-  note "sudo rm -f /etc/modprobe.d/akuku.conf /etc/modules-load.d/akuku.conf"
+  note "sudo rm -f /etc/modprobe.d/akuku.conf /etc/modules-load.d/akuku.conf /etc/depmod.d/akuku.conf"
   note "adb and scrcpy stay too; other apps may use them."
   close_firewall
 }
@@ -90,9 +91,30 @@ kernel_headers_meta() {
     done
 }
 
+# Omarchy offers this driver signed for its own kernels, the only one they load with Secure Boot on.
+# The version is that of the installed kernel, or pacman would replace the kernel too.
+signed_driver() {
+  has pacman || return 1
+  kernel=$(pacman -Qoq "/usr/lib/modules/$(uname -r)/vmlinuz" 2>/dev/null) || return 1
+  case $kernel in linux-omarchy*) omarchy=1 ;; esac
+  signed="$kernel-v4l2loopback=$(pacman -Q "$kernel" | cut -d' ' -f2)"
+  pacman -Sddp "$signed" >/dev/null 2>&1 || return 1
+  interactive as_root pacman -S --needed --noconfirm "$signed" || return 1
+  case $(modinfo -F filename v4l2loopback 2>/dev/null) in
+    */updates/*)
+      # A driver built by DKMS goes first. It stays for other kernels, which have no signed one.
+      as_root mkdir -p /etc/depmod.d &&
+        echo 'override v4l2loopback * extramodules' | as_root tee /etc/depmod.d/akuku.conf >/dev/null &&
+        as_root depmod
+      ;;
+  esac
+}
+
 install_module() {
   say "Installing the virtual camera (v4l2loopback), this may take a minute"
-  if has pacman; then
+  if signed_driver; then
+    return
+  elif has pacman; then
     set -- dkms
     kernel=$(pacman -Qoq "/usr/lib/modules/$(uname -r)/vmlinuz" 2>/dev/null || true)
     if [ -n "$kernel" ]; then set -- "$@" "$kernel-headers"; fi
@@ -145,10 +167,15 @@ setup_camera() {
     fi
   fi
   if [ ! -e /sys/module/v4l2loopback ]; then
-    as_root modprobe v4l2loopback || {
-      note "The camera driver did not load. With Secure Boot on, the driver must be signed:"
-      note "restart, choose \"Enroll MOK\" and type the password you set during setup."
-      note "If you just updated the system, restart the computer first."
+    as_root modprobe v4l2loopback || { signed_driver && as_root modprobe v4l2loopback; } || {
+      if [ -n "$omarchy" ]; then
+        note "The camera driver for your kernel could not be set up. It comes with a system update."
+        note "Update the system, restart the computer and paste the command again."
+      else
+        note "The camera driver did not load. With Secure Boot on, the driver must be signed:"
+        note "restart, choose \"Enroll MOK\" and type the password you set during setup."
+        note "If you just updated the system, restart the computer first."
+      fi
       note "Until then the picture shows only in the Akuku window."
     }
   fi
@@ -386,8 +413,12 @@ main() {
     say "Done. Start Akuku from your app menu, then scan the code with your phone."
   fi
   camera=$(cat /sys/devices/virtual/video4linux/*/name 2>/dev/null | head -n 1)
-  note "In Meet, Discord or OBS pick the camera named ${camera:-Akuku}."
-  note "Start Akuku before the call: Chrome, Meet and Discord list the camera only while Akuku runs."
+  if [ -n "$camera" ]; then
+    note "In Meet, Discord or OBS pick the camera named $camera."
+    note "Start Akuku before the call: Chrome, Meet and Discord list the camera only while Akuku runs."
+  else
+    note "Meet, Discord and OBS cannot see the camera yet. The reason is above."
+  fi
 }
 
 main "$@"

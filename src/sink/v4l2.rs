@@ -436,6 +436,12 @@ impl Sink {
         notify();
     }
 
+    fn secure_boot() -> bool {
+        // Four bytes of attributes come before the value.
+        fs::read("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c")
+            .is_ok_and(|v| v.get(4) == Some(&1))
+    }
+
     fn missing_hint() -> String {
         let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
         let release = release.trim();
@@ -443,6 +449,9 @@ impl Sink {
         if !loaded && !release.is_empty() && !Path::new("/lib/modules").join(release).exists() {
             return "No virtual camera: the kernel was updated. Restart the computer to load it."
                 .into();
+        }
+        if !loaded && Self::secure_boot() {
+            return "No virtual camera: its driver is not loaded, and Secure Boot refuses a driver that is not signed. Paste the install command from https://filiposki54.github.io/akuku/ again.".into();
         }
         "No virtual camera. Install Akuku with the command from https://filiposki54.github.io/akuku/ or run: sudo modprobe v4l2loopback exclusive_caps=1 card_label=Akuku".into()
     }
