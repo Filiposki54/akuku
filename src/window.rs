@@ -922,17 +922,16 @@ impl Shell {
             y += 1.36 * body;
             c.text(&f.regular, body, x, y, (colors.soft, 1.0), line);
         }
-        let next = if idle.fault.is_some() {
-            t.no_system_camera_short
-        } else {
-            t.scan_next_allow
-        };
+        let next = idle
+            .fault
+            .as_ref()
+            .map_or(t.scan_next_allow, |fault| fault.headline);
         c.text(&f.bold, body, x, y + body * 2.0, (colors.accent, 1.0), next);
         let base = h - footer;
         c.round_rect(0.0, base, w, 1.0, 0.0, (colors.foreground, 0.13));
         let x = 25.0 * unit;
-        let note = if idle.fault.is_some() {
-            t.reinstall_restore_camera
+        let note = if let Some(fault) = &idle.fault {
+            &fault.detail
         } else if hotspot {
             t.keep_iphone_cable
         } else if stacked {
@@ -3582,7 +3581,8 @@ impl App {
         // No system camera means the picture only lives in this window. That is a failure the app
         // can see, but a failed USB camera is the more useful thing to say, so it keeps the board.
         if idle.device.is_none() && idle.fault.is_none() {
-            idle.fault = Some(Fault::new(t.fault_no_camera, t.fault_no_camera_detail));
+            let (reason, step) = t.no_camera(s.no_camera());
+            idle.fault = Some(Fault::new(reason, step));
             idle.chip = Some((t.chip_no_camera, Tone::Alarm));
         }
         idle
@@ -3648,15 +3648,14 @@ impl App {
         } else {
             t.headline_choose_akuku
         };
-        let missing = if cfg!(target_os = "macos") {
-            t.missing_macos
-        } else {
-            t.missing_camera
-        };
-        rows.push((
-            t.row_system_camera,
-            camera.unwrap_or_else(|| missing.into()),
-        ));
+        let camera = camera.unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                return t.missing_macos.into();
+            }
+            let (reason, step) = t.no_camera(s.no_camera());
+            format!("{reason} {step}")
+        });
+        rows.push((t.row_system_camera, camera));
         Live {
             text: t,
             panel_open: self.panel_open,
@@ -4409,6 +4408,8 @@ impl ApplicationHandler<UserEvent> for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::shared::NoCamera;
     use crate::shared::PageLink;
     use std::net::Ipv4Addr;
 
@@ -5054,7 +5055,16 @@ mod tests {
             shared.set_camera_device(None);
             let idle = app.idle();
             let fault = idle.fault.as_ref().expect("no system camera is a failure");
-            assert_eq!(fault.headline, app.text.fault_no_camera);
+            assert_eq!(fault.headline, app.text.no_system_camera_short);
+        }
+        // The window says why, and what helps.
+        #[cfg(target_os = "linux")]
+        {
+            shared.set_no_camera(NoCamera::Restart);
+            let idle = app.idle();
+            let fault = idle.fault.as_ref().expect("no system camera is a failure");
+            assert_eq!(fault.headline, app.text.camera_needs_restart);
+            assert_eq!(fault.detail, app.text.restart_for_camera);
         }
     }
 

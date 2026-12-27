@@ -3,6 +3,7 @@
 //! Adding a field to `Text` fails to compile until every language in `Lang` defines it, so
 //! translations cannot silently drift out of sync.
 
+use crate::shared::NoCamera;
 use crate::update::Version;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -176,6 +177,11 @@ pub struct Text {
     pub scan_next_allow: &'static str,
     pub no_system_camera_short: &'static str,
     pub reinstall_restore_camera: &'static str,
+    pub camera_needs_restart: &'static str,
+    pub restart_for_camera: &'static str,
+    pub camera_secure_boot: &'static str,
+    pub camera_busy: &'static str,
+    pub close_camera_app: &'static str,
     pub keep_iphone_cable: &'static str,
     pub encrypted_connection: &'static str,
     pub label_get_connected: &'static str,
@@ -206,8 +212,6 @@ pub struct Text {
     pub chip_usb_unavailable: &'static str,
     pub chip_no_camera: &'static str,
     pub fault_usb_headline: &'static str,
-    pub fault_no_camera: &'static str,
-    pub fault_no_camera_detail: &'static str,
 
     // Idle states
     pub idle_starting_usb: &'static str,
@@ -300,7 +304,6 @@ pub struct Text {
     pub headline_picture_paused: &'static str,
     pub headline_choose_akuku: &'static str,
     pub missing_macos: &'static str,
-    pub missing_camera: &'static str,
     pub conn_usb_camera: &'static str,
     pub conn_wifi_encrypted: &'static str,
     pub conn_iphone_cable_encrypted: &'static str,
@@ -328,6 +331,16 @@ pub struct Text {
 }
 
 impl Text {
+    /// Why the system has no camera, and the one step that brings it back.
+    pub fn no_camera(&self, reason: NoCamera) -> (&'static str, &'static str) {
+        match reason {
+            NoCamera::Missing => (self.no_system_camera_short, self.reinstall_restore_camera),
+            NoCamera::Restart => (self.camera_needs_restart, self.restart_for_camera),
+            NoCamera::SecureBoot => (self.camera_secure_boot, self.reinstall_restore_camera),
+            NoCamera::Busy => (self.camera_busy, self.close_camera_app),
+        }
+    }
+
     pub fn tray_update_to(&self, v: &Version) -> String {
         self.tray_update_to.replace("{v}", &v.to_string())
     }
@@ -535,6 +548,11 @@ impl Text {
             self.scan_next_allow,
             self.no_system_camera_short,
             self.reinstall_restore_camera,
+            self.camera_needs_restart,
+            self.restart_for_camera,
+            self.camera_secure_boot,
+            self.camera_busy,
+            self.close_camera_app,
             self.keep_iphone_cable,
             self.encrypted_connection,
             self.label_get_connected,
@@ -563,8 +581,6 @@ impl Text {
             self.chip_usb_unavailable,
             self.chip_no_camera,
             self.fault_usb_headline,
-            self.fault_no_camera,
-            self.fault_no_camera_detail,
             self.idle_starting_usb,
             self.idle_phone_connected,
             self.idle_waiting_video,
@@ -651,7 +667,6 @@ impl Text {
             self.headline_picture_paused,
             self.headline_choose_akuku,
             self.missing_macos,
-            self.missing_camera,
             self.conn_usb_camera,
             self.conn_wifi_encrypted,
             self.conn_iphone_cable_encrypted,
@@ -725,6 +740,11 @@ pub static EN: Text = Text {
     scan_next_allow: "Next, allow camera access on your phone.",
     no_system_camera_short: "No system camera installed.",
     reinstall_restore_camera: "Reinstall Akuku to restore the camera.",
+    camera_needs_restart: "The system was updated.",
+    restart_for_camera: "Restart the computer to load the camera.",
+    camera_secure_boot: "Secure Boot may be blocking the camera.",
+    camera_busy: "Another app may be using the camera.",
+    close_camera_app: "Close that app, for example OBS.",
     keep_iphone_cable: "Keep the iPhone connected by cable.",
     encrypted_connection: "Encrypted connection",
     label_get_connected: "GET CONNECTED",
@@ -754,8 +774,6 @@ pub static EN: Text = Text {
     chip_usb_unavailable: "USB camera unavailable",
     chip_no_camera: "No system camera",
     fault_usb_headline: "The USB camera didn't start.",
-    fault_no_camera: "No system camera yet.",
-    fault_no_camera_detail: "Preview only. Run the installer again to restore the camera on Windows or Linux.",
 
     idle_starting_usb: "Starting the USB camera…",
     idle_phone_connected: "Phone connected",
@@ -856,7 +874,6 @@ pub static EN: Text = Text {
     headline_picture_paused: "Picture paused",
     headline_choose_akuku: "Choose Akuku in your call.",
     missing_macos: "Preview only on macOS",
-    missing_camera: "Unavailable · check camera installation",
     conn_usb_camera: "USB camera",
     conn_wifi_encrypted: "Wi-Fi · encrypted",
     conn_iphone_cable_encrypted: "iPhone cable · encrypted",
@@ -927,6 +944,11 @@ pub static PL: Text = Text {
     scan_next_allow: "Potem zezwól na dostęp do kamery w telefonie.",
     no_system_camera_short: "Brak zainstalowanej kamery systemowej.",
     reinstall_restore_camera: "Zainstaluj Akuku ponownie, aby przywrócić kamerę.",
+    camera_needs_restart: "System został zaktualizowany.",
+    restart_for_camera: "Uruchom komputer ponownie, aby włączyć kamerę.",
+    camera_secure_boot: "Secure Boot może blokować kamerę.",
+    camera_busy: "Kamera może być zajęta.",
+    close_camera_app: "Zamknij program, który jej używa, np. OBS.",
     keep_iphone_cable: "Pozostaw iPhone’a podłączonego kablem.",
     encrypted_connection: "Połączenie szyfrowane",
     label_get_connected: "POŁĄCZENIE",
@@ -956,8 +978,6 @@ pub static PL: Text = Text {
     chip_usb_unavailable: "Kamera USB niedostępna",
     chip_no_camera: "Brak kamery systemowej",
     fault_usb_headline: "Kamera USB nie uruchomiła się.",
-    fault_no_camera: "Brak kamery systemowej.",
-    fault_no_camera_detail: "Tylko podgląd. Uruchom instalator ponownie, aby przywrócić kamerę w Windows lub Linux.",
 
     idle_starting_usb: "Uruchamianie kamery USB…",
     idle_phone_connected: "Telefon połączony",
@@ -1058,7 +1078,6 @@ pub static PL: Text = Text {
     headline_picture_paused: "Obraz wstrzymany",
     headline_choose_akuku: "Wybierz Akuku w rozmowie.",
     missing_macos: "Tylko podgląd na macOS",
-    missing_camera: "Niedostępna · sprawdź instalację kamery",
     conn_usb_camera: "Kamera USB",
     conn_wifi_encrypted: "Wi-Fi · szyfrowane",
     conn_iphone_cable_encrypted: "Kabel iPhone · szyfrowane",
@@ -1129,6 +1148,11 @@ pub static ES: Text = Text {
     scan_next_allow: "Luego permite la cámara en tu teléfono.",
     no_system_camera_short: "No hay cámara del sistema instalada.",
     reinstall_restore_camera: "Reinstala Akuku para restaurar la cámara.",
+    camera_needs_restart: "El sistema se ha actualizado.",
+    restart_for_camera: "Reinicia el equipo para activar la cámara.",
+    camera_secure_boot: "Secure Boot puede bloquear la cámara.",
+    camera_busy: "Otra app puede estar usando la cámara.",
+    close_camera_app: "Cierra esa app, por ejemplo OBS.",
     keep_iphone_cable: "Mantén el iPhone conectado por cable.",
     encrypted_connection: "Conexión cifrada",
     label_get_connected: "CONECTAR",
@@ -1158,8 +1182,6 @@ pub static ES: Text = Text {
     chip_usb_unavailable: "Cámara USB no disponible",
     chip_no_camera: "Sin cámara del sistema",
     fault_usb_headline: "La cámara USB no se inició.",
-    fault_no_camera: "Aún no hay cámara del sistema.",
-    fault_no_camera_detail: "Solo vista previa. Ejecuta el instalador de nuevo para restaurar la cámara en Windows o Linux.",
 
     idle_starting_usb: "Iniciando la cámara USB…",
     idle_phone_connected: "Teléfono conectado",
@@ -1260,7 +1282,6 @@ pub static ES: Text = Text {
     headline_picture_paused: "Imagen en pausa",
     headline_choose_akuku: "Elige Akuku en tu llamada.",
     missing_macos: "Solo vista previa en macOS",
-    missing_camera: "No disponible · revisa la instalación",
     conn_usb_camera: "Cámara USB",
     conn_wifi_encrypted: "Wi-Fi · cifrado",
     conn_iphone_cable_encrypted: "Cable iPhone · cifrado",
@@ -1331,6 +1352,11 @@ pub static JA: Text = Text {
     scan_next_allow: "次に、スマホでカメラを許可してください。",
     no_system_camera_short: "システムカメラがありません。",
     reinstall_restore_camera: "カメラを復元するにはAkukuを再インストールしてください。",
+    camera_needs_restart: "システムを更新しました。",
+    restart_for_camera: "カメラを使用するにはPCを再起動してください。",
+    camera_secure_boot: "セキュアブートが有効です。",
+    camera_busy: "カメラを開けません。",
+    close_camera_app: "カメラを使用中のアプリを終了してください。",
     keep_iphone_cable: "iPhoneをケーブルで接続したままにしてください。",
     encrypted_connection: "暗号化接続",
     label_get_connected: "接続手順",
@@ -1360,8 +1386,6 @@ pub static JA: Text = Text {
     chip_usb_unavailable: "USBカメラを利用できません",
     chip_no_camera: "システムカメラなし",
     fault_usb_headline: "USBカメラを起動できませんでした。",
-    fault_no_camera: "システムカメラがまだありません。",
-    fault_no_camera_detail: "プレビューのみです。WindowsまたはLinuxでインストーラーを再実行してください。",
 
     idle_starting_usb: "USBカメラを起動中…",
     idle_phone_connected: "スマホ接続済み",
@@ -1462,7 +1486,6 @@ pub static JA: Text = Text {
     headline_picture_paused: "映像を一時停止中",
     headline_choose_akuku: "通話アプリでAkukuを選択。",
     missing_macos: "macOSではプレビューのみ",
-    missing_camera: "利用不可・カメラのインストールを確認",
     conn_usb_camera: "USBカメラ",
     conn_wifi_encrypted: "Wi-Fi · 暗号化",
     conn_iphone_cable_encrypted: "iPhoneケーブル · 暗号化",

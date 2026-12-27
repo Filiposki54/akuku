@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::{IDLE_YUYV, fill_yuyv};
-use crate::shared::Shared;
+use crate::shared::{NoCamera, Shared};
 
 const LABEL: &str = "Akuku";
 const FPS: u32 = 60;
@@ -388,8 +388,12 @@ impl Sink {
             None => Loopback::candidates(),
         };
         if paths.is_empty() {
+            let reason = Self::missing();
+            if shared.set_no_camera(reason) {
+                notify();
+            }
             if !self.warned {
-                eprintln!("{}", Self::missing_hint());
+                eprintln!("{}", Self::missing_hint(reason));
                 self.warned = true;
             }
             return;
@@ -401,6 +405,9 @@ impl Sink {
                 Ok(cam) => return self.opened(cam, shared, notify),
                 Err(e) => errors.push(format!("{path}: {e}")),
             }
+        }
+        if shared.set_no_camera(NoCamera::Busy) {
+            notify();
         }
         if !self.warned {
             eprintln!(
@@ -442,18 +449,36 @@ impl Sink {
             .is_ok_and(|v| v.get(4) == Some(&1))
     }
 
-    fn missing_hint() -> String {
+    fn missing() -> NoCamera {
         let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
         let release = release.trim();
-        let loaded = Path::new("/sys/module/v4l2loopback").exists();
-        if !loaded && !release.is_empty() && !Path::new("/lib/modules").join(release).exists() {
-            return "No virtual camera: the kernel was updated. Restart the computer to load it."
-                .into();
+        Self::why_missing(
+            Path::new("/sys/module/v4l2loopback").exists(),
+            release.is_empty() || Path::new("/lib/modules").join(release).exists(),
+            Self::secure_boot(),
+        )
+    }
+
+    fn why_missing(loaded: bool, has_modules: bool, secure_boot: bool) -> NoCamera {
+        match (loaded, has_modules, secure_boot) {
+            (false, false, _) => NoCamera::Restart,
+            (false, true, true) => NoCamera::SecureBoot,
+            _ => NoCamera::Missing,
         }
-        if !loaded && Self::secure_boot() {
-            return "No virtual camera: its driver is not loaded, and Secure Boot refuses a driver that is not signed. Paste the install command from https://filiposki54.github.io/akuku/ again.".into();
+    }
+
+    fn missing_hint(reason: NoCamera) -> &'static str {
+        match reason {
+            NoCamera::Restart => {
+                "No virtual camera: the kernel was updated. Restart the computer to load it."
+            }
+            NoCamera::SecureBoot => {
+                "No virtual camera: its driver is not loaded, and Secure Boot refuses a driver that is not signed. Paste the install command from https://filiposki54.github.io/akuku/ again."
+            }
+            _ => {
+                "No virtual camera. Install Akuku with the command from https://filiposki54.github.io/akuku/ or run: sudo modprobe v4l2loopback exclusive_caps=1 card_label=Akuku"
+            }
         }
-        "No virtual camera. Install Akuku with the command from https://filiposki54.github.io/akuku/ or run: sudo modprobe v4l2loopback exclusive_caps=1 card_label=Akuku".into()
     }
 
     pub fn write(&mut self, shared: &Shared, notify: &dyn Fn()) {
@@ -497,6 +522,19 @@ mod tests {
             ("video100", "c"),
         ]));
         assert_eq!(order, ["video9", "video10", "video100"]);
+    }
+
+    #[test]
+    fn missing_camera_names_the_step_that_helps() {
+        for (loaded, has_modules, secure_boot, want) in [
+            (false, false, true, NoCamera::Restart),
+            (false, false, false, NoCamera::Restart),
+            (false, true, true, NoCamera::SecureBoot),
+            (false, true, false, NoCamera::Missing),
+            (true, true, true, NoCamera::Missing),
+        ] {
+            assert_eq!(Sink::why_missing(loaded, has_modules, secure_boot), want);
+        }
     }
 
     fn cap(capabilities: u32, device_caps: u32) -> Capability {
