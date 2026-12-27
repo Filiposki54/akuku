@@ -233,6 +233,8 @@ old-computer-4k60 ;; contract/4k-locks-30fps ;; fastMode && H !== 2160 && ==> fa
 cable-4k60 ;; contract/4k-locks-30fps ;; if (slower) cableSixty = false; ==> ;
 usb-4k60 ;; cargo:uhd_over_usb_stays_at_30_fps ;; src/cameras.rs: lens.fps.min(cap) ==> { let _ = cap; lens.fps }
 qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {
+no-camera-reason-hidden ;; cargo:shows_only_the_failures_it_can_see ;; src/window.rs: idle.fault = Some(Fault::new(reason, step)); ==> let _ = reason; idle.fault = Some(Fault::new(t.no_system_camera_short, step));
+no-camera-restart-lost ;; cargo:missing_camera_names_the_step_that_helps ;; src/sink/v4l2.rs: (false, false, _) => NoCamera::Restart, ==> (false, false, _) => NoCamera::Missing,
 windows-theme-ignored ;; cargo:theme_choice_restores_overrides_and_falls_back_to_system ;; src/window/theme.rs: choice.id() == id ==> choice.id() != id
 theme-pin-ignored ;; cargo:follows_changes_and_keeps_a_local_override ;; src/window/omarchy.rs: let Some(name) = choice.strip_prefix("theme:") ==> let Some(name) = choice.strip_prefix("ignored:")
 theme-button-skips-dark ;; cargo:theme_button_visits_every_choice_and_comes_back ;; src/window/theme.rs: Self::Light => Self::Dark, ==> Self::Light => Self::System,
