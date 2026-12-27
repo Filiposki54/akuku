@@ -26,6 +26,23 @@ pub enum UsbState {
     Ready,
 }
 
+/// Why the system has no virtual camera.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only the Linux driver tells these apart")
+)]
+pub enum NoCamera {
+    #[default]
+    Missing,
+    /// The kernel was updated, and its driver loads only after a restart.
+    Restart,
+    /// The driver is not loaded, and Secure Boot refuses one that is not signed.
+    SecureBoot,
+    /// The camera is there but did not open, usually because another program writes to it.
+    Busy,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Fast {
     Off,
@@ -237,6 +254,7 @@ struct State {
     commands: Vec<String>,
     #[cfg(any(target_os = "linux", windows))]
     device: Option<String>,
+    no_camera: NoCamera,
     fast_wanted: bool,
     fast: Fast,
     fps: u32,
@@ -271,6 +289,7 @@ impl Default for State {
             commands: Vec::new(),
             #[cfg(any(target_os = "linux", windows))]
             device: None,
+            no_camera: NoCamera::default(),
             fast_wanted: false,
             fast: Fast::Off,
             fps: 0,
@@ -645,6 +664,16 @@ impl Shared {
     #[cfg(any(target_os = "linux", windows))]
     pub fn camera_device(&self) -> Option<String> {
         self.state.lock().unwrap().device.clone()
+    }
+
+    /// Says why there is no camera; true when the reason is new.
+    #[cfg(target_os = "linux")]
+    pub fn set_no_camera(&self, reason: NoCamera) -> bool {
+        std::mem::replace(&mut self.state.lock().unwrap().no_camera, reason) != reason
+    }
+
+    pub fn no_camera(&self) -> NoCamera {
+        self.state.lock().unwrap().no_camera
     }
 
     pub fn set_fps(&self, fps: u32) {
