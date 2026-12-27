@@ -300,6 +300,11 @@ installer-reinstall ;; sh:usb-pacman usb-keep-adb ;; site/install.sh: --needed -
 installer-replace-adb ;; sh:usb-keep-adb usb-all-there ;; site/install.sh: has adb || set -- adb ==> set -- adb
 installer-hard-fail ;; sh:usb-dnf usb-unavailable usb-no-sudo usb-refused ;; site/install.sh: for tool; do usb_package "$tool" || true; done ==> for tool; do usb_package "$tool"; done
 installer-asks-again ;; sh:usb-refused ;; site/install.sh: interactive sudo -v || { refused=1; return 1; } ==> interactive sudo -v || return 1
+installer-dkms-first ;; sh:camera-signed ;; site/install.sh: */updates/*) ==> */none/*)
+installer-no-retry ;; sh:camera-gone camera-newer-kernel camera-signed ;; site/install.sh: { signed_driver && as_root modprobe v4l2loopback; } ==> false
+installer-replaces-kernel ;; sh:camera-newer-kernel camera-other-kernel ;; site/install.sh: pacman -Sddp "$signed" >/dev/null 2>&1 || return 1 ==> :
+installer-wrong-advice ;; sh:camera-gone camera-newer-kernel ;; site/install.sh: linux-omarchy*) omarchy=1 ==> linux-omarchy*) omarchy=
+installer-dkms-anyway ;; sh:camera-first ;; site/install.sh: if signed_driver; then ==> if false; then
 framing-name-tag-whole ;; cargo:framing_view_tells_the_name_tag_where_the_whole_picture_went ;; src/output.rs: (Some(part), place, Self::uncropped(part, place, sw, sh)) ==> (Some(part), place, Placement::whole(place))
 scan-repeats-side ;; cargo:scan_requires_distinct_held_poses ;; src/nametag.rs: value * self.direction >= 0. ==> false
 name-tag-past-crop ;; cargo:sign_follows_the_face_under_an_auto_framing_crop ;; src/nametag.rs: if !(ox..ox + tw).contains(&cx) || !(oy..oy + th).contains(&cy) { ==> if false {

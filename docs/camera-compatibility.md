@@ -172,8 +172,9 @@ computer also works.
 
 - `ls /sys/class/video4linux` lists no virtual device: the module is not loaded. Run
   `sudo modprobe v4l2loopback`. If it fails with “Key was rejected by service”, Secure Boot blocks the
-  unsigned module: restart, choose *Enroll MOK* and type the password you set when the driver was
-  installed.
+  module. On Omarchy, update the system, restart and paste the install command again: it installs the
+  driver that Omarchy signs for its kernel. Elsewhere, restart, choose *Enroll MOK* and type the
+  password you set when the driver was installed.
 - The system was updated but not restarted: the new driver is built for the new kernel, which is not
   running yet. Akuku says so. Restart the computer.
 - The module stopped loading after a kernel update and a restart: paste the install command again. It

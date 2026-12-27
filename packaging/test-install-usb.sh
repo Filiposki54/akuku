@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Which USB cable packages site/install.sh asks each package manager for. sudo, pacman, apt-get, dnf,
+# Which USB cable packages site/install.sh asks each package manager for, and which camera driver it
+# picks on Omarchy. sudo, pacman, apt-get, dnf,
 # zypper, adb and scrcpy are stubs on an otherwise empty PATH, so it runs offline in a second and does
 # the same every time. packaging/test-install.sh runs it first, then installs the real packages on
 # Ubuntu and Arch.
@@ -22,6 +23,9 @@ echo "$(basename "$0") $*" >> "$CASE/calls"
 for last; do :; done
 case $last in android-tools|adb) tool=adb ;; *) tool=$last ;; esac
 case " $* " in
+  *" -Qoq "*) [ -n "${KERNEL:-}" ] && echo "$KERNEL"; exit ;;
+  *" -Q "*) echo "$last 1.0"; exit ;;
+  *" -Sddp "*) [ "$last" = "linux-omarchy-v4l2loopback=${SIGNED:-}" ]; exit ;;
   *" -Si "*|*" show "*|*" info "*) case " $AVAILABLE " in *" $last "*) exit 0 ;; *) exit 1 ;; esac ;;
   *" repoquery "*) case " $AVAILABLE " in *" $last "*) echo "$last-1.0" ;; esac; exit 0 ;;
   *" -S "*|*" install "*)
@@ -53,11 +57,11 @@ run() {
   for tool in $present; do
     printf '#!/bin/sh\necho "%s ${SCRCPY_VERSION:-3.3.4}"\n' "$tool" > "$CASE/installed/$tool"; chmod +x "$CASE/installed/$tool"
   done
-  (cd "$CASE" && PATH=$CASE/bin:$CASE/installed sh -c '. "$1"; install_usb_tools' install "$WORK/install-lib.sh" \
+  (cd "$CASE" && PATH=$CASE/bin:$CASE/installed sh -c '. "$1"; '"${FN:-install_usb_tools}" install "$WORK/install-lib.sh" \
     > "$CASE/out" 2>&1 < /dev/null)
   local status=$?
   out=$CASE/out calls=$CASE/calls
-  check "install_usb_tools exits 0" "[ $status -eq 0 ]"
+  check "${FN:-install_usb_tools} exits 0" "[ $status -eq 0 ]"
 }
 asked() { grep -qxF -- "$1" "$calls"; }
 none() { ! grep -qE -- "$1" "$calls"; }
@@ -99,5 +103,45 @@ check "the missing adb is explained" 'said "The USB cable needs adb, which could
 
 SCRCPY_VERSION=1.25 run usb-old-scrcpy apt-get "adb scrcpy" ""
 check "a scrcpy without the camera source (before 2.2) is explained" 'said "this Linux offers an older one"'
+
+# The camera driver on linux-omarchy 1.0, with a DKMS one already there unless FIRST is set. As with
+# Secure Boot on, modprobe loads only the signed driver, once it goes before a DKMS one.
+sed -i 's|/sys/module/v4l2loopback|$CASE/loaded|g' "$WORK/install-lib.sh"
+cat > "$WORK/modprobe" <<'EOF'
+#!/bin/sh
+echo "modprobe $*" >> "$CASE/calls"
+grep -q '^pacman -S .*linux-omarchy-v4l2loopback=1.0$' "$CASE/calls" || exit 1
+[ -n "${FIRST:-}" ] || { grep -qx 'depmod ' "$CASE/calls" &&
+  grep -qx 'override v4l2loopback \* extramodules' "$CASE/akuku.conf"; } || exit 1
+: > "$CASE/loaded"
+EOF
+cat > "$WORK/modinfo" <<'EOF'
+#!/bin/sh
+[ -n "${FIRST:-}" ] || { echo /lib/modules/1/updates/dkms/v4l2loopback.ko; exit; }
+grep -q '^pacman -S .*v4l2loopback' "$CASE/calls" && echo /lib/modules/1/extramodules/v4l2loopback.ko
+EOF
+printf '#!/bin/sh\ncat > "$CASE/$(basename "$1")"\n' > "$WORK/tee"
+chmod +x "$WORK/modprobe" "$WORK/modinfo" "$WORK/tee"
+camera() {
+  mkdir -p "$WORK/$1/bin"
+  for tool in cut grep cat; do ln -s "$(command -v "$tool")" "$WORK/$1/bin/$tool"; done
+  for tool in uname mkdir depmod; do ln -s "$WORK/pm" "$WORK/$1/bin/$tool"; done
+  for tool in modprobe modinfo tee; do ln -s "$WORK/$tool" "$WORK/$1/bin/$tool"; done
+  FN=setup_camera KERNEL=$2 SIGNED=$3 run "$1" pacman "${4-linux-omarchy-v4l2loopback=1.0}" ""
+}
+camera camera-signed linux-omarchy 1.0
+check "a refused DKMS driver is replaced by the signed one, which loads" '[ -e "$CASE/loaded" ] && ! said "did not load"'
+
+FIRST=1 camera camera-first linux-omarchy 1.0
+check "a first install takes the signed driver, not DKMS" '[ -e "$CASE/loaded" ] && none dkms'
+
+camera camera-gone linux-omarchy 1.0 ""
+check "a signed driver that cannot be downloaded: a system update is advised" 'said "Update the system" && ! said "Enroll MOK"'
+
+camera camera-newer-kernel linux-omarchy 1.1
+check "a driver for another kernel version is not installed, a system update is advised" 'none "^pacman -S " && said "Update the system" && ! said "Enroll MOK"'
+
+camera camera-other-kernel linux ""
+check "a kernel without a signed driver keeps the Secure Boot advice" 'none "^pacman -S " && said "Enroll MOK"'
 
 exit $bad
