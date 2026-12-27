@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::background::Trouble;
 use crate::cameras::{Direct, Lens};
 use crate::update::{UpdateState, Version};
 
@@ -327,6 +328,8 @@ pub struct Shared {
     state: Mutex<State>,
     state_dir: OnceLock<PathBuf>,
     framing: AtomicBool,
+    blur: AtomicBool,
+    blur_trouble: Mutex<Option<Trouble>>,
     pub tag: crate::nametag::Tag,
 }
 
@@ -341,6 +344,8 @@ impl Shared {
             wake: Condvar::new(),
             need_key: AtomicBool::new(false),
             framing: AtomicBool::new(false),
+            blur: AtomicBool::new(false),
+            blur_trouble: Mutex::new(None),
             frame: Mutex::new(None),
             state: Mutex::new(State {
                 wifi,
@@ -732,6 +737,28 @@ impl Shared {
 
     pub fn framing(&self) -> bool {
         self.framing.load(Ordering::Relaxed)
+    }
+
+    /// Turns the background blur on or off and keeps the choice for the next start.
+    pub fn set_blur(&self, on: bool) {
+        if self.blur.swap(on, Ordering::Relaxed) != on
+            && let Some(dir) = self.state_dir.get()
+        {
+            crate::setup::write_blur(dir, on);
+        }
+    }
+
+    pub fn blur(&self) -> bool {
+        self.blur.load(Ordering::Relaxed)
+    }
+
+    /// Why the blur does not work as it should now, for the window.
+    pub fn set_blur_trouble(&self, trouble: Option<Trouble>) {
+        *self.blur_trouble.lock().unwrap() = trouble;
+    }
+
+    pub fn blur_trouble(&self) -> Option<Trouble> {
+        *self.blur_trouble.lock().unwrap()
     }
 
     pub fn orient(&self) -> Orientation {

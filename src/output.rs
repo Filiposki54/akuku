@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
+use crate::background::{Background, Shot};
 use crate::framing::{Framing, Rect};
 use crate::nametag::{self, Overlay, Placement};
 use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
@@ -28,17 +30,22 @@ const MAX_FRAME_DIM: usize = 4096;
 struct Decoded {
     frame: Video,
     blend: Option<Video>,
+    shot: Shot,
 }
 
 #[derive(Default)]
 struct Slot {
     picture: Mutex<Option<Decoded>>,
     ready: Condvar,
+    /// Pictures that a newer one replaced before the output took them.
+    lost: AtomicU32,
 }
 
 impl Slot {
     fn put(&self, picture: Decoded) {
-        *self.picture.lock().unwrap() = Some(picture);
+        if self.picture.lock().unwrap().replace(picture).is_some() {
+            self.lost.fetch_add(1, Ordering::Relaxed);
+        }
         self.ready.notify_one();
     }
 
@@ -190,14 +197,20 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     let mut pace = Pace::new();
     let mut skipped: Option<Video> = None;
     let mut xform = Transformer::new();
+    let mut shot = Shot::default();
     loop {
         match shared.take(Duration::from_secs(1)) {
             None => {}
             Some(Packet::Jpeg(data)) => match Jpeg::decode(&data) {
                 Ok(frame) => {
                     errors = 0;
-                    if let Some(frame) = turned(&mut xform, &shared, frame) {
-                        slot.put(Decoded { frame, blend: None });
+                    shot.orient = shared.orient();
+                    if let Some(frame) = turned(&mut xform, shot.orient, frame) {
+                        slot.put(Decoded {
+                            frame,
+                            blend: None,
+                            shot,
+                        });
                     }
                 }
                 Err(e) => {
@@ -208,6 +221,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 }
             },
             Some(Packet::Reset) => {
+                shot.stream = shot.stream.wrapping_add(1);
                 h264 = None;
                 waiting_key = true;
                 skipped = None;
@@ -235,13 +249,15 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                     Ok(Some(frame)) => {
                         errors = 0;
                         let taken = frame.pts();
-                        let Some(frame) = turned(&mut xform, &shared, frame) else {
+                        shot.orient = shared.orient();
+                        let Some(frame) = turned(&mut xform, shot.orient, frame) else {
                             continue;
                         };
                         if pace.keep(taken) {
                             slot.put(Decoded {
                                 frame,
                                 blend: skipped.take(),
+                                shot,
                             });
                         } else {
                             skipped = Some(frame);
@@ -451,9 +467,9 @@ impl Transformer {
     }
 }
 
-/// Turns `frame` per the shared orientation; None means the frame could not be turned.
-fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<Video> {
-    match xform.apply(shared.orient(), &frame) {
+/// Turns `frame`; None means the frame could not be turned.
+fn turned(xform: &mut Transformer, orient: Orientation, frame: Video) -> Option<Video> {
+    match xform.apply(orient, &frame) {
         Ok(Some(turned)) => Some(turned),
         Ok(None) => Some(frame),
         Err(e) => {
@@ -618,12 +634,13 @@ impl Renderer {
         true
     }
 
-    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs. Both
-    /// outputs have the same size.
+    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs, with its
+    /// background blurred if that is on. Both outputs have the same size.
     fn render(
         &mut self,
         frame: &Video,
         blend: Option<&Video>,
+        (background, shot): (&mut Background, Shot),
         view: Option<Rect>,
         bgrz: Option<&mut Frame>,
         yuyv: Option<YuyvOut<'_>>,
@@ -633,6 +650,10 @@ impl Renderer {
             .map(|f| (f.width as usize, f.height as usize))
             .or(yuyv.as_ref().map(|y| (y.width as usize, y.height as usize)))
         else {
+            // Nobody sees the picture. A check without a window or a camera follows the blur's log.
+            if nametag::Timing::start().is_some() {
+                background.apply(frame, shot)?;
+            }
             return Ok(());
         };
         let mixed = blend.is_some_and(|prev| self.mix(frame, prev));
@@ -641,6 +662,7 @@ impl Renderer {
         } else {
             frame
         };
+        source = background.apply(source, shot)?;
         let (part, at, _) = Self::layout(source, view, dw, dh);
         if let Some(part) = part {
             source = Self::crop(source, part, &mut self.cropped);
@@ -830,6 +852,7 @@ struct VideoOut {
     paused: bool,
     cover_at: Instant,
     framing: Framing,
+    background: Background,
     tag: Overlay,
 }
 
@@ -854,6 +877,7 @@ impl VideoOut {
             paused: false,
             cover_at: Instant::now(),
             framing: Framing::new(),
+            background: Background::new(),
             tag: Overlay::default(),
         }
     }
@@ -999,6 +1023,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sync_size(&shared);
 
         out.framing.sync(shared.framing());
+        out.background.sync(shared.blur());
 
         // The phone only asks: the brake is here, and the cover goes out instead of the picture.
         let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
@@ -1007,6 +1032,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             Some(Decoded {
                 frame: decoded,
                 blend,
+                shot,
             }) => {
                 if out.paused {
                     // The phone is still sending, so the stream is not stale and the frame rate the
@@ -1027,6 +1053,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                     match out.renderer.render(
                         &decoded,
                         blend.as_ref(),
+                        (&mut out.background, shot),
                         view,
                         out.frame.as_mut(),
                         yuyv,
@@ -1071,6 +1098,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         }
         if fps_since.elapsed() >= Duration::from_secs(1) {
             shared.set_fps(fps_count);
+            let lost = slot.lost.swap(0, Ordering::Relaxed);
+            shared.set_blur_trouble(out.background.second(lost));
             fps_count = 0;
             fps_since = Instant::now();
         }
@@ -1264,6 +1293,7 @@ mod tests {
                 .render(
                     &src,
                     None,
+                    (&mut Background::new(), Shot::default()),
                     None,
                     None,
                     Some(YuyvOut {
@@ -1293,6 +1323,7 @@ mod tests {
             .render(
                 &src,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {
@@ -1323,6 +1354,7 @@ mod tests {
             .render(
                 &yuv,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {
@@ -1362,7 +1394,14 @@ mod tests {
                 buf: &mut yuyv,
             };
             Renderer::default()
-                .render(&src, None, Some(view), None, Some(out))
+                .render(
+                    &src,
+                    None,
+                    (&mut Background::new(), Shot::default()),
+                    Some(view),
+                    None,
+                    Some(out),
+                )
                 .unwrap();
             yuyv.iter().step_by(2).copied().collect::<Vec<u8>>()
         };
@@ -1443,6 +1482,7 @@ mod tests {
             .render(
                 &src,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {

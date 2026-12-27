@@ -540,12 +540,28 @@ pub fn write_orient(dir: &Path, orient: Orientation) {
 }
 
 pub fn read_framing(dir: &Path) -> bool {
-    fs::read_to_string(dir.join("framing")).is_ok_and(|text| text.trim() == "on")
+    read_switch(dir, "framing")
 }
 
 pub fn write_framing(dir: &Path, on: bool) {
+    write_switch(dir, "framing", on);
+}
+
+pub fn read_blur(dir: &Path) -> bool {
+    read_switch(dir, "blur")
+}
+
+pub fn write_blur(dir: &Path, on: bool) {
+    write_switch(dir, "blur", on);
+}
+
+fn read_switch(dir: &Path, name: &str) -> bool {
+    fs::read_to_string(dir.join(name)).is_ok_and(|text| text.trim() == "on")
+}
+
+fn write_switch(dir: &Path, name: &str, on: bool) {
     let _ = private_dir(dir);
-    let _ = write_private(&dir.join("framing"), if on { b"on\n" } else { b"off\n" });
+    let _ = write_private(&dir.join(name), if on { b"on\n" } else { b"off\n" });
 }
 
 #[cfg(test)]

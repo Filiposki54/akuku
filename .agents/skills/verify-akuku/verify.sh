@@ -139,16 +139,17 @@ scenarios() {
     node "$HERE/scenarios.mjs" $CDP "$RUN" "$0" "$BIN" "$ROOT"
 }
 
-# Auto-framing: Akuku restarts with the switch on and the name tag "Test" on, and a fresh browser
+# Auto-framing and background blur: Akuku restarts with both on and the name tag "Test" on, and a fresh browser
 # streams a face that walks from the left to the right of the picture and then leaves
 # (face-video.mjs). framing.mjs follows Akuku's log; AKUKU_TAG_TIMING=pos logs where the tag is drawn.
 framing() {
-  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY && ! auto-framing-name-tag =~ $AKUKU_VERIFY_ONLY ]] && return 0
+  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY && ! auto-framing-name-tag =~ $AKUKU_VERIFY_ONLY && ! background-blur =~ $AKUKU_VERIFY_ONLY ]] && return 0
   doctor >/dev/null || exit 1
   node "$HERE/face-video.mjs" "$HERE/face.pgm" "$RUN/face.y4m" || fail "[auto-framing] could not write the face video"
   reap chrome; rm -rf "$RUN/chrome"
   stop >/dev/null || exit 1
   printf 'on\n' > "$RUN/state/akuku/framing"
+  printf 'on\n' > "$RUN/state/akuku/blur"
   printf 'on\nTest\n' > "$RUN/state/akuku/name-tag"
   local from; from=$(wc -l < "$RUN/akuku.log")
   AKUKU_TAG_TIMING=pos start >/dev/null || exit 1
@@ -298,6 +299,13 @@ framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; 
 framing-skips-edge ;; cargo:framing_keeps_the_smaller_face_at_the_edge ;; src/framing.rs: self.detect(input, true)? ==> self.detect(input, false)?
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
 framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: out.name_tag(&shared, &decoded, view); ==> if view.is_none() { out.name_tag(&shared, &decoded, view); }
+blur-never-finds-anybody ;; background-blur ;; bin:src/background.rs: .filter(|job| job.key == key && ==> .filter(|job| job.key != key &&
+blur-takes-the-person ;; cargo:blur_keeps_the_person_sharp_and_hides_the_rest ;; src/background.rs: let Some(mask) = mask else { ==> let Some(mask) = mask.filter(|_| false) else {
+blur-too-weak ;; cargo:blur_keeps_the_person_sharp_and_hides_the_rest ;; src/background.rs: const BLUR: usize = 4; ==> const BLUR: usize = 0;
+blur-old-stream-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|job| job.key == key && ==> .filter(|job| job.key.1 == key.1 &&
+blur-old-lens-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|job| !Self::cut(job, &self.small)); ==> ;
+blur-stale-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: now.saturating_duration_since(job.taken) < STALE) ==> true)
+blur-silent-when-slow ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let slow = lost * 10 > shown + lost || (masks < 8 && self.job.is_some()); ==> let slow = false;
 adb-never-looked-for-again ;; cargo:looks_for_adb_again_while_an_android_phone_is_plugged_in ;; src/adb.rs: if (!self.looked || phone) && runs() { ==> if !self.looked && runs() {
 installer-no-adb ;; sh:usb-pacman usb-apt usb-dnf usb-zypper usb-old-scrcpy ;; site/install.sh: has adb || set -- adb ==> :
 installer-reinstall ;; sh:usb-pacman usb-keep-adb ;; site/install.sh: --needed --noconfirm "$1" ==> --noconfirm "$1"
