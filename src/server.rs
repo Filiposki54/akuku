@@ -540,8 +540,10 @@ impl Session {
                 shared.set_camera(Some(info.chars().take(80).collect()));
             }
         } else if text == "mode:60" || text.starts_with("lens:") {
+            shared.change_camera();
             start_direct(shared, text);
         } else if text == "mode:30" {
+            shared.change_camera();
             if shared.size() == UHD {
                 shared.set_size(SIZES[1]);
             }
@@ -556,6 +558,7 @@ impl Session {
         } else if let Some(on) = text.strip_prefix("pause:") {
             shared.set_paused(on == "1");
         } else if let Some(size) = text.strip_prefix("res:").and_then(parse_size) {
+            shared.change_camera();
             choose_size(shared, size, self.link);
         } else if let Some(orient) = text.strip_prefix("orient:").and_then(Orientation::parse) {
             shared.set_orient(orient);

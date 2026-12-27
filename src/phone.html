@@ -371,6 +371,7 @@ takeover:'ZMIEŃ TELEFON|CAMBIAR TELÉFONO|スマホを切り替え|SWITCH PHONE
 f60:'Tryb 60 fps|Modo 60 fps|60 fpsモード|60 fps mode',
 conn:'Łączenie z komputerem…|Conectando al ordenador…|パソコンに接続中…|Connecting to the computer…',
 live:'Na żywo na komputerze|En vivo en tu ordenador|パソコンに配信中|Live on your computer',
+covered:'Inni widzą zasłonę|Los demás ven la cortina|相手にはカバーが見えます|Others see the cover',
 confirm:'Potwierdź nowy komputer|Confirma el nuevo ordenador|新しいパソコンを確認|Confirm new computer',
 took:'Inne połączenie przejęło kamerę.|Otra conexión tomó el control.|別の接続に切替。|Another connection took over.',
 camOff:'Kamera została wyłączona.|La cámara se apagó.|カメラがオフ。|The camera was turned off.',
@@ -453,7 +454,7 @@ let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generati
 let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
 let cable = false, cableSixty = false;
 let rot = 0, flip = 'n';
-let paused = false;
+let paused = false, told = false, liveText = '';
 let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0, encoderErrors = 0;
 let jpegOnly = !('VideoEncoder' in window) || !('VideoFrame' in window);
 const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: false, uhd: false, label: 'Main'},
@@ -469,6 +470,14 @@ function status(text, kind = '') {
   document.body.dataset.state = kind;
   $('#sub').hidden = kind !== 'ok';
   if (kind === 'ok') Status.expire();
+}
+
+// The page calls itself live only when others see the picture. After each connection it waits for the
+// computer to say so.
+function showLive(text) {
+  liveText = text;
+  if (told) status(paused ? en('covered') : text, 'ok');
+  else status(en('conn'));
 }
 
 class Status {
@@ -857,7 +866,7 @@ async function startCamera(_, tries = 0) {
   sendInfo();
   keepAwake();
   needKey = true;
-  if (ws?.readyState === 1) status(en('live'), 'ok');
+  if (ws?.readyState === 1) showLive(en('live'));
   if ('MediaStreamTrackProcessor' in window) readFrames(track, gen);
   else videoFrames(gen);
 }
@@ -1038,6 +1047,13 @@ function setPaused(on) {
   document.body.dataset.paused = String(on);
 }
 
+function onPaused(on) {
+  told = true;
+  setPaused(on);
+  const now = $('#status').dataset.key;
+  if (liveText && [liveText, en('covered'), en('conn')].includes(now)) showLive(liveText);
+}
+
 function updateMic() {
   queueMicrotask(desktopControls);
   $('#mic').setAttribute('aria-pressed', micWanted);
@@ -1152,7 +1168,8 @@ function onFast(state, error) {
     stopCamera();
     $('#start').hidden = true;
     const what = $('#fastTitle').dataset.key || 'USB camera';
-    status(state === 'on' ? what + ' is live' : what + ' is starting…', state === 'on' ? 'ok' : '');
+    if (state === 'on') showLive(what + ' is live');
+    else status(what + ' is starting…');
     return;
   }
   if (error) {
@@ -1338,7 +1355,10 @@ function connect() {
   sock.onopen = () => {
     if (ws !== sock) return;
     opened = true; needKey = true; sock.heard = performance.now();
-    if (stream) status(en('live'), 'ok');
+    told = false; liveText = '';
+    if (stream) showLive(en('live'));
+    // Akuku before 0.6 cannot cover the picture and never says so.
+    setTimeout(() => { if (ws === sock && !told) onPaused(false); }, 1000);
     updateControls();
     sendInfo();
     sendText('mic:' + (micWanted ? 1 : 0));
@@ -1389,7 +1409,7 @@ function connect() {
       return;
     }
     if (data.startsWith('fps:')) { computerFps = +data.slice(4); return; }
-    if (data.startsWith('paused:')) return setPaused(data === 'paused:1');
+    if (data.startsWith('paused:')) return onPaused(data === 'paused:1');
     if (data.startsWith('size:')) return onSize(data.slice(5));
     if (data.startsWith('orient:')) return onOrient(data.slice(7));
     if (data.startsWith('lenses:')) return onLenses(data.slice(7));

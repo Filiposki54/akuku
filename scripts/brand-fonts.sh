@@ -51,11 +51,19 @@ for weight in 400:Regular 700:Bold 800:ExtraBold; do
         --no-hinting --name-IDs='*' --drop-tables+="$DEAD"
 done
 
-# Dela Gothic One: the アクク mark and Latin headings.
+# Dela Gothic One: the アクク mark, Latin headings and the words painted on the lid.
 fetch "ofl/delagothicone/DelaGothicOne-Regular.ttf" "$WORK/DelaGothicOne-Regular.ttf"
 fetch "ofl/delagothicone/OFL.txt" "$OUT/OFL-DelaGothicOne.txt"
+lid_unicodes=$(python3 -c '
+import pathlib, re, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+names = "shut_word|peek_word|open_word|ask_word|nobody|only_you|scan|almost|search"
+lines = re.findall(rf"^    lid_(?:{names}):\s*\"([^\"]*)\"", src, re.M)
+assert lines, "no lid words in i18n.rs"
+print(",".join(f"U+{ord(c):04X}" for c in sorted(set("".join(lines)))))
+' "$ROOT/src/i18n.rs")
 subset "$WORK/DelaGothicOne-Regular.ttf" --output-file="$OUT/DelaGothicOne-Regular.ttf" \
-    --unicodes="U+0020-007E,U+30A2,U+30AF,$PUNCT" --layout-features='' \
+    --unicodes="U+0020-007E,U+30A2,U+30AF,$PUNCT,$lid_unicodes" --layout-features='' \
     --no-hinting --name-IDs='*' --drop-tables+="$DEAD"
 
 # The phone page only shows the mark, so it gets its own woff2.

@@ -41,8 +41,6 @@ pub struct Config {
     pub window: bool,
     pub usb: bool,
     pub update_check: bool,
-    /// The eyelid window, a proof of concept. It is not in --help.
-    pub eyelid: bool,
 }
 
 impl Config {
@@ -116,7 +114,6 @@ fn parse_args() -> Config {
         window: true,
         usb: true,
         update_check: !update::UpdateCheck::disabled_by_env(),
-        eyelid: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -138,7 +135,6 @@ fn parse_args() -> Config {
             "--no-window" => cfg.window = false,
             "--no-usb" => cfg.usb = false,
             "--no-update-check" => cfg.update_check = false,
-            "--eyelid" => cfg.eyelid = true,
             "-h" | "--help" => {
                 attach_console();
                 println!("{USAGE}");
@@ -227,8 +223,8 @@ fn main() {
     shared.set_orient(setup::read_orient(&setup.state_dir).unwrap_or_default());
     shared.set_framing(setup::read_framing(&setup.state_dir));
     shared.tag.load(&setup.state_dir);
-    if cfg.eyelid && cfg.window {
-        shared.set_lid(shared::Lid::Peek);
+    if cfg.window {
+        shared.start_covered();
     }
     handle_signals(shared.clone());
     audio::init();

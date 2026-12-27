@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::cameras::{Direct, Lens};
 use crate::update::{UpdateState, Version};
@@ -43,11 +43,11 @@ pub enum NoCamera {
     Busy,
 }
 
-/// Where the eyelid is, in the eyelid proof of concept (`--eyelid`). Only `Open` lets others see the
-/// picture: in the other two the virtual camera gets the cover.
+/// Where the eyelid is. Only `Open` lets others see the picture: in the other two the virtual camera
+/// gets the cover.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lid {
-    /// "A…": nobody sees the picture, not even this window.
+    /// "A…": nobody sees the picture, not even this window. The phone calls it paused.
     Shut,
     /// "A ku…": only this window shows the picture.
     Peek,
@@ -276,11 +276,15 @@ struct State {
     fast: Fast,
     fps: u32,
     mic: bool,
-    paused: bool,
-    /// Set only in the eyelid proof of concept, where it takes the place of `paused`.
-    lid: Option<Lid>,
+    lid: Lid,
+    /// Akuku runs with its window, so a lost picture comes back covered.
+    window: bool,
     /// Whether the window needs the picture although the lid is shut, because the lid is moving.
     lid_moving: bool,
+    /// The picture stands still, so others see the cover until it moves again.
+    stalled: bool,
+    /// When somebody last asked for another lens, size or frame rate, which restarts the camera.
+    camera_change: Option<Instant>,
     size: (u32, u32),
     base_size: (u32, u32),
     size_busy: bool,
@@ -298,10 +302,21 @@ struct State {
 }
 
 impl State {
-    /// A lost phone must not come back on air by itself, so an open lid shuts.
+    /// A lost phone must not come back on air by itself, so an open lid shuts. Without the window
+    /// only the phone could open it again, so there it stays as the phone left it.
     fn lose_picture(&mut self) {
-        if self.lid == Some(Lid::Open) {
-            self.lid = Some(Lid::Shut);
+        if self.window && self.lid == Lid::Open {
+            self.lid = Lid::Shut;
+        }
+    }
+
+    /// The phone page came or went. The USB camera streams without the page, so its picture is not
+    /// lost with it.
+    fn change_page(&mut self) {
+        self.controls.clear();
+        self.commands.clear();
+        if self.fast != Fast::On {
+            self.lose_picture();
         }
     }
 }
@@ -324,9 +339,11 @@ impl Default for State {
             fast: Fast::Off,
             fps: 0,
             mic: false,
-            paused: false,
-            lid: None,
+            lid: Lid::Open,
+            window: false,
             lid_moving: false,
+            stalled: false,
+            camera_change: None,
             size: (1280, 720),
             base_size: (1280, 720),
             size_busy: false,
@@ -393,17 +410,10 @@ impl Shared {
             pairing.generation += 1;
         }
         self.want_fast(false);
-        let was_paused = {
-            let mut s = self.state.lock().unwrap();
-            s.active.clear();
-            s.controls.clear();
-            s.commands.clear();
-            s.lose_picture();
-            std::mem::replace(&mut s.paused, false)
-        };
-        if was_paused {
-            self.push(Packet::Reset);
-        }
+        let mut s = self.state.lock().unwrap();
+        s.active.clear();
+        s.change_page();
+        s.lose_picture();
     }
 
     pub fn wifi_url(&self) -> Option<String> {
@@ -431,10 +441,8 @@ impl Shared {
 
     pub fn connect(&self, link: Link) -> u64 {
         let mut s = self.state.lock().unwrap();
-        s.controls.clear();
-        s.commands.clear();
-        // A phone that comes back before its old session ended must not go on air by itself.
-        s.lose_picture();
+        // A phone can come back before its old session ended.
+        s.change_page();
         s.active.connect(link)
     }
 
@@ -443,24 +451,9 @@ impl Shared {
     }
 
     pub fn disconnect(&self, id: u64) {
-        let was_paused = {
-            let mut s = self.state.lock().unwrap();
-            if s.active.disconnect(id) {
-                s.controls.clear();
-                s.commands.clear();
-                s.lose_picture();
-                let was = s.paused;
-                if was {
-                    s.fast_wanted = false;
-                }
-                s.paused = false;
-                was
-            } else {
-                false
-            }
-        };
-        if was_paused {
-            self.push(Packet::Reset);
+        let mut s = self.state.lock().unwrap();
+        if s.active.disconnect(id) {
+            s.change_page();
         }
     }
 
@@ -850,35 +843,54 @@ impl Shared {
         self.state.lock().unwrap().mic
     }
 
-    /// Whether the phone's picture is hidden behind the cover while it keeps streaming. Nothing
-    /// restarts: the phone goes on sending and the computer goes on decoding. With the eyelid the
-    /// phone's button shuts or opens the lid.
+    /// The phone's Pause and Resume, which shut and open the lid. Nothing restarts: the phone goes on
+    /// sending and the computer goes on decoding.
     pub fn set_paused(&self, on: bool) {
-        let mut s = self.state.lock().unwrap();
-        match &mut s.lid {
-            Some(lid) => *lid = if on { Lid::Shut } else { Lid::Open },
-            None => s.paused = on,
-        }
+        self.set_lid(if on { Lid::Shut } else { Lid::Open });
     }
 
-    /// Whether others see the cover instead of the picture.
+    /// Whether the lid gives others the cover instead of the picture.
     pub fn paused(&self) -> bool {
-        let s = self.state.lock().unwrap();
-        s.lid.map_or(s.paused, |lid| lid != Lid::Open)
+        self.lid() != Lid::Open
     }
 
-    /// The eyelid, or None when Akuku runs with its usual window.
-    pub fn lid(&self) -> Option<Lid> {
+    pub fn lid(&self) -> Lid {
         self.state.lock().unwrap().lid
     }
 
     pub fn set_lid(&self, lid: Lid) {
-        self.state.lock().unwrap().lid = Some(lid);
+        self.state.lock().unwrap().lid = lid;
     }
 
-    /// The stream stopped, with or without the end of the session.
+    /// With the window, the person decides in it when others see the first picture.
+    pub fn start_covered(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.window = true;
+        s.lid = Lid::Peek;
+    }
+
+    /// The stream stopped, with or without the end of the session. The pause while the phone changes
+    /// to the lens, size or frame rate somebody just asked for is not a loss.
     pub fn lose_picture(&self) {
-        self.state.lock().unwrap().lose_picture();
+        const RESTART: Duration = Duration::from_secs(8);
+        let mut s = self.state.lock().unwrap();
+        let restarts =
+            s.fast == Fast::Starting || s.camera_change.is_some_and(|t| t.elapsed() < RESTART);
+        if !restarts || s.active.link == Link::None {
+            s.lose_picture();
+        }
+    }
+
+    pub fn change_camera(&self) {
+        self.state.lock().unwrap().camera_change = Some(Instant::now());
+    }
+
+    pub fn set_stalled(&self, on: bool) {
+        self.state.lock().unwrap().stalled = on;
+    }
+
+    pub fn stalled(&self) -> bool {
+        self.state.lock().unwrap().stalled
     }
 
     pub fn set_lid_moving(&self, on: bool) {
@@ -888,7 +900,7 @@ impl Shared {
     /// Whether the window shows any of the picture, so a shut lid costs no scaling.
     pub fn lid_shows_picture(&self) -> bool {
         let s = self.state.lock().unwrap();
-        s.lid != Some(Lid::Shut) || s.lid_moving
+        s.lid != Lid::Shut || s.lid_moving
     }
 }
 
@@ -948,69 +960,70 @@ mod tests {
     #[test]
     fn no_session_starts_on_air() {
         let shared = Shared::new("tok".into(), None);
-        shared.set_paused(true);
-        assert_eq!(shared.lid(), None, "the usual window has no lid");
-
-        shared.set_lid(Lid::Peek);
+        shared.start_covered();
         let first = shared.connect(Link::Wifi);
-        assert_eq!(shared.lid(), Some(Lid::Peek));
+        assert_eq!(shared.lid(), Lid::Peek);
         assert!(
             shared.paused(),
             "the phone must hear that others see the cover"
         );
         shared.set_paused(false);
-        assert_eq!(shared.lid(), Some(Lid::Open));
-        assert!(!shared.paused());
+        assert_eq!(shared.lid(), Lid::Open, "Resume on the phone is a choice");
 
         // The phone comes back before its old session is dropped.
         let second = shared.connect(Link::Wifi);
-        assert_eq!(shared.lid(), Some(Lid::Shut));
+        assert_eq!(shared.lid(), Lid::Shut);
         shared.set_lid(Lid::Open);
         shared.disconnect(first);
-        assert_eq!(
-            shared.lid(),
-            Some(Lid::Open),
-            "only the active session counts"
-        );
+        assert_eq!(shared.lid(), Lid::Open, "only the active session counts");
         shared.disconnect(second);
-        assert_eq!(shared.lid(), Some(Lid::Shut));
-        shared.set_lid(Lid::Peek);
-        shared.lose_picture();
-        assert_eq!(shared.lid(), Some(Lid::Peek), "others see the cover anyway");
+        assert_eq!(shared.lid(), Lid::Shut);
+
+        let third = shared.connect(Link::Wifi);
         shared.set_lid(Lid::Open);
         shared.replace_token("new".into());
-        assert_eq!(shared.lid(), Some(Lid::Shut));
+        assert_eq!(shared.lid(), Lid::Shut);
+        shared.disconnect(third);
     }
 
     #[test]
-    fn disconnect_and_reset_clear_pause() {
+    fn only_a_lost_picture_shuts_the_lid() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.lose_picture();
+        assert_eq!(shared.lid(), Lid::Peek, "others see the cover anyway");
+        let page = shared.connect(Link::Usb);
+        shared.set_lid(Lid::Open);
+        shared.lose_picture();
+        assert_eq!(shared.lid(), Lid::Shut);
+
+        // A camera that restarts with the settings somebody chose is not lost.
+        shared.set_lid(Lid::Open);
+        shared.change_camera();
+        shared.lose_picture();
+        assert_eq!(shared.lid(), Lid::Open);
+
+        // The USB camera streams on without the phone page.
+        shared.set_fast(Fast::On);
+        shared.disconnect(page);
+        shared.connect(Link::Usb);
+        assert_eq!(shared.lid(), Lid::Open);
+        shared.replace_token("new".into());
+        assert_eq!(shared.lid(), Lid::Shut, "a new pairing never starts on air");
+    }
+
+    #[test]
+    fn without_the_window_the_phone_alone_covers_the_picture() {
         let shared = Shared::new("tok".into(), None);
         let first = shared.connect(Link::Wifi);
-        shared.set_paused(true);
-        let second = shared.connect(Link::Wifi);
-
-        // Dropping a replaced session must not unpause the active one.
+        assert!(!shared.paused());
         shared.disconnect(first);
-        assert!(shared.paused());
-
-        // Dropping the active session clears pause, stops USB fast mode and flushes queued frames
-        // so paused video cannot leak after disconnect.
-        shared.want_fast(true);
-        shared.push(Packet::Jpeg(vec![1, 2, 3]));
-        shared.disconnect(second);
-        assert!(!shared.paused());
-        assert!(!shared.fast_wanted());
-        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
-        assert!(shared.take(Duration::ZERO).is_none());
-
-        let _third = shared.connect(Link::Wifi);
+        assert!(!shared.paused(), "nobody at the computer could open it");
+        let second = shared.connect(Link::Wifi);
         shared.set_paused(true);
-        shared.push(Packet::Jpeg(vec![4, 5, 6]));
-        shared.replace_token("new".into());
-        assert!(!shared.paused());
-        assert_eq!(shared.link(), Link::None);
-        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
-        assert!(shared.take(Duration::ZERO).is_none());
+        shared.disconnect(second);
+        shared.connect(Link::Wifi);
+        assert!(shared.paused(), "a paused phone does not come back on air");
     }
 
     #[test]

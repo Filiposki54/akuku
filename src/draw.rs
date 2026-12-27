@@ -14,6 +14,18 @@ pub struct Fonts {
     pub mono: FontRef<'static>,
 }
 
+impl Fonts {
+    /// The display face, when it can write all of `text`: one line never mixes two faces.
+    pub fn display_for(&self, text: &str) -> &FontRef<'static> {
+        let writes = text.chars().all(|c| self.display.glyph_id(c).0 != 0);
+        if writes {
+            &self.display
+        } else {
+            &self.extra_bold
+        }
+    }
+}
+
 pub fn fonts() -> &'static Fonts {
     static FONTS: OnceLock<Fonts> = OnceLock::new();
     FONTS.get_or_init(|| Fonts {
@@ -372,6 +384,21 @@ mod tests {
             measure_spaced(&f.extra_bold, size, "AKUKU", track)
                 > measure(&f.extra_bold, size, "AKUKU")
         );
+    }
+
+    #[test]
+    fn the_display_font_writes_every_word_on_the_lid() {
+        let f = fonts();
+        for lang in crate::i18n::Lang::ALL {
+            for text in lang.text().lid_words() {
+                let whole = std::ptr::eq(f.display_for(text), &f.display);
+                assert!(
+                    whole,
+                    "{lang:?}: {text:?} needs a letter scripts/brand-fonts.sh left out"
+                );
+            }
+        }
+        assert!(std::ptr::eq(f.display_for("Zasłonięte"), &f.extra_bold));
     }
 
     #[test]
