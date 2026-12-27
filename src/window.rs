@@ -44,6 +44,7 @@ const ALARM: u32 = 0xfd_ec_ea;
 /// The translucent pill that carries the technical line over the picture.
 const PILL: u32 = 0x0c_0d_11;
 
+mod eyelid;
 #[cfg(target_os = "linux")]
 pub(crate) mod omarchy;
 pub(crate) mod theme;
@@ -463,6 +464,9 @@ struct App {
     modifiers: ModifiersState,
     /// The nick being typed in the name tag tab.
     nick_edit: Option<String>,
+    /// The eyelid proof of concept, used only when `Shared::lid` is set.
+    eyelid: eyelid::Eyelid,
+    meter: Option<eyelid::Meter>,
 }
 
 pub fn event_loop() -> EventLoop<UserEvent> {
@@ -3204,6 +3208,8 @@ impl App {
             banner_pressed: None,
             chrome: None,
             modifiers: ModifiersState::empty(),
+            eyelid: eyelid::Eyelid::new(),
+            meter: eyelid::Meter::from_env(),
         }
     }
 
@@ -3734,6 +3740,11 @@ impl App {
             self.finish_nick(true);
         }
         self.sync_mini();
+        match (self.shared.lid(), &frame) {
+            (Some(lid), Some(frame)) => return self.draw_eyelid(lid, frame),
+            (Some(_), None) => self.eyelid.sleep(),
+            (None, _) => {}
+        }
         let idle = frame.is_none().then(|| self.idle());
         let banner = self
             .shared
@@ -3759,6 +3770,7 @@ impl App {
             return;
         };
         let (dw, dh) = (size.width as usize, size.height as usize);
+        let start = Instant::now();
         let mut canvas = Canvas {
             buf: &mut buffer,
             w: dw,
@@ -3830,6 +3842,9 @@ impl App {
                 }
             }
         };
+        if let Some(meter) = &mut self.meter {
+            meter.add(start);
+        }
         let _ = buffer.present();
         self.banner = next_banner;
         self.sync_banner_cursor();
@@ -4225,6 +4240,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.eyelid_event(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => {
                 if self.shared.request_shutdown() {

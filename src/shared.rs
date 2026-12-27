@@ -43,6 +43,18 @@ pub enum NoCamera {
     Busy,
 }
 
+/// Where the eyelid is, in the eyelid proof of concept (`--eyelid`). Only `Open` lets others see the
+/// picture: in the other two the virtual camera gets the cover.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lid {
+    /// "A…": nobody sees the picture, not even this window.
+    Shut,
+    /// "A ku…": only this window shows the picture.
+    Peek,
+    /// "A kuku!": everybody sees it.
+    Open,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Fast {
     Off,
@@ -265,6 +277,10 @@ struct State {
     fps: u32,
     mic: bool,
     paused: bool,
+    /// Set only in the eyelid proof of concept, where it takes the place of `paused`.
+    lid: Option<Lid>,
+    /// Whether the window needs the picture although the lid is shut, because the lid is moving.
+    lid_moving: bool,
     size: (u32, u32),
     base_size: (u32, u32),
     size_busy: bool,
@@ -279,6 +295,15 @@ struct State {
     shutting_down: bool,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     relaunch: Option<PathBuf>,
+}
+
+impl State {
+    /// A lost phone must not come back on air by itself, so an open lid shuts.
+    fn lose_picture(&mut self) {
+        if self.lid == Some(Lid::Open) {
+            self.lid = Some(Lid::Shut);
+        }
+    }
 }
 
 impl Default for State {
@@ -300,6 +325,8 @@ impl Default for State {
             fps: 0,
             mic: false,
             paused: false,
+            lid: None,
+            lid_moving: false,
             size: (1280, 720),
             base_size: (1280, 720),
             size_busy: false,
@@ -371,6 +398,7 @@ impl Shared {
             s.active.clear();
             s.controls.clear();
             s.commands.clear();
+            s.lose_picture();
             std::mem::replace(&mut s.paused, false)
         };
         if was_paused {
@@ -405,6 +433,8 @@ impl Shared {
         let mut s = self.state.lock().unwrap();
         s.controls.clear();
         s.commands.clear();
+        // A phone that comes back before its old session ended must not go on air by itself.
+        s.lose_picture();
         s.active.connect(link)
     }
 
@@ -418,6 +448,7 @@ impl Shared {
             if s.active.disconnect(id) {
                 s.controls.clear();
                 s.commands.clear();
+                s.lose_picture();
                 let was = s.paused;
                 if was {
                     s.fast_wanted = false;
@@ -820,13 +851,44 @@ impl Shared {
     }
 
     /// Whether the phone's picture is hidden behind the cover while it keeps streaming. Nothing
-    /// restarts: the phone goes on sending and the computer goes on decoding.
+    /// restarts: the phone goes on sending and the computer goes on decoding. With the eyelid the
+    /// phone's button shuts or opens the lid.
     pub fn set_paused(&self, on: bool) {
-        self.state.lock().unwrap().paused = on;
+        let mut s = self.state.lock().unwrap();
+        match &mut s.lid {
+            Some(lid) => *lid = if on { Lid::Shut } else { Lid::Open },
+            None => s.paused = on,
+        }
     }
 
+    /// Whether others see the cover instead of the picture.
     pub fn paused(&self) -> bool {
-        self.state.lock().unwrap().paused
+        let s = self.state.lock().unwrap();
+        s.lid.map_or(s.paused, |lid| lid != Lid::Open)
+    }
+
+    /// The eyelid, or None when Akuku runs with its usual window.
+    pub fn lid(&self) -> Option<Lid> {
+        self.state.lock().unwrap().lid
+    }
+
+    pub fn set_lid(&self, lid: Lid) {
+        self.state.lock().unwrap().lid = Some(lid);
+    }
+
+    /// The stream stopped, with or without the end of the session.
+    pub fn lose_picture(&self) {
+        self.state.lock().unwrap().lose_picture();
+    }
+
+    pub fn set_lid_moving(&self, on: bool) {
+        self.state.lock().unwrap().lid_moving = on;
+    }
+
+    /// Whether the window shows any of the picture, so a shut lid costs no scaling.
+    pub fn lid_shows_picture(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.lid != Some(Lid::Shut) || s.lid_moving
     }
 }
 
@@ -881,6 +943,43 @@ mod tests {
         shared.disconnect(second);
         assert!(!shared.is_active(second));
         assert_eq!(shared.link(), Link::None);
+    }
+
+    #[test]
+    fn no_session_starts_on_air() {
+        let shared = Shared::new("tok".into(), None);
+        shared.set_paused(true);
+        assert_eq!(shared.lid(), None, "the usual window has no lid");
+
+        shared.set_lid(Lid::Peek);
+        let first = shared.connect(Link::Wifi);
+        assert_eq!(shared.lid(), Some(Lid::Peek));
+        assert!(
+            shared.paused(),
+            "the phone must hear that others see the cover"
+        );
+        shared.set_paused(false);
+        assert_eq!(shared.lid(), Some(Lid::Open));
+        assert!(!shared.paused());
+
+        // The phone comes back before its old session is dropped.
+        let second = shared.connect(Link::Wifi);
+        assert_eq!(shared.lid(), Some(Lid::Shut));
+        shared.set_lid(Lid::Open);
+        shared.disconnect(first);
+        assert_eq!(
+            shared.lid(),
+            Some(Lid::Open),
+            "only the active session counts"
+        );
+        shared.disconnect(second);
+        assert_eq!(shared.lid(), Some(Lid::Shut));
+        shared.set_lid(Lid::Peek);
+        shared.lose_picture();
+        assert_eq!(shared.lid(), Some(Lid::Peek), "others see the cover anyway");
+        shared.set_lid(Lid::Open);
+        shared.replace_token("new".into());
+        assert_eq!(shared.lid(), Some(Lid::Shut));
     }
 
     #[test]

@@ -13,7 +13,7 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 
 use crate::framing::{Framing, Rect};
 use crate::nametag::{self, Overlay, Placement};
-use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
+use crate::shared::{Flip, Frame, Lid, Link, Orientation, Packet, Shared};
 use crate::sink::Sink;
 
 pub type Notify = Box<dyn Fn() + Send>;
@@ -828,6 +828,9 @@ struct VideoOut {
     sink: Sink,
     cover: Cover,
     paused: bool,
+    /// The eyelid keeps the picture from others: the virtual camera gets the cover while the
+    /// window may go on showing the picture.
+    veiled: bool,
     cover_at: Instant,
     framing: Framing,
     tag: Overlay,
@@ -852,6 +855,7 @@ impl VideoOut {
             sink: Sink::new(width, height, device),
             cover: Cover::new(width, height),
             paused: false,
+            veiled: false,
             cover_at: Instant::now(),
             framing: Framing::new(),
             tag: Overlay::default(),
@@ -876,7 +880,9 @@ impl VideoOut {
             if let Some(out) = &mut self.frame {
                 self.tag.draw_bgrz(&mut out.pixels, w, corner);
             }
-            if let Some(buf) = self.sink.yuyv_mut() {
+            if !self.veiled
+                && let Some(buf) = self.sink.yuyv_mut()
+            {
                 self.tag.draw_yuyv(buf, w, corner);
             }
         }
@@ -892,6 +898,28 @@ impl VideoOut {
         if self.frame.is_some() {
             shared.set_frame(Some(Arc::new(self.cover.frame())));
         }
+    }
+
+    /// Follows the eyelid. While it is not open the cover goes to the virtual camera only, again on
+    /// every tick, and the picture never touches that buffer. Returns whether the cover was drawn.
+    fn sync_veil(&mut self, shared: &Shared) -> bool {
+        let veiled = shared.lid().is_some_and(|lid| lid != Lid::Open);
+        let was = std::mem::replace(&mut self.veiled, veiled);
+        if !veiled {
+            if was {
+                // The cover is in the buffer, so the bars around the picture need clearing again.
+                self.renderer = Renderer::default();
+            }
+            return false;
+        }
+        if was && self.cover_at.elapsed() < IDLE_TICK {
+            return false;
+        }
+        self.cover_at = Instant::now();
+        if let Some(buf) = self.sink.yuyv_mut() {
+            buf.copy_from_slice(&self.cover.yuyv);
+        }
+        true
     }
 
     /// Blanks both outputs back to the idle slate so the window leaves the live view.
@@ -919,7 +947,7 @@ impl VideoOut {
         last_frame: &mut Option<Instant>,
         notify: &dyn Fn(),
     ) -> bool {
-        let paused = shared.paused() && shared.link() != Link::None;
+        let paused = shared.lid().is_none() && shared.paused() && shared.link() != Link::None;
         if paused && (paused != self.paused || self.cover_at.elapsed() >= IDLE_TICK) {
             shared.tag.stop_learning();
             self.paused = true;
@@ -958,6 +986,8 @@ impl VideoOut {
             if self.paused {
                 self.show_cover(shared);
             }
+            // Draws the cover again at the new size.
+            self.veiled = false;
         }
     }
 }
@@ -1001,13 +1031,16 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.framing.sync(shared.framing());
 
         // The phone only asks: the brake is here, and the cover goes out instead of the picture.
-        let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
+        let mut covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
+        covered |= out.sync_veil(&shared);
 
         let changed = match slot.take(IDLE_TICK) {
             Some(Decoded {
                 frame: decoded,
                 blend,
             }) => {
+                // The lid may have moved while this frame was awaited.
+                covered |= out.sync_veil(&shared);
                 if out.paused {
                     // The phone is still sending, so the stream is not stale and the frame rate the
                     // page shows stays true even though nothing of the picture is shown.
@@ -1017,8 +1050,14 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                 } else if !VideoOut::accepts_frame(&shared) {
                     // Drop any frame left in the decoder or a shutting-down USB stream after disconnect.
                     false
+                } else if out.veiled && !shared.lid_shows_picture() && shared.frame().is_some() {
+                    // Nobody sees the picture, so it is not even scaled.
+                    last_frame = Some(Instant::now());
+                    fps_count += 1;
+                    false
                 } else {
-                    let yuyv = out.sink.yuyv_mut().map(|buf| YuyvOut {
+                    let yuyv = out.sink.yuyv_mut().filter(|_| !out.veiled);
+                    let yuyv = yuyv.map(|buf| YuyvOut {
                         width: out.width,
                         height: out.height,
                         buf,
@@ -1045,6 +1084,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             None => {
                 if last_frame.is_some_and(|t| t.elapsed() > STALE) {
                     last_frame = None;
+                    shared.lose_picture();
                     // While paused the cover owns both outputs, so a phone that stops sending
                     // must not blank it between two cover refreshes.
                     if !out.paused {
