@@ -4087,33 +4087,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bench"]
-    fn paint_bench() {
-        for (w, h) in [(1920, 1080), (960, 560)] {
-            for lid in [Lid::Shut, Lid::Peek, Lid::Open] {
-                let mut app = with_picture(lid);
-                let mut buf = vec![0; w * h];
-                let (mut best, mut moving) = (f64::MAX, 0);
-                for _ in 0..200 {
-                    let at = Instant::now();
-                    moving += app.paint(
-                        &mut Canvas {
-                            buf: &mut buf,
-                            w,
-                            h,
-                        },
-                        1.0,
-                        false,
-                    ) as u32;
-                    best = best.min(at.elapsed().as_secs_f64() * 1e3);
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                println!("paint {w}x{h} {lid:?} moving {moving}: {best:.2} ms");
-            }
-        }
-    }
-
-    #[test]
     fn space_peeks_first_and_covers_at_once() {
         let space = Key::Named(NamedKey::Space);
         let mut app = with_picture(Lid::Shut);

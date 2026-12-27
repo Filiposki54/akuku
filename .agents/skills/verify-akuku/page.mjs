@@ -15,6 +15,7 @@ const STATE = `(() => {
     clean: location.hash === '' && !history.state?.sheet,
     paused: document.body?.dataset.paused === 'true',
     live: status === 'Live on your computer' && fps > 0,
+    covered: status === 'Others see the cover' && fps > 0,
     text: (document.body?.innerText ?? '').replace(/\\s*\\n\\s*/g, ' | '),
   };
 })()`;
@@ -77,6 +78,16 @@ export class Page {
       s = await this.state().catch(() => ({}));
     }
     return s;
+  }
+
+  // Live, whatever it takes a user: with its window Akuku starts covered, and so does every new
+  // connection, until somebody uncovers the picture. Resume on the phone does. Without the window
+  // the page goes live by itself.
+  async goLive(ms, want = () => true) {
+    const s = await this.until((x) => (x.live || x.covered) && want(x), ms);
+    if (!s.covered) return s;
+    await this.click('#pause');
+    return { ...await this.until((x) => x.live && want(x), 8_000), covered: true };
   }
 
   click(selector) {

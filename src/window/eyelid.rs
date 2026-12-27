@@ -1886,42 +1886,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bench"]
-    fn bench() {
-        let frame = Frame {
-            width: 1280,
-            height: 720,
-            pixels: (0..1280 * 720u32)
-                .map(|i| i.wrapping_mul(2654435761) & 0xffffff)
-                .collect(),
-        };
-        for (w, h) in [(1920, 1080), (960, 560)] {
-            for pulled in [0.0, 0.5, 1.0] {
-                let mut best = f64::MAX;
-                let mut buf = vec![0; w * h];
-                let t = Stage::new(w as f32, h as f32, 1.0, 16.0 / 9.0, true);
-                let pose = if pulled < 0.1 {
-                    Pose::shut(&t)
-                } else if pulled < 0.9 {
-                    Pose::peek(&t)
-                } else {
-                    Pose::open(&t)
-                };
-                for _ in 0..60 {
-                    let at = std::time::Instant::now();
-                    Scene::new(&pose, &t, (0.0, 0.0), Some(&frame), &skin()).draw(&mut Canvas {
-                        buf: &mut buf,
-                        w,
-                        h,
-                    });
-                    best = best.min(at.elapsed().as_secs_f64() * 1e3);
-                }
-                println!("{w}x{h} {pulled}: {best:.2} ms");
-            }
-        }
-    }
-
-    #[test]
     fn mixing_keeps_the_ends_and_the_channels() {
         let (a, b) = (0x12_80_ff, 0xf0_01_00);
         assert_eq!((lerp(a, b, 0), lerp(a, b, 256)), (a, b));
