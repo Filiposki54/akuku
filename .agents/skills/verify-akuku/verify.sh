@@ -256,6 +256,8 @@ network-follows-vpn ;; cargo:follows_the_network_but_keeps_an_address_that_still
 hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10, 2..=14] ==> [172, 20, 10, 2..=15]
 version-order ;; cargo:compares_release_versions ;; src/update.rs: Version(number()?, number()?, number()?) ==> { let (a, b, c) = (number()?, number()?, number()?); Version(a, c, b) }
 tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
+pace-drops-60-fps ;; cargo:pace_keeps_60_fps_and_halves_120_fps ;; src/output.rs: let taken = taken.unwrap_or_else(|| self.started ==> let taken = taken.and(None).unwrap_or_else(|| self.started
+picture-time-lost ;; cargo:decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: packet.set_pts(taken); ==> let _ = taken;
 yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: scaler.run(source, Pixel::YUYV422, ==> scaler.run(source, Pixel::UYVY422,
 orient-turn-broken ;; cargo:orientation_maps_every_pixel_of_planar_frames ;; src/output.rs: 1 => (dy, dw - 1 - dx), ==> 1 => (dy, dx),
 orient-echo-dropped ;; cargo:orient_message_sets_and_echoes ;; src/server.rs: out.push(orient.clone()); ==> out.push("orient:0".into());

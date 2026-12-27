@@ -84,7 +84,12 @@ impl PageLink {
 
 pub enum Packet {
     Jpeg(Vec<u8>),
-    H264 { data: Vec<u8>, key: bool },
+    H264 {
+        data: Vec<u8>,
+        key: bool,
+        /// When the phone took the picture, in microseconds on its own clock, if it says so.
+        taken: Option<i64>,
+    },
     Reset,
 }
 
@@ -916,6 +921,7 @@ mod tests {
             shared.push(Packet::H264 {
                 data: vec![1u8; 20 << 20],
                 key: true,
+                taken: None,
             });
         }
         assert!(shared.take_key_request());
@@ -934,6 +940,7 @@ mod tests {
         shared.push(Packet::H264 {
             data: vec![0u8; MAX_QUEUE_BYTES + 1],
             key: true,
+            taken: None,
         });
         assert!(shared.take_key_request());
         assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
@@ -960,12 +967,14 @@ mod tests {
             shared.push(Packet::H264 {
                 data: vec![i as u8; 16],
                 key: i == 0,
+                taken: None,
             });
         }
         assert!(!shared.take_key_request());
         shared.push(Packet::H264 {
             data: vec![99u8; 16],
             key: false,
+            taken: None,
         });
         assert!(shared.take_key_request());
         assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));

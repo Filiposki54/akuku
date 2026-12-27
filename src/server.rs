@@ -524,6 +524,7 @@ impl Session {
             Some(kind @ (1 | 2)) => shared.push(Packet::H264 {
                 data: data[1..].to_vec(),
                 key: *kind == 1,
+                taken: None,
             }),
             _ => {}
         }
