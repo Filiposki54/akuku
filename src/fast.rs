@@ -336,7 +336,9 @@ fn stream(shared: &Shared, serial: &str, direct: &Direct) -> Result<(), String> 
             shared.set_fast(Fast::On);
             println!("USB: camera on, {}", direct.describe());
         }
-        shared.push(Packet::H264 { data, key });
+        // The top bits are flags: two in older scrcpy, three in newer.
+        let taken = Some((pts & !(7 << 61)) as i64);
+        shared.push(Packet::H264 { data, key, taken });
     }
 }
 

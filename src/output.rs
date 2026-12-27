@@ -77,8 +77,10 @@ impl Decoder {
         })
     }
 
-    fn decode(&mut self, data: &[u8]) -> Result<Option<Video>, ffmpeg::Error> {
-        self.decoder.send_packet(&ffmpeg::Packet::copy(data))?;
+    fn decode(&mut self, data: &[u8], taken: Option<i64>) -> Result<Option<Video>, ffmpeg::Error> {
+        let mut packet = ffmpeg::Packet::copy(data);
+        packet.set_pts(taken);
+        self.decoder.send_packet(&packet)?;
         let mut latest = None;
         loop {
             let mut frame = Video::empty();
@@ -154,11 +156,38 @@ impl Jpeg {
     }
 }
 
+/// Halves a 120 fps stream. It goes by when the phone took each picture, if the phone says so: they
+/// arrive unevenly over the cable, and by arrival one that comes a little early would be dropped.
+struct Pace {
+    started: Instant,
+    last: Option<i64>,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Pace {
+            started: Instant::now(),
+            last: None,
+        }
+    }
+
+    fn keep(&mut self, taken: Option<i64>) -> bool {
+        let taken = taken.unwrap_or_else(|| self.started.elapsed().as_micros() as i64);
+        let keep = self
+            .last
+            .is_none_or(|last| taken < last || taken - last >= MIN_INTERVAL.as_micros() as i64);
+        if keep {
+            self.last = Some(taken);
+        }
+        keep
+    }
+}
+
 fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     let mut h264: Option<Decoder> = None;
     let mut waiting_key = true;
     let mut errors = 0u32;
-    let mut last_out = Instant::now();
+    let mut pace = Pace::new();
     let mut skipped: Option<Video> = None;
     let mut xform = Transformer::new();
     loop {
@@ -182,8 +211,9 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 h264 = None;
                 waiting_key = true;
                 skipped = None;
+                pace = Pace::new();
             }
-            Some(Packet::H264 { data, key }) => {
+            Some(Packet::H264 { data, key, taken }) => {
                 if waiting_key && !key {
                     continue;
                 }
@@ -201,15 +231,14 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                         }
                     }
                 }
-                match h264.as_mut().unwrap().decode(&data) {
+                match h264.as_mut().unwrap().decode(&data, taken) {
                     Ok(Some(frame)) => {
                         errors = 0;
+                        let taken = frame.pts();
                         let Some(frame) = turned(&mut xform, &shared, frame) else {
                             continue;
                         };
-                        let now = Instant::now();
-                        if now.duration_since(last_out) >= MIN_INTERVAL {
-                            last_out = now;
+                        if pace.keep(taken) {
                             slot.put(Decoded {
                                 frame,
                                 blend: skipped.take(),
@@ -1069,6 +1098,26 @@ mod tests {
     }
 
     #[test]
+    fn pace_keeps_60_fps_and_halves_120_fps() {
+        // All of them arrive at once here, so only the phone's times can tell them apart.
+        let kept = |gaps: &[i64], pictures: usize| {
+            let mut pace = Pace::new();
+            let mut taken = 0;
+            let mut kept = 0;
+            for gap in gaps.iter().cycle().take(pictures) {
+                kept += usize::from(pace.keep(Some(taken)));
+                taken += gap;
+            }
+            kept
+        };
+        assert_eq!(kept(&[33_333], 30), 30, "30 fps");
+        assert_eq!(kept(&[16_667], 60), 60, "60 fps");
+        assert_eq!(kept(&[8_333], 120), 60, "120 fps");
+        // A OnePlus on scrcpy's high-speed camera sends its 120 fps in pairs.
+        assert_eq!(kept(&[1_000, 15_667], 120), 60, "120 fps in pairs");
+    }
+
+    #[test]
     fn orientation_maps_every_pixel_of_planar_frames() {
         let mut xform = Transformer::new();
         for (w, h) in [(4u32, 2u32), (6, 3)] {
@@ -1517,7 +1566,7 @@ mod tests {
             let data = jpeg(&picture);
             let got = Jpeg::decode(&data).unwrap();
             let want = Decoder::new(ffmpeg::codec::Id::MJPEG, false)
-                .and_then(|mut d| d.decode(&data))
+                .and_then(|mut d| d.decode(&data, None))
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -1559,14 +1608,19 @@ mod tests {
     fn decoder_keeps_frames_within_max_frame_dim() {
         let blank = |width, height| jpeg(&Video::new(Pixel::YUVJ420P, width, height));
         let mut decoder = Decoder::new(ffmpeg::codec::Id::MJPEG, false).unwrap();
-        let frame = decoder.decode(&blank(16, 8)).unwrap().expect("decodes");
+        let frame = decoder.decode(&blank(16, 8), Some(1234));
+        let frame = frame.unwrap().expect("decodes");
+        assert_eq!(frame.pts(), Some(1234), "a picture keeps its time");
         assert_eq!((frame.width(), frame.height()), (16, 8));
 
         let wide = blank(MAX_FRAME_DIM as u32 + 2, 8);
-        assert!(decoder.decode(&wide).unwrap().is_none(), "too wide dropped");
+        assert!(
+            decoder.decode(&wide, None).unwrap().is_none(),
+            "too wide dropped"
+        );
 
         assert!(
-            decoder.decode(&blank(4200, 4200)).is_err(),
+            decoder.decode(&blank(4200, 4200), None).is_err(),
             "frame over MAX_FRAME_DIM squared refused before allocation"
         );
     }
