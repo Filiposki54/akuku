@@ -8,8 +8,8 @@ use crate::i18n::{LangChoice, Text};
 use crate::setup;
 use crate::window::omarchy::Omarchy;
 use ksni::blocking::{Handle, TrayMethods};
-use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
-use ksni::{MenuItem, OfflineReason, ToolTip};
+use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, Submenu};
+use ksni::{Error, MenuItem, ToolTip};
 
 use super::{Command, Icon, Sender, TITLE, Tone};
 
@@ -46,14 +46,14 @@ impl Item {
                     ..Default::default()
                 })
                 .collect(),
-            select: Box::new(|item: &mut Self, index| {
+            select: Box::new(|item: &mut Self, index, _| {
                 if let Some(&choice) = LangChoice::ALL.get(index) {
                     item.lang = choice;
                     item.sender.send(Command::Language(choice));
                 }
             }),
         };
-        SubMenu {
+        Submenu {
             label: text.tray_language.into(),
             submenu: vec![group.into()],
             ..Default::default()
@@ -84,7 +84,7 @@ impl Item {
                     ..Default::default()
                 })
                 .collect(),
-            select: Box::new(move |_: &mut Self, index| {
+            select: Box::new(move |_: &mut Self, index, _| {
                 if let Some((id, _)) = choices.get(index)
                     && let Err(error) = setup::save_theme(id)
                 {
@@ -93,7 +93,7 @@ impl Item {
             }),
         };
         Some(
-            SubMenu {
+            Submenu {
                 label: self.text().tray_theme.into(),
                 submenu: vec![group.into()],
                 ..Default::default()
@@ -140,7 +140,7 @@ impl ksni::Tray for Item {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
         self.sender.send(Command::Toggle);
     }
 
@@ -149,14 +149,14 @@ impl ksni::Tray for Item {
         let mut menu = vec![
             StandardItem {
                 label: text.tray_toggle.into(),
-                activate: Box::new(|item: &mut Self| item.sender.send(Command::Toggle)),
+                activate: Box::new(|item: &mut Self, _| item.sender.send(Command::Toggle)),
                 ..Default::default()
             }
             .into(),
             CheckmarkItem {
                 label: text.ctl_auto_framing.into(),
                 checked: self.framing,
-                activate: Box::new(|item: &mut Self| {
+                activate: Box::new(|item: &mut Self, _| {
                     item.sender.send(Command::Framing(!item.framing))
                 }),
                 ..Default::default()
@@ -166,14 +166,14 @@ impl ksni::Tray for Item {
             MenuItem::Separator,
             StandardItem {
                 label: text.tray_reset_pairing.into(),
-                activate: Box::new(|item: &mut Self| item.sender.send(Command::ResetPairing)),
+                activate: Box::new(|item: &mut Self, _| item.sender.send(Command::ResetPairing)),
                 ..Default::default()
             }
             .into(),
             StandardItem {
                 label: self.update_label.clone(),
                 enabled: self.update_enabled,
-                activate: Box::new(|item: &mut Self| item.sender.send(Command::Update)),
+                activate: Box::new(|item: &mut Self, _| item.sender.send(Command::Update)),
                 ..Default::default()
             }
             .into(),
@@ -181,7 +181,7 @@ impl ksni::Tray for Item {
             StandardItem {
                 label: text.tray_quit.into(),
                 icon_name: "application-exit".into(),
-                activate: Box::new(|item: &mut Self| item.sender.send(Command::Quit)),
+                activate: Box::new(|item: &mut Self, _| item.sender.send(Command::Quit)),
                 ..Default::default()
             }
             .into(),
@@ -192,7 +192,7 @@ impl ksni::Tray for Item {
         menu
     }
 
-    fn watcher_offline(&self, _: OfflineReason) -> bool {
+    fn tray_unavailable(&self, _: Error) -> bool {
         // The panel went away; bring a hidden window back. The icon returns with the panel.
         self.sender.send(Command::Show);
         true
