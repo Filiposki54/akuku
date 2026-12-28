@@ -645,13 +645,18 @@ impl Pace {
         }
     }
 
-    fn arrived(&mut self, now: Instant) {
-        if let Some(last) = self.last.replace(now) {
-            let gap = (now - last).as_secs_f32();
-            if gap < 0.2 {
-                self.gap += (gap - self.gap) * 0.1;
-            }
+    /// Notes the time of a picture. False after a gap no frame rate explains: the phone closes one
+    /// lens before it opens another, so the picture may show another scene.
+    fn arrived(&mut self, now: Instant) -> bool {
+        let Some(last) = self.last.replace(now) else {
+            return true;
+        };
+        let gap = (now - last).as_secs_f32();
+        let steady = gap < 0.2;
+        if steady {
+            self.gap += (gap - self.gap) * 0.1;
         }
+        steady
     }
 
     /// The time from one mask to the next.
@@ -754,7 +759,7 @@ impl Background {
             return Ok(source);
         };
         let now = Instant::now();
-        self.pace.arrived(now);
+        self.breaks += u32::from(!self.pace.arrived(now));
         let (w, h) = (source.width(), source.height());
         let source = match source.format() {
             Pixel::YUV420P | Pixel::YUVJ420P => source,
@@ -1059,6 +1064,7 @@ mod tests {
         masker.take(Duration::from_secs(60), &mut blur.job);
         let job = blur.job.as_mut().expect("no mask");
         job.taken = Instant::now();
+        blur.pace.last = Some(job.taken);
         // No new mask, so the next frame shows this one.
         blur.asked = Some(Instant::now() + Duration::from_secs(60));
     }
@@ -1138,6 +1144,12 @@ mod tests {
         whole(
             blur.apply(&frame, Shot::default()).unwrap(),
             "after a pause",
+        );
+        with_mask(&mut blur, &frame);
+        blur.pace.last = Instant::now().checked_sub(Duration::from_millis(300));
+        whole(
+            blur.apply(&frame, Shot::default()).unwrap(),
+            "after a gap, as when the lens changes",
         );
         with_mask(&mut blur, &frame);
         blur.asked = None;

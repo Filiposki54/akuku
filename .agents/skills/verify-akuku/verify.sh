@@ -309,6 +309,7 @@ blur-any-exposure ;; cargo:blur_hides_everything_without_a_mask_for_this_picture
 blur-lingers-after-leaving ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: if !self.fill(&mut job.mask, w as usize, h as usize) { ==> if !self.fill(&mut job.mask, w as usize, h as usize) && false {
 blur-failed-model-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|_| !masker.failed()) ==> .filter(|_| true)
 blur-mask-from-before-a-pause ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: self.breaks = self.breaks.wrapping_add(1); ==> ;
+blur-mask-from-before-a-gap ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: let steady = gap < 0.2; ==> let steady = true;
 blur-shows-what-was-uncovered ;; cargo:blur_hides_what_the_person_uncovers_before_the_next_mask ;; src/background.rs: *out *= ((CHANGED.1 - least) ==> *out *= 1.0f32.max((CHANGED.1 - least)
 blur-not-in-the-outputs ;; cargo:blur_reaches_the_window_and_the_virtual_camera ;; src/output.rs: source = background.apply(source, shot)?; ==> background.apply(source, shot)?;
 blur-blames-the-network ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let busy = self.pace.work * (shown + lost) as f32 > 0.5; ==> let busy = true;
