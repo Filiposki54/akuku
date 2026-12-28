@@ -633,7 +633,7 @@ await check('contract/camera-comes-back', async () => {
   await page.computerSays('fast:err:The phone was unplugged');
   await page.until((x) => /Requested device not found/.test(x.status), 5_000);
   await page.tab.eval('noCamera.end()');
-  const back = await page.until((x) => x.live, 15_000);
+  const back = await page.resume(15_000);
   return [/not found/.test(off.status) && offered && hidden && quiet && back.live, `"${off.status}", button shown: ${offered}; USB starting: button gone ${hidden}, no more requests ${quiet}; then "${back.status}" without a tap`];
 });
 await check('contract/h264-after-restart', async () => {
