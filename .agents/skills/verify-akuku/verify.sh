@@ -303,9 +303,14 @@ blur-never-finds-anybody ;; background-blur ;; bin:src/background.rs: .filter(|j
 blur-takes-the-person ;; cargo:blur_keeps_the_person_sharp_and_hides_the_rest ;; src/background.rs: let Some(mask) = mask else { ==> let Some(mask) = mask.filter(|_| false) else {
 blur-too-weak ;; cargo:blur_keeps_the_person_sharp_and_hides_the_rest ;; src/background.rs: const BLUR: usize = 4; ==> const BLUR: usize = 0;
 blur-old-stream-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|job| job.key == key && ==> .filter(|job| job.key.1 == key.1 &&
-blur-old-lens-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|job| !Self::cut(job, &self.small)); ==> ;
+blur-old-lens-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: other as f32 <= 0.45 * count ==> { let _ = (other, count); true }
 blur-stale-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: now.saturating_duration_since(job.taken) < STALE) ==> true)
-blur-silent-when-slow ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let slow = lost * 10 > shown + lost || (masks < 8 && self.job.is_some()); ==> let slow = false;
+blur-failed-model-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|_| !masker.failed()) ==> .filter(|_| true)
+blur-mask-from-before-a-pause ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: self.breaks = self.breaks.wrapping_add(1); ==> ;
+blur-shows-what-was-uncovered ;; cargo:blur_hides_what_the_person_uncovers_before_the_next_mask ;; src/background.rs: *out *= ((CHANGED.1 - least) ==> *out *= 1.0f32.max((CHANGED.1 - least)
+blur-not-in-the-outputs ;; cargo:blur_reaches_the_window_and_the_virtual_camera ;; src/output.rs: source = background.apply(source, shot)?; ==> background.apply(source, shot)?;
+blur-blames-the-network ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let busy = self.pace.work > self.pace.gap * SHARE; ==> let busy = true;
+blur-silent-when-slow ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let slow = (busy && lost * 10 > shown + lost) || few; ==> let slow = { let _ = (busy, few); false };
 adb-never-looked-for-again ;; cargo:looks_for_adb_again_while_an_android_phone_is_plugged_in ;; src/adb.rs: if (!self.looked || phone) && runs() { ==> if !self.looked && runs() {
 installer-no-adb ;; sh:usb-pacman usb-apt usb-dnf usb-zypper usb-old-scrcpy ;; site/install.sh: has adb || set -- adb ==> :
 installer-reinstall ;; sh:usb-pacman usb-keep-adb ;; site/install.sh: --needed --noconfirm "$1" ==> --noconfirm "$1"

@@ -853,6 +853,8 @@ struct VideoOut {
     cover_at: Instant,
     framing: Framing,
     background: Background,
+    /// Whether the picture in the outputs has its background blurred.
+    blurred: bool,
     tag: Overlay,
 }
 
@@ -878,6 +880,7 @@ impl VideoOut {
             cover_at: Instant::now(),
             framing: Framing::new(),
             background: Background::new(),
+            blurred: false,
             tag: Overlay::default(),
         }
     }
@@ -947,6 +950,7 @@ impl VideoOut {
         if paused && (paused != self.paused || self.cover_at.elapsed() >= IDLE_TICK) {
             shared.tag.stop_learning();
             self.paused = true;
+            self.background.interrupted();
             self.cover_at = Instant::now();
             self.show_cover(shared);
             notify();
@@ -1023,12 +1027,14 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         out.sync_size(&shared);
 
         out.framing.sync(shared.framing());
-        out.background.sync(shared.blur());
 
         // The phone only asks: the brake is here, and the cover goes out instead of the picture.
         let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
 
-        let changed = match slot.take(IDLE_TICK) {
+        let picture = slot.take(IDLE_TICK);
+        // Read after the wait, so the first picture after the switch is blurred already.
+        out.background.sync(shared.blur());
+        let changed = match picture {
             Some(Decoded {
                 frame: decoded,
                 blend,
@@ -1059,6 +1065,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                         yuyv,
                     ) {
                         Ok(()) => {
+                            out.blurred = out.background.on();
                             out.name_tag(&shared, &decoded, view);
                             true
                         }
@@ -1070,6 +1077,12 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                 }
             }
             None => {
+                // The switch went on and the phone went quiet: the sharp picture must not stay.
+                if out.background.on() && !out.blurred && last_frame.is_some() && !out.paused {
+                    out.clear_idle(&shared);
+                    out.blurred = true;
+                    notify_ref();
+                }
                 if last_frame.is_some_and(|t| t.elapsed() > STALE) {
                     last_frame = None;
                     // While paused the cover owns both outputs, so a phone that stops sending
@@ -1371,6 +1384,45 @@ mod tests {
                 "yuv420p lane {i}: got {}, want {want}",
                 yuyv[mid + i]
             );
+        }
+    }
+
+    #[test]
+    fn blur_reaches_the_window_and_the_virtual_camera() {
+        let (w, h) = (640usize, 360usize);
+        let mut src = Video::new(Pixel::YUV420P, w as u32, h as u32);
+        src.data_mut(1).fill(128);
+        src.data_mut(2).fill(128);
+        for (i, pixel) in src.data_mut(0).iter_mut().enumerate() {
+            *pixel = [60, 180][i / 2 % 2];
+        }
+        let mut background = Background::new();
+        for on in [false, true] {
+            background.sync(on);
+            let mut frame = VideoOut::idle_frame(w as u32, h as u32);
+            let mut yuyv = vec![0u8; w * h * 2];
+            let out = YuyvOut {
+                width: w as u32,
+                height: h as u32,
+                buf: &mut yuyv,
+            };
+            // Nobody is there, so not one stripe may be left.
+            Renderer::default()
+                .render(
+                    &src,
+                    None,
+                    (&mut background, Shot::default()),
+                    None,
+                    Some(&mut frame),
+                    Some(out),
+                )
+                .unwrap();
+            let luma: Vec<u8> = yuyv.iter().step_by(2).copied().collect();
+            let camera = luma.windows(2).map(|p| p[0].abs_diff(p[1])).max();
+            let window = frame.pixels.windows(2);
+            let window = window.map(|p| (p[0] as u8).abs_diff(p[1] as u8)).max();
+            // The stripes are 120 apart.
+            assert_eq!((camera > Some(30), window > Some(30)), (!on, !on));
         }
     }
 

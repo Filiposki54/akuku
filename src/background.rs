@@ -29,6 +29,11 @@ const EVERY: f32 = 0.025;
 const MODEL_SHARE: f32 = 0.65;
 /// A mask older than this no longer says where the person is.
 const STALE: Duration = Duration::from_millis(500);
+/// A cell that changed by the first since its mask was made is less surely the person, and by the
+/// second not at all: what a lowered arm uncovers is blurred at once, before the next mask.
+const CHANGED: (f32, f32) = (0.10, 0.20);
+/// A cell that looks like a part of the person this many cells away is that part, which moved.
+const MOVE: usize = 3;
 /// The longest the output waits for the mask of the frame it is showing.
 const MAX_WAIT: Duration = Duration::from_millis(25);
 /// The share of the time between two frames that waiting and blurring may take together.
@@ -62,7 +67,8 @@ pub enum Trouble {
     Failed,
 }
 
-type Key = (Shot, u32, u32);
+/// The shot, the size, and how many times the picture was interrupted.
+type Key = (Shot, u32, u32, u32);
 
 /// The picture on the grid: Y, U and V in 0..1.
 #[derive(Clone)]
@@ -157,7 +163,8 @@ struct Mailbox {
     ready: Condvar,
 }
 
-/// The mask thread. Dropping it stops the thread, which frees the model.
+/// The mask thread. Dropping it stops the thread, which frees the model once it is done with its
+/// current picture; the output does not wait for that.
 struct Masker {
     mailbox: Arc<Mailbox>,
     thread: Option<JoinHandle<()>>,
@@ -290,9 +297,6 @@ impl Drop for Masker {
             .unwrap_or_else(|e| e.into_inner())
             .stop = true;
         self.mailbox.wake.notify_one();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
@@ -376,7 +380,7 @@ impl Mask {
     }
 
     fn settle(&mut self, job: &mut Job) {
-        let (_, w, h) = job.key;
+        let (_, w, h, _) = job.key;
         self.fill(&mut job.mask, w as usize, h as usize);
         match &mut self.before {
             Some((key, small)) if *key == job.key => {
@@ -668,6 +672,9 @@ pub struct Background {
     /// The newest mask, with the picture it was made from.
     job: Option<Job>,
     asked: Option<Instant>,
+    breaks: u32,
+    /// How surely each cell of the picture being drawn is the person.
+    mask: Vec<f32>,
     pace: Pace,
     sizes: (u32, u32),
     axes: [Axes; 2],
@@ -690,6 +697,8 @@ impl Background {
             small: Small::new(),
             job: None,
             asked: None,
+            breaks: 0,
+            mask: Vec::new(),
             pace: Pace::new(),
             sizes: (0, 0),
             axes: [Axes::new(0, 0), Axes::new(0, 0)],
@@ -714,8 +723,18 @@ impl Background {
             for quad in &mut self.quads {
                 quad.resize(CELLS, [0.0; 4]);
             }
+            self.mask.resize(CELLS, 0.0);
         }
         println!("Background blur: {}", if on { "on" } else { "off" });
+    }
+
+    pub fn on(&self) -> bool {
+        self.masker.is_some()
+    }
+
+    /// The next picture may show another scene, as after a pause: masks made so far are not for it.
+    pub fn interrupted(&mut self) {
+        self.breaks = self.breaks.wrapping_add(1);
     }
 
     /// The picture with its background blurred, or the picture itself while the blur is off.
@@ -742,7 +761,7 @@ impl Background {
             self.axes = [0, 1].map(|p| Axes::new(source.plane_width(p), source.plane_height(p)));
             self.out = None;
         }
-        let key = (shot, w, h);
+        let key = (shot, w, h, self.breaks);
         self.small.shrink(source);
         let mut waited = Duration::ZERO;
         let mut took = masker.take(Duration::ZERO, &mut self.job);
@@ -759,13 +778,14 @@ impl Background {
         let job = self
             .job
             .as_ref()
+            .filter(|_| !masker.failed())
             .filter(|job| job.key == key && now.saturating_duration_since(job.taken) < STALE)
-            .filter(|job| !Self::cut(job, &self.small));
-        let person = job.map(|job| {
-            let sum: f32 = job.mask.iter().sum();
+            .filter(|job| Self::track(job, &self.small, &mut self.mask));
+        let person = job.map(|_| {
+            let sum: f32 = self.mask.iter().sum();
             (sum / CELLS as f32 * 100.0).round() as u32
         });
-        let mask = job.map(|job| &job.mask[..]);
+        let mask = job.map(|_| &self.mask[..]);
         Self::refine(&self.small, mask, (w, h), &mut self.quads, &mut self.layers);
         Self::blur(&self.small, mask, (w, h), &mut self.quads, &mut self.layers);
         let format = source.format();
@@ -781,21 +801,35 @@ impl Background {
         Ok(self.out.as_ref().unwrap())
     }
 
-    /// Whether the picture under the person is no longer the one the mask was made from, as after
-    /// a switch to another lens. Its overall brightness may change, as when the exposure settles.
-    fn cut(job: &Job, small: &Small) -> bool {
-        let [now, _, _] = &small.planes;
-        let [then, _, _] = &job.small.planes;
+    /// Fits the mask to a picture newer than the one it was made from: a cell that changed since,
+    /// and does not look like the person did right there, is not surely the person any more.
+    /// Returns false when most of the person changed, as after a switch to another lens. The
+    /// overall brightness may change, as when the exposure settles.
+    fn track(job: &Job, small: &Small, mask: &mut [f32]) -> bool {
+        let (now, then) = (&small.planes, &job.small.planes);
         let person = || (0..CELLS).filter(|&i| job.mask[i] > 0.5);
         let count = person().count().max(1) as f32;
-        let shift = person().map(|i| now[i] - then[i]).sum::<f32>() / count;
-        let other = person()
-            .filter(|&i| {
-                let colour = |p: usize| (small.planes[p][i] - job.small.planes[p][i]).abs();
-                (now[i] - then[i] - shift).abs() + colour(1) + colour(2) > 0.1
-            })
-            .count();
-        other as f32 > 0.45 * count
+        let shift = person().map(|i| now[0][i] - then[0][i]).sum::<f32>() / count;
+        let change = |i: usize, j: usize| {
+            let colour = |p: usize| (now[p][i] - then[p][j]).abs();
+            (now[0][i] - then[0][j] - shift).abs() + colour(1) + colour(2)
+        };
+        let mut other = 0u32;
+        for (i, out) in mask.iter_mut().enumerate() {
+            *out = job.mask[i];
+            if *out < LOW || change(i, i) <= CHANGED.0 {
+                continue;
+            }
+            other += u32::from(*out > 0.5);
+            let around = |at: usize| at.saturating_sub(MOVE)..(at + MOVE + 1).min(SIDE);
+            let least = around(i / SIDE)
+                .flat_map(|y| around(i % SIDE).map(move |x| y * SIDE + x))
+                .filter(|&j| job.mask[j] > 0.5)
+                .map(|j| change(i, j))
+                .fold(f32::MAX, f32::min);
+            *out *= ((CHANGED.1 - least) / (CHANGED.1 - CHANGED.0)).clamp(0.0, 1.0);
+        }
+        other as f32 <= 0.45 * count
     }
 
     /// Fits the mask to the edges of the picture with a guided filter that looks at colour as well
@@ -948,11 +982,14 @@ impl Background {
             self.trouble = None;
         }
         // Paused, or nobody sees the picture.
-        if shown + lost < 10 || shown == 0 {
+        if shown == 0 {
             return self.trouble;
         }
-        // Few masks mean nothing while the model is still loading.
-        let slow = lost * 10 > shown + lost || (masks < 8 && self.job.is_some());
+        // Pictures that come in bursts over Wi-Fi are lost too, but not because of the blur.
+        let busy = self.pace.work > self.pace.gap * SHARE;
+        // A camera in the dark sends few pictures. Few masks mean nothing while the model loads.
+        let few = masks < 8.min(shown / 2) && self.job.is_some();
+        let slow = (busy && lost * 10 > shown + lost) || few;
         if slow == self.trouble.is_some() {
             self.bad = 0;
         } else {
@@ -1048,19 +1085,62 @@ mod tests {
         // The model is still loading.
         whole(blur.apply(&frame, Shot::default()).unwrap(), "first frame");
         with_mask(&mut blur, &frame);
-        let mut turned = Shot::default();
-        turned.stream += 1;
-        whole(blur.apply(&frame, turned).unwrap(), "another stream");
+        let (mut other, mut turned) = (Shot::default(), Shot::default());
+        other.stream += 1;
+        turned.orient.quarter += 2;
+        whole(blur.apply(&frame, other).unwrap(), "another stream");
+        whole(blur.apply(&frame, turned).unwrap(), "turned around");
         // The same size from another lens, which nothing announces.
         whole(
             blur.apply(&scene(false), Shot::default()).unwrap(),
             "another lens",
         );
+        let failed = |blur: &Background, failed| {
+            blur.masker
+                .as_ref()
+                .unwrap()
+                .mailbox
+                .post
+                .lock()
+                .unwrap()
+                .failed = failed;
+        };
+        failed(&blur, true);
+        whole(
+            blur.apply(&frame, Shot::default()).unwrap(),
+            "the model fails",
+        );
+        failed(&blur, false);
         blur.job.as_mut().unwrap().taken -= STALE;
         whole(
             blur.apply(&frame, Shot::default()).unwrap(),
             "the model hangs",
         );
+        with_mask(&mut blur, &frame);
+        blur.interrupted();
+        whole(
+            blur.apply(&frame, Shot::default()).unwrap(),
+            "after a pause",
+        );
+    }
+
+    #[test]
+    fn blur_hides_what_the_person_uncovers_before_the_next_mask() {
+        let frame = scene(true);
+        let mut blur = Background::new();
+        blur.sync(true);
+        with_mask(&mut blur, &frame);
+        // The lower part of the person moves away and shows blue stripes; the mask is the old one.
+        let (mut moved, behind) = (frame.clone(), scene(false));
+        let (from, blue) = (280 * frame.stride(0), 140 * frame.stride(1));
+        moved.data_mut(0)[from..].copy_from_slice(&behind.data(0)[from..]);
+        moved.data_mut(1)[blue..].fill(200);
+        let shown = blur.apply(&moved, Shot::default()).unwrap();
+        let left = detail(shown, 250..390, 300..H);
+        assert!(left < 10.0, "uncovered: {left}");
+        let face = detail(shown, 280..360, 150..240);
+        let before = detail(&frame, 280..360, 150..240);
+        assert!(face > before * 0.9, "face {before} -> {face}");
     }
 
     #[test]
@@ -1074,6 +1154,20 @@ mod tests {
             assert_eq!(blur.second(0), None, "still loading");
         }
         with_mask(&mut blur, &scene(true));
+        (blur.pace.gap, blur.pace.work) = (0.033, 0.008);
+        for _ in 0..3 {
+            blur.shown = 20;
+            blur.masker
+                .as_ref()
+                .unwrap()
+                .mailbox
+                .post
+                .lock()
+                .unwrap()
+                .count = 20;
+            assert_eq!(blur.second(10), None, "bursts over Wi-Fi");
+        }
+        blur.pace.work = 0.040;
         let mut second = |shown, lost, masks| {
             let mailbox = &blur.masker.as_ref().unwrap().mailbox;
             mailbox.post.lock().unwrap().count = masks;
@@ -1090,6 +1184,10 @@ mod tests {
         assert_eq!(second(0, 0, 0), None, "paused");
         second(30, 0, 3);
         assert_eq!(second(30, 0, 3), Some(Trouble::Slow), "few masks");
+        for _ in 0..4 {
+            second(8, 0, 8);
+        }
+        assert_eq!(second(8, 0, 8), None, "a dark room at 8 fps");
         blur.masker.as_mut().unwrap().thread = None;
         assert_eq!(blur.second(0), Some(Trouble::Failed), "no thread");
     }
