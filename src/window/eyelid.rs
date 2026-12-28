@@ -1827,13 +1827,21 @@ mod tests {
             height: 720,
             pixels: vec![PICTURE; 1280 * 720],
         };
+        let other = Frame {
+            pixels: vec![!PICTURE & 0xFF_FFFF; 1280 * 720],
+            ..frame
+        };
         let count = |pull, w, h| {
             let (_, buf) = scene(pull, w, h, &frame);
             buf.iter().filter(|&&p| p == PICTURE).count()
         };
         for (w, h) in [(960, 560), (1920, 1080), (384, 216), (500, 1000), (1, 1)] {
             let all = w * h;
-            assert_eq!(count(0.0, w, h), 0, "shut at {w}x{h}");
+            // Not even a shaded edge of it: another picture gives the same window.
+            assert!(
+                scene(0.0, w, h, &frame).1 == scene(0.0, w, h, &other).1,
+                "shut at {w}x{h}"
+            );
             if all == 1 {
                 continue;
             }
