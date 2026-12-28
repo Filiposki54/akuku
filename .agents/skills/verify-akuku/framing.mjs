@@ -27,9 +27,9 @@ async function until(want, after, ms) {
 
 try {
   const page = new Page(await phoneTab(port, { pid: Number(pid) }));
-  const t = await page.until((s) => s.trust || s.live, 15_000);
+  const t = await page.until((s) => s.trust || s.live || s.covered, 15_000);
   if (t.trust) await page.click('#trust');
-  const s = await page.until((x) => x.live, 30_000);
+  const s = await page.goLive(30_000);
   if (!s.live) throw new Error(`the face camera did not go live: "${s.status}"`);
   if ((await until((l) => l === 'Auto-framing: on', -1, 5_000)) < 0) {
     // The latest release runs this page too, and it has no auto-framing.

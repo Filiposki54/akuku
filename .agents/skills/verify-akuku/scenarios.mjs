@@ -52,7 +52,7 @@ async function trustAndGoLive(page) {
   const t = await page.until((s) => s.trust, 15_000);
   if (!t.trust) throw new Error(`second phone: no trust screen: "${t.status}"`);
   await page.click('#trust');
-  const s = await page.until((x) => x.live, 25_000);
+  const s = await page.goLive(25_000);
   if (!s.live) throw new Error(`second phone not live: "${s.status}" ${s.stats}`);
 }
 
@@ -299,6 +299,8 @@ await check('pause', async () => {
       `this computer predates pause: still live ${still.live} ${still.fps} fps, button "${await label()}", pill "${await pill()}", `
       + `no echo after ${JSON.stringify(log.sent.slice(-1))}`];
   }
+  // The page must not call itself live while others see the cover.
+  const covered = await main.until((x) => x.covered, 4_000);
   await snap(main, 'paused');
   const onLabel = await label();
   const onPill = await pill();
@@ -307,8 +309,8 @@ await check('pause', async () => {
   const off = await main.until((x) => !x.paused && x.live, 8_000);
   const back = await label();
   const offPressed = await pausePressed();
-  return [still.paused && onPressed && still.live && off.live && !offPressed,
-    `paused: ${still.paused}, button "${onLabel}", pill "${onPill}", still live: ${still.live} ${still.fps} fps; `
+  return [covered.paused && onPressed && covered.covered && off.live && !offPressed,
+    `paused: ${covered.paused}, button "${onLabel}", pill "${onPill}", status "${covered.status}", still decoding ${covered.fps} fps; `
     + `resumed: ${off.live}, button "${back}"`];
 });
 
@@ -322,7 +324,7 @@ await check('takeover', async () => {
     const s = await main.until((x) => x.takeover, 8_000);
     if (s.takeover) await snap(main, 'takeover');
     await main.click('#takeover');
-    const back = await main.until((x) => x.live, 25_000);
+    const back = await main.goLive(25_000, (x) => !x.takeover);
     const lost = await other.until((x) => x.takeover, 8_000);
     return [s.takeover && back.live && lost.takeover,
       `first phone: "${s.status}", took back: ${back.live ? 'live' : back.status}, second phone: "${lost.status}"`];
@@ -462,7 +464,7 @@ await check('stale-live', async () => {
 });
 await check('reconnect', async () => {
   akuku('start');
-  const s = await main.until((x) => x.live, 25_000);
+  const s = await main.goLive(25_000);
   const back = await main.tab.eval(`({
     controls: ['mic','lensBtn','pause','dimBtn','r720','r1080','m30'].every(id => !document.querySelector('#' + id).disabled),
     mic: document.querySelector('#mic').getAttribute('aria-pressed'),
@@ -492,7 +494,7 @@ await check('recover', async () => {
   const down = await p.until((x) => /reach the computer/.test(x.status), 15_000);
   await snap(p, 'unreachable');
   akuku('start');
-  const s = await p.until((x) => x.live, 30_000);
+  const s = await p.goLive(30_000);
   last = p;
   return [/reach the computer/.test(down.status) && !down.track && s.live,
     `while down: "${down.status}", camera off: ${!down.track}, after start: ${s.live ? 'live' : s.status}`];
@@ -536,6 +538,21 @@ await check('contract/mic-warning-keeps-live', async () => {
   await page.tab.eval(`Status.aside('Allow this page to use the microphone.')`);
   const s = await page.state();
   return [s.status === 'Live on your computer' && /microphone/.test(s.sub), `status "${s.status}", note "${s.sub}"`];
+});
+await check('contract/cover-never-reads-live', async () => {
+  // After each connection the page waits for the computer: others may still see the cover.
+  const said = [];
+  const now = async () => said.push((await page.state()).status);
+  await page.tab.eval(`told = false; liveText = ''; showLive('Live on your computer')`);
+  await now();
+  await page.computerSays('paused:1');
+  await now();
+  await page.tab.eval(`showLive('Live on your computer')`);
+  await now();
+  await page.computerSays('paused:0');
+  await now();
+  return [said.join() === 'Connecting to the computer…,Others see the cover,Others see the cover,Live on your computer',
+    `not told yet: "${said[0]}", covered: "${said[1]}", camera restarted: "${said[2]}", uncovered: "${said[3]}"`];
 });
 await check('contract/usb-error-stays-readable', async () => {
   // The reason a USB mode failed was gone within 60 ms: the phone's own camera went live over it.
@@ -713,7 +730,7 @@ await check('forget', async () => {
   } finally {
     await p.tab.close();
     await page.click('#takeover').catch(() => {});
-    await page.until((x) => x.live, 25_000);
+    await page.goLive(25_000, (x) => !x.takeover);
   }
 });
 await check('contract/pairing-reset', async () => {

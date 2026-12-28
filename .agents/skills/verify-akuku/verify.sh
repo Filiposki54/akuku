@@ -232,7 +232,7 @@ silent-4k-in-60 ;; contract/4k-in-60fps-says-30fps ;; @0cb76e8
 old-computer-4k60 ;; contract/4k-locks-30fps ;; fastMode && H !== 2160 && ==> fastMode &&
 cable-4k60 ;; contract/4k-locks-30fps ;; if (slower) cableSixty = false; ==> ;
 usb-4k60 ;; cargo:uhd_over_usb_stays_at_30_fps ;; src/cameras.rs: lens.fps.min(cap) ==> { let _ = cap; lens.fps }
-qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {
+qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs: for my in 0..self.size { ==> for my in 0..0 {
 no-camera-reason-hidden ;; cargo:shows_only_the_failures_it_can_see ;; src/window.rs: idle.fault = Some(Fault::new(reason, step)); ==> let _ = reason; idle.fault = Some(Fault::new(t.no_system_camera_short, step));
 no-camera-restart-lost ;; cargo:missing_camera_names_the_step_that_helps ;; src/sink/v4l2.rs: (false, false, _) => NoCamera::Restart, ==> (false, false, _) => NoCamera::Missing,
 windows-theme-ignored ;; cargo:theme_choice_restores_overrides_and_falls_back_to_system ;; src/window/theme.rs: choice.id() == id ==> choice.id() != id
@@ -242,7 +242,7 @@ omarchy-theme-stuck ;; cargo:follows_changes_and_keeps_a_local_override ;; src/w
 mini-ignored ;; cargo:preview_shortcuts_leave_other_keys_alone ;; src/window.rs: c.eq_ignore_ascii_case("m") ==> c.eq_ignore_ascii_case("x")
 mini-ignores-size ;; cargo:mini_mode_tracks_actual_window_size_and_async_resizes ;; src/window.rs: if Self::accepted(before, actual, scale) { ==> if true {
 f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => Some(!fullscreen), ==> Key::Named(NamedKey::F11) => None,
-header-button-missing ;; cargo:live_header_buttons_open_mini_full_screen_and_panel ;; src/window.rs: (CameraAction::Mini, Glyph::Mini), ==> (CameraAction::Fullscreen, Glyph::Mini),
+header-button-missing ;; cargo:header_buttons_open_mini_full_screen_and_panel ;; src/window/eyelid.rs: (CameraAction::Mini, Glyph::Mini), ==> (CameraAction::Fullscreen, Glyph::Mini),
 mods-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: if Self::plain_letter(mods) && c.eq_ignore_ascii_case("f") ==> if c.eq_ignore_ascii_case("f")
 escape-enters ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::Escape) if fullscreen => Some(false), ==> Key::Named(NamedKey::Escape) => Some(!fullscreen),
 quality-ignores-camera-in-use ;; cargo:a_camera_in_use_keeps_its_quality_and_the_phone_camera_running ;; src/shared.rs: let refused = s.camera_in_use && s.size != size; ==> let refused = false;
@@ -275,13 +275,24 @@ stale-ice-pass ;; cargo:reset_pairing_refuses_old_stun_credentials ;; src/rtc.rs
 usb-stays-on-after-reset ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_code ;; src/shared.rs: self.want_fast(false); ==> ;
 stale-code-takes-over ;; cargo:code_checked_before_a_reset_does_not_take_over ;; src/server.rs: let id = if current { shared.connect(link) } else { 0 }; ==> let id = shared.connect(link);
 dead-pause ;; pause ;; $('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1')); ==> $('#pause').onclick = () => {};
-pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return setPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
+pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
+cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');
+live-before-told ;; contract/cover-never-reads-live ;; if (told) status(paused ? en('covered') : text, 'ok'); ==> if (true) status(paused ? en('covered') : text, 'ok');
 pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.set_paused(on == "1"); ==> let _ = on;
-cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if cover.stamp().is_err() { ==> if true {
-cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: bgrz: vec![IDLE_COLOR; (width as usize) * (height as usize)], ==> bgrz: vec![0; (width as usize) * (height as usize)],
+cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if let Err(e) = cover.stamp() { ==> if let Err(e) = Err::<(), &str>("") {
+cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV); ==> let _ = &cover;
 cover-odd-origin ;; cargo:cover_fits_every_size_without_panicking ;; src/output.rs: let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1); ==> let (ox, oy) = ((w - side) / 2, (h - side) / 2);
-pause-sticks-on-disconnect ;; cargo:disconnect_and_reset_clear_pause ;; src/shared.rs: s.paused = false; ==> let _ = &s;
-cover-sticks-after-disconnect ;; cargo:unpausing_after_disconnect_clears_cover ;; src/output.rs: if last_frame.is_none() || !Self::accepts_frame(shared) { ==> if false {
+starts-on-air ;; cargo:no_session_starts_on_air ;; src/shared.rs: s.lid = Lid::Peek; ==> s.lid = Lid::Open;
+comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts || s.active.link == Link::None { ==> if false {
+restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts || s.active.link == Link::None { ==> if true {
+headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if self.window && self.lid == Lid::Open { ==> if self.lid == Lid::Open {
+frozen-picture-stays ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const FROZEN: Duration = Duration::from_millis(480); ==> const FROZEN: Duration = Duration::from_millis(2000);
+cover-blinks ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const SETTLE: Duration = Duration::from_millis(600); ==> const SETTLE: Duration = Duration::ZERO;
+shut-lid-shows-picture ;; cargo:only_a_raised_lid_shows_the_picture ;; src/window/eyelid.rs: iris: if pull > 0.06 { 1.0 } else { 0.0 }, ==> iris: 1.0,
+space-skips-peek ;; cargo:space_peeks_first_and_covers_at_once ;; src/window/eyelid.rs: lid => lid.step(true), ==> _ => Lid::Open,
+loss-not-said ;; cargo:a_lost_picture_says_so_before_the_code_comes_back ;; src/window.rs: self.lost = Some(Instant::now()); ==> self.lost = None;
+eyelid-hides-edges ;; cargo:peeking_shows_the_picture_to_its_very_edges ;; src/window/eyelid.rs: let size = room.min((s.w - 2.0 * side * s.scale).max(1.0) / s.aspect); ==> let size = room * 1.2;
+lid-font-mixed ;; cargo:the_display_font_writes_every_word_on_the_lid ;; src/draw.rs: .all(|c| self.display.glyph_id(c).0 != 0); ==> .all(|_| true);
 camera-stays-on-disconnect ;; stale-live ;; stopCamera(); stopMic(); setPaused(false); ==> stopMic(); setPaused(false);
 update-any-redirect-host ;; cargo:rejects_untrusted_redirect_hosts_and_http_downgrade ;; src/update.rs: if !Self::is_allowed_host(host) { ==> if false && !Self::is_allowed_host(host) {
 update-wrong-checksum-file ;; cargo:verifies_sha256_and_rejects_mismatch_or_wrong_file ;; src/update.rs: Some(name) => name.strip_prefix('*').unwrap_or(name) == expected_file, ==> Some(_) => true,

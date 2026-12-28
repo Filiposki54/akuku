@@ -67,11 +67,12 @@ $shot = {
 Start-Sleep 2
 & $shot 'test-windows-window.png'
 
-function Read-Page($port, $like) {
+# Evaluates a line of JavaScript in a page, by default its text.
+function Read-Page($port, $like, $js = 'document.body.innerText') {
   $t = (Invoke-RestMethod "http://127.0.0.1:$port/json") | Where-Object { $_.type -eq 'page' -and $_.url -like $like } | Select-Object -First 1
   $ws = New-Object Net.WebSockets.ClientWebSocket
   $ws.ConnectAsync([Uri]$t.webSocketDebuggerUrl,[Threading.CancellationToken]::None).Wait()
-  $m = '{"id":1,"method":"Runtime.evaluate","params":{"expression":"document.body.innerText","returnByValue":true}}'
+  $m = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json -Compress
   $ws.SendAsync([ArraySegment[byte]][Text.Encoding]::UTF8.GetBytes($m),'Text',$true,[Threading.CancellationToken]::None).Wait()
   $buf = New-Object byte[] 65536
   $r = $ws.ReceiveAsync([ArraySegment[byte]]$buf,[Threading.CancellationToken]::None).Result
@@ -92,6 +93,17 @@ if (Test-Path "$st\rtc-cert.der") {
   Start-Sleep 25
   Log "edge: $((Get-Item $edge).VersionInfo.ProductVersion)"
   try { $page = Read-Page 9333 '*akuku-test*' } catch { Log "page read failed: $_" }
+  # Akuku starts covered: the page must say so, and Resume on the phone shows the picture to others.
+  $covered = $page -match 'Others see the cover'
+  Log "covered_start: $covered"
+  if (-not $covered) { $fail.Add('the phone page does not say that others see the cover') }
+  try {
+    Read-Page 9333 '*akuku-test*' "document.querySelector('#pause').click()" | Out-Null
+    for ($n = 0; $n -lt 20 -and $page -notmatch 'Live on your computer'; $n++) {
+      Start-Sleep -Milliseconds 500
+      $page = Read-Page 9333 '*akuku-test*'
+    }
+  } catch { Log "resume failed: $_" }
   Log "page: $($page -replace "`n",' | ')"
 
   Copy-Item (Join-Path $dir 'test-camera.html') "$work\camera.html"

@@ -41,9 +41,21 @@ Developed and tested with Chrome on Android. Other phones and browsers may work 
 Which video apps see the Akuku camera, and what to do when one does not:
 [camera compatibility](docs/camera-compatibility.md). Release notes: [CHANGELOG.md](CHANGELOG.md).
 
+## Who sees you
+
+The window is an eye under a lid. Pull the lid, click the black pill, or press **Space**:
+
+- **A…** The lid is shut and nobody sees the picture.
+- **A ku…** Only you see the picture, whole, the way others would get it.
+- **A kuku!** Others see you.
+
+Akuku starts covered, and so does every new connection. **Space** covers you at once, and from a
+shut lid it takes two presses to show you. Pause and Resume on the phone shut and open the lid too.
+The lid does not mute the microphone.
+
 ## Desktop preview
 
-While streaming in a wide window, click **Camera** or press **D**. **Stream** lets you
+While streaming in a wide window, click the sliders button at the top or press **D**. **Stream** lets you
 switch lenses, change quality, pause the picture and mute the microphone. Turn the
 microphone on from the phone. **Image** has rotation, flip and the adjustments your
 phone supports, such as zoom and exposure. **Info** shows connection and camera details.

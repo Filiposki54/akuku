@@ -5,6 +5,11 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- New desktop window, the eyelid: "A…" hides you, "A ku…" shows the picture only to you and "A kuku!" shows
+  you to others. Akuku and every new connection start covered. Space covers you at once. The phone page says
+  "Others see the cover" whenever they do.
+- When the phone's picture freezes, others see the cover after about half a second instead of a frozen
+  picture for two seconds.
 - Windows 10 works again: AkukuSetup.exe installs there and adds the DirectShow camera that browsers and
   call apps read. The Camera app and other Store apps still need Windows 11.
 

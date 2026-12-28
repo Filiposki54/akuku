@@ -1652,8 +1652,8 @@ mod tests {
             stall.covers(Some(at(1500)), at(1500)),
             "one picture does not uncover at once"
         );
-        assert!(stall.covers(Some(at(2000)), at(2010)));
-        assert!(!stall.covers(Some(at(2040)), at(2060)));
+        assert!(stall.covers(Some(at(2060)), at(2070)));
+        assert!(!stall.covers(Some(at(2090)), at(2090)));
         assert!(!stall.covers(Some(at(2100)), at(2130)), "and it stays away");
         assert!(stall.covers(Some(at(2100)), at(3000)));
         assert!(!stall.covers(None, at(3010)), "a lost phone ends the stall");
