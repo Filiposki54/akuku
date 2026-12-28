@@ -1091,8 +1091,11 @@ mod tests {
     #[test]
     fn blur_hides_everything_without_a_mask_for_this_picture() {
         let whole = |shown: &Video, when: &str| {
-            let left = detail(shown, 0..W - 1, 0..H);
-            assert!(left < 2.0, "{when}: {left}");
+            // The face alone, too: it is smooth and small next to the whole picture.
+            for (xs, ys) in [(0..W - 1, 0..H), (280..360, 150..260)] {
+                let left = detail(shown, xs, ys);
+                assert!(left < 2.0, "{when}: {left}");
+            }
         };
         let frame = scene(true);
         let mut blur = Background::new();
