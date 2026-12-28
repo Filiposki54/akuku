@@ -461,6 +461,7 @@ pub struct Session {
     usb: Option<bool>,
     fps: Option<u32>,
     paused: Option<bool>,
+    stalled: bool,
     size: Option<(u32, u32)>,
     lenses: Option<String>,
     direct: Option<String>,
@@ -488,6 +489,7 @@ impl Session {
             usb: None,
             fps: None,
             paused: None,
+            stalled: false,
             size: None,
             lenses: None,
             direct: None,
@@ -540,6 +542,7 @@ impl Session {
                 shared.set_camera(Some(info.chars().take(80).collect()));
             }
         } else if text == "mode:60" || text.starts_with("lens:") {
+            // The phone has already closed its own camera, even if the other one cannot start.
             shared.change_camera();
             start_direct(shared, text);
         } else if text == "mode:30" {
@@ -557,8 +560,10 @@ impl Session {
             shared.set_mic(on == "1");
         } else if let Some(on) = text.strip_prefix("pause:") {
             shared.set_paused(on == "1");
-        } else if let Some(size) = text.strip_prefix("res:").and_then(parse_size) {
+        } else if text == "restart" {
+            // The phone changes its own camera, because the person chose another lens or frame rate.
             shared.change_camera();
+        } else if let Some(size) = text.strip_prefix("res:").and_then(parse_size) {
             choose_size(shared, size, self.link);
         } else if let Some(orient) = text.strip_prefix("orient:").and_then(Orientation::parse) {
             shared.set_orient(orient);
@@ -604,10 +609,15 @@ impl Session {
             self.usb = Some(usb);
         }
         // Before `fps:`, which tells the phone page that this computer has said all it knows.
-        let paused = shared.covered();
+        let paused = shared.paused();
         if self.paused != Some(paused) {
             out.push(format!("paused:{}", paused as u8));
             self.paused = Some(paused);
+        }
+        let stalled = shared.stalled();
+        if self.stalled != stalled {
+            out.push(format!("stalled:{}", stalled as u8));
+            self.stalled = stalled;
         }
         if self.fps != Some(fps) {
             out.push(format!("fps:{fps}"));
@@ -1029,11 +1039,11 @@ mod tests {
         sess.text("pause:0");
         assert!(!shared.paused());
         assert!(sess.updates().contains(&"paused:0".to_string()));
-        // Others see the cover instead of a picture that stands still, so the phone says it too.
+        // Others see the cover instead of a picture that stands still. Pause stays what it was.
         shared.set_stalled(true);
-        assert!(sess.updates().contains(&"paused:1".to_string()));
+        assert_eq!(sess.updates(), ["stalled:1"]);
         shared.set_stalled(false);
-        assert!(sess.updates().contains(&"paused:0".to_string()));
+        assert_eq!(sess.updates(), ["stalled:0"]);
     }
 
     async fn raw_request(addr: SocketAddr, req: &str) -> String {

@@ -276,8 +276,8 @@ usb-stays-on-after-reset ;; cargo:reset_pairing_ends_the_session_and_refuses_the
 stale-code-takes-over ;; cargo:code_checked_before_a_reset_does_not_take_over ;; src/server.rs: let id = if current { shared.connect(link) } else { 0 }; ==> let id = shared.connect(link);
 dead-pause ;; pause ;; $('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1')); ==> $('#pause').onclick = () => {};
 pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
-cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');
-live-before-told ;; contract/cover-never-reads-live ;; if (told) status(paused ? en('covered') : text, 'ok'); ==> if (true) status(paused ? en('covered') : text, 'ok');
+cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');
+live-before-told ;; contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (true) status(paused || stalled ? en('covered') : text, 'ok');
 pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.set_paused(on == "1"); ==> let _ = on;
 cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if let Err(e) = cover.stamp() { ==> if let Err(e) = Err::<(), &str>("") {
 cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV); ==> let _ = &cover;
@@ -286,7 +286,7 @@ starts-on-air ;; cargo:no_session_starts_on_air ;; src/shared.rs: s.lid = Lid::P
 comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if false {
 restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if true {
 late-camera-on-air ;; cargo:a_restarted_camera_comes_back_on_air_only_in_time ;; src/output.rs: if self.restarts { ==> if false {
-stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let paused = shared.covered(); ==> let paused = shared.paused();
+stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let stalled = shared.stalled(); ==> let stalled = false;
 click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
 headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if self.window && self.lid == Lid::Open { ==> if self.lid == Lid::Open {
 frozen-picture-stays ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const FROZEN: Duration = Duration::from_millis(480); ==> const FROZEN: Duration = Duration::from_millis(2000);

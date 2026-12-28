@@ -443,7 +443,7 @@ function applyLang(choice){
   const subKey=$('#sub').dataset.key;updateControls();
   if(subKey&&!/^(USB|Wi-Fi)/.test(subKey))setKey('#sub',subKey);
   $('#stats').textContent=($('#stats').dataset.key||'').replace('computer:',t('pc')+':');
-  setPaused(paused);updateMic();
+  setPaused(paused, stalled);updateMic();
   $('#sheetTitle').textContent=t(activeTab==='lens'?'lens':'settings');
 }
 const langBtns=$$('#langSeg button');
@@ -454,7 +454,7 @@ let stream = null, ws = null, inflight = 0, retry = 0, wakeLock = null, generati
 let facing = 'environment', fast = 'unknown', usbReady = false, computerFps = 0, sentFrames = 0, bytes = 0;
 let cable = false, cableSixty = false;
 let rot = 0, flip = 'n';
-let paused = false, told = false, liveText = '';
+let paused = false, stalled = false, told = false, liveText = '';
 let encoder = null, encoderSize = '', configuring = false, needKey = true, frameNo = 0, encoderErrors = 0;
 let jpegOnly = !('VideoEncoder' in window) || !('VideoFrame' in window);
 const BROWSER_LENSES = [{id: 'main', kind: 'm', sixty: false, uhd: false, label: 'Main'},
@@ -476,7 +476,7 @@ function status(text, kind = '') {
 // computer to say so.
 function showLive(text) {
   liveText = text;
-  if (told) status(paused ? en('covered') : text, 'ok');
+  if (told) status(paused || stalled ? en('covered') : text, 'ok');
   else status(en('conn'));
 }
 
@@ -599,7 +599,13 @@ function chooseLens(id) {
   try { localStorage.setItem('facing', facing); } catch {}
   updateControls();
   if (fastMode) { status(en('toWeb')); leavingFast = true; sendText('mode:30'); }
-  else startCamera();
+  else restartCamera();
+}
+
+// The computer keeps the picture on air while a camera somebody chose starts.
+function restartCamera() {
+  sendText('restart');
+  startCamera();
 }
 
 function sendText(text) { if (ws?.readyState === 1) ws.send(text); }
@@ -1038,18 +1044,19 @@ function stopMic() {
   micStream = micCtx = micNode = null;
 }
 
-function setPaused(on) {
+function setPaused(on, still = false) {
   queueMicrotask(desktopControls);
   paused = on;
+  stalled = still;
   $('#pause').setAttribute('aria-pressed', String(on));
   $('#pauseLabel').textContent = on ? t('resume') : t('pause');
-  $('#livePillText').textContent = on ? t('paused') : t('live');
-  document.body.dataset.paused = String(on);
+  $('#livePillText').textContent = on || still ? t('paused') : t('live');
+  document.body.dataset.paused = String(on || still);
 }
 
-function onPaused(on) {
+function onPaused(on, still = stalled) {
   told = true;
-  setPaused(on);
+  setPaused(on, still);
   const now = $('#status').dataset.key;
   if (liveText && [liveText, en('covered'), en('conn')].includes(now)) showLive(liveText);
 }
@@ -1413,6 +1420,8 @@ function connect() {
       return;
     }
     if (data.startsWith('paused:')) return onPaused(data === 'paused:1');
+    // Others see the cover because the picture stands still, whatever Pause says.
+    if (data.startsWith('stalled:')) return onPaused(paused, data === 'stalled:1');
     if (data.startsWith('size:')) return onSize(data.slice(5));
     if (data.startsWith('orient:')) return onOrient(data.slice(7));
     if (data.startsWith('lenses:')) return onLenses(data.slice(7));
@@ -1511,7 +1520,7 @@ $('#trust').onclick = () => {
 };
 $('#m60').onclick = () => {
   if ($('#m60').getAttribute('aria-pressed') === 'true') return;
-  if (cable && fast !== 'on' && fast !== 'starting') { cableSixty = true; updateControls(); startCamera(); return; }
+  if (cable && fast !== 'on' && fast !== 'starting') { cableSixty = true; updateControls(); restartCamera(); return; }
   cableSixty = false;
   stopCamera();
   direct = {id: mainLens()?.id, highSpeed: true};
@@ -1519,7 +1528,7 @@ $('#m60').onclick = () => {
   sendText('mode:60');
 };
 $('#m30').onclick = () => {
-  if (cableSixty && fast !== 'on' && fast !== 'starting') { cableSixty = false; updateControls(); startCamera(); return; }
+  if (cableSixty && fast !== 'on' && fast !== 'starting') { cableSixty = false; updateControls(); restartCamera(); return; }
   if (fast !== 'on' && fast !== 'starting') return;
   status(en('to30'));
   leavingFast = true;

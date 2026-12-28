@@ -551,8 +551,16 @@ await check('contract/cover-never-reads-live', async () => {
   await now();
   await page.computerSays('paused:0');
   await now();
-  return [said.join() === 'Connecting to the computer…,Others see the cover,Others see the cover,Live on your computer',
-    `not told yet: "${said[0]}", covered: "${said[1]}", camera restarted: "${said[2]}", uncovered: "${said[3]}"`];
+  // The picture stands still: others see the cover, and the button still says Pause.
+  await page.computerSays('stalled:1');
+  await now();
+  const pause = await page.tab.eval(`document.querySelector('#pause').getAttribute('aria-pressed') === 'false'`);
+  await page.computerSays('stalled:0');
+  await now();
+  return [said.join() === 'Connecting to the computer…,Others see the cover,Others see the cover,Live on your computer,'
+    + 'Others see the cover,Live on your computer' && pause,
+    `not told yet: "${said[0]}", covered: "${said[1]}", camera restarted: "${said[2]}", uncovered: "${said[3]}", `
+    + `stalled: "${said[4]}" and Pause still works: ${pause}, moves again: "${said[5]}"`];
 });
 await check('contract/usb-error-stays-readable', async () => {
   // The reason a USB mode failed was gone within 60 ms: the phone's own camera went live over it.
@@ -649,7 +657,7 @@ await check('contract/4k-in-60fps-says-30fps', async () => {
   const thirty = await prop('#r2160 small', 'textContent');
   await page.computerSays('usb:0');
   await page.computerSays('lenses:');
-  const back = (await page.until((x) => x.live, 20_000)).live;
+  const back = (await page.resume(20_000)).live;
   return [sixty === '30 fps' && enabled && no4k && thirty === 'USB' && back,
     `4K in 60 fps mode: "${sixty}" (enabled: ${enabled}), phone without 4K keeps "USB": ${no4k}, at 30 fps: "${thirty}", live again: ${back}`];
 });
@@ -687,7 +695,7 @@ await check('contract/4k-locks-30fps', async () => {
   const iphone = {...await rate(), capture: after};
   await page.computerSays('size:1280x720');
   await page.computerSays('cable:0');
-  const back = (await page.until((x) => x.live, 20_000)).live;
+  const back = (await page.resume(20_000)).live;
   return [locked(android) && free && before === 60 && says === '30 fps' && locked(iphone) && back,
     `Android 4K: ${JSON.stringify(android)}, 60 fps free again at 1080p: ${free}; `
     + `cable at ${before} fps, 4K button says "${says}", then 4K: ${JSON.stringify(iphone)}, live again: ${back}`];

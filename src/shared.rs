@@ -556,12 +556,7 @@ impl Shared {
     }
 
     pub fn set_fast(&self, state: Fast) {
-        let mut s = self.state.lock().unwrap();
-        if s.fast == Fast::Starting && state != Fast::Starting {
-            // The first picture of the other camera still takes a moment.
-            s.camera_change = Some(Instant::now());
-        }
-        s.fast = state;
+        self.state.lock().unwrap().fast = state;
     }
 
     pub fn fast(&self) -> Fast {
@@ -782,6 +777,7 @@ impl Shared {
     pub fn start_direct(&self, direct: Direct) {
         let mut s = self.state.lock().unwrap();
         s.direct = Some(direct);
+        s.camera_change = Some(Instant::now());
         s.generation += 1;
         if !matches!(s.fast, Fast::On) {
             s.fast = Fast::Starting;
@@ -795,6 +791,9 @@ impl Shared {
 
     pub fn set_size(&self, size: (u32, u32)) {
         let mut s = self.state.lock().unwrap();
+        if s.size != size {
+            s.camera_change = Some(Instant::now());
+        }
         s.size = size;
         s.size_refused = false;
         if size != crate::setup::UHD {
@@ -880,9 +879,8 @@ impl Shared {
     pub fn lose_picture(&self) -> bool {
         const RESTART: Duration = Duration::from_secs(8);
         let mut s = self.state.lock().unwrap();
-        let asked =
-            s.fast == Fast::Starting || s.camera_change.is_some_and(|t| t.elapsed() < RESTART);
-        let restarts = asked && s.active.link != Link::None;
+        let restarts =
+            s.active.link != Link::None && s.camera_change.is_some_and(|t| t.elapsed() < RESTART);
         if !restarts {
             s.lose_picture();
         }
@@ -1025,13 +1023,13 @@ mod tests {
         shared.camera_changed_ago(Duration::from_secs(9));
         assert!(!shared.lose_picture());
         assert_eq!(shared.lid(), Lid::Shut);
-        // The USB camera may take longer to start, and its first picture a moment more.
+        // Only another size restarts the camera.
         shared.set_lid(Lid::Open);
-        shared.set_fast(Fast::Starting);
+        shared.set_size(shared.size());
+        assert!(!shared.lose_picture());
+        shared.set_lid(Lid::Open);
+        shared.set_size((640, 360));
         assert!(shared.lose_picture());
-        shared.set_fast(Fast::On);
-        assert!(shared.lose_picture());
-        assert_eq!(shared.lid(), Lid::Open);
 
         // The USB camera streams on without the phone page.
         shared.set_fast(Fast::On);

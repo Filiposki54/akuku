@@ -852,7 +852,8 @@ struct VideoOut {
     restarts: bool,
     /// Others get the cover, while the window may go on showing the picture.
     veiled: bool,
-    cover_at: Instant,
+    /// When the cover last went into the camera's buffer.
+    cover_at: Option<Instant>,
     framing: Framing,
     tag: Overlay,
 }
@@ -878,7 +879,7 @@ impl VideoOut {
             stall: Stall::default(),
             restarts: false,
             veiled: false,
-            cover_at: Instant::now(),
+            cover_at: None,
             framing: Framing::new(),
             tag: Overlay::default(),
         }
@@ -936,14 +937,16 @@ impl VideoOut {
             }
             return false;
         }
-        if was && self.cover_at.elapsed() < IDLE_TICK {
+        if was && self.cover_at.is_some_and(|t| t.elapsed() < IDLE_TICK) {
             return false;
         }
-        self.cover_at = Instant::now();
-        if let Some(buf) = self.sink.yuyv_mut() {
+        let buf = self.sink.yuyv_mut();
+        // A camera that opens later still has the old picture in its buffer, so it needs the cover first.
+        self.cover_at = buf.is_some().then(Instant::now);
+        if let Some(buf) = buf {
             buf.copy_from_slice(&self.cover.yuyv);
         }
-        true
+        self.cover_at.is_some()
     }
 
     /// Blanks both outputs back to the idle slate so the window leaves the live view.

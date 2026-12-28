@@ -84,16 +84,20 @@ export class Page {
     return s;
   }
 
-  // Live, whatever it takes a user: with its window Akuku starts covered, and so does every new
-  // connection, until somebody uncovers the picture. Resume on the phone does. Without the window
-  // the page goes live by itself.
-  async goLive(ms, want = () => true) {
+  // Live after a break in the picture, which with the window may have covered it.
+  async resume(ms, want = () => true) {
     const s = await this.until((x) => (x.live || x.covered) && want(x), ms);
-    // With the window, a connection that goes live by itself showed others a picture nobody uncovered.
-    if (s.live && windowed) return { ...s, live: false, status: `${s.status} (nobody uncovered it)` };
     if (!s.covered) return s;
     await this.click('#pause');
     return { ...await this.until((x) => x.live && want(x), 8_000), covered: true };
+  }
+
+  // Live after a new connection, whatever it takes a user: with its window Akuku starts covered until
+  // somebody uncovers the picture. Resume on the phone does. Without the window the page goes live by
+  // itself, and with it that showed others a picture nobody uncovered.
+  async goLive(ms, want) {
+    const s = await this.resume(ms, want);
+    return s.live && !s.covered && windowed ? { ...s, live: false, status: `${s.status} (nobody uncovered it)` } : s;
   }
 
   click(selector) {
