@@ -791,14 +791,19 @@ impl Shared {
 
     pub fn set_size(&self, size: (u32, u32)) {
         let mut s = self.state.lock().unwrap();
-        if s.size != size {
-            s.camera_change = Some(Instant::now());
-        }
         s.size = size;
         s.size_refused = false;
         if size != crate::setup::UHD {
             s.base_size = size;
         }
+    }
+
+    /// A size somebody chose. The phone's camera restarts for it, which is no loss of the picture.
+    pub fn choose_size(&self, size: (u32, u32)) {
+        if self.size() != size {
+            self.change_camera();
+        }
+        self.set_size(size);
     }
 
     pub fn base_size(&self) -> (u32, u32) {
@@ -1030,11 +1035,16 @@ mod tests {
         assert_eq!(shared.lid(), Lid::Shut);
         // Only another size restarts the camera.
         shared.set_lid(Lid::Open);
-        shared.set_size(shared.size());
+        shared.choose_size(shared.size());
         assert!(!shared.lose_picture());
         shared.set_lid(Lid::Open);
-        shared.set_size((640, 360));
+        shared.choose_size((640, 360));
         assert!(shared.lose_picture());
+        // Nobody chose the size that a USB camera leaves behind when its cable goes.
+        shared.camera_settled();
+        shared.set_size((1920, 1080));
+        assert!(!shared.lose_picture());
+        shared.set_lid(Lid::Open);
 
         // The USB camera streams on without the phone page.
         shared.set_fast(Fast::On);

@@ -398,7 +398,7 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
     }
     let direct = shared.direct().filter(|_| shared.fast_wanted());
     if size == UHD && link == Link::Cable && direct.is_none() {
-        shared.set_size(UHD);
+        shared.choose_size(UHD);
         return;
     }
     if size == UHD {
@@ -414,7 +414,7 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
                         .as_ref()
                         .is_some_and(|d| d.camera_id == lens.id && !d.high_speed) => {}
             Some(lens) => {
-                shared.set_size(UHD);
+                shared.choose_size(UHD);
                 shared.start_direct(cameras::plain(lens, UHD));
             }
             None if shared.usb_serial().is_none() => {
@@ -430,7 +430,7 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
     if !SIZES.contains(&size) {
         return;
     }
-    shared.set_size(size);
+    shared.choose_size(size);
     crate::setup::save_size(size);
     if let Some(direct) = direct.filter(|d| !d.high_speed) {
         shared.start_direct(direct);
