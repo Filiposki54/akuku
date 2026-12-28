@@ -34,6 +34,8 @@ const STALE: Duration = Duration::from_millis(500);
 const CHANGED: (f32, f32) = (0.10, 0.20);
 /// A cell that looks like a part of the person this many cells away is that part, which moved.
 const MOVE: usize = 3;
+/// The exposure does not settle by more than this between a mask and the picture it is used for.
+const EXPOSURE: f32 = 0.1;
 /// The longest the output waits for the mask of the frame it is showing.
 const MAX_WAIT: Duration = Duration::from_millis(25);
 /// The share of the time between two frames that waiting and blurring may take together.
@@ -381,7 +383,11 @@ impl Mask {
 
     fn settle(&mut self, job: &mut Job) {
         let (_, w, h, _) = job.key;
-        self.fill(&mut job.mask, w as usize, h as usize);
+        if !self.fill(&mut job.mask, w as usize, h as usize) {
+            // They left: nothing of the old mask may linger.
+            self.before = None;
+            return;
+        }
         match &mut self.before {
             Some((key, small)) if *key == job.key => {
                 for i in 0..CELLS {
@@ -407,12 +413,12 @@ impl Mask {
     }
 
     /// The model is unsure of dark clothes in poor light. A cell it does not rule out, with the
-    /// person all around it, is the person. A few stray cells are nobody.
-    fn fill(&mut self, mask: &mut [f32], w: usize, h: usize) {
+    /// person all around it, is the person. A few stray cells are nobody: false.
+    fn fill(&mut self, mask: &mut [f32], w: usize, h: usize) -> bool {
         let person = mask.iter().filter(|&&p| p > 0.5).count();
         if (person as f32) < MIN_PERSON * CELLS as f32 {
             mask.fill(0.0);
-            return;
+            return false;
         }
         for (a, &p) in self.around.iter_mut().zip(mask.iter()) {
             *a = [p, 0.0, 0.0, 0.0];
@@ -423,6 +429,7 @@ impl Mask {
                 *p = p.max(((around[0] - 0.72) / 0.13).clamp(0.0, 1.0));
             }
         }
+        true
     }
 }
 
@@ -810,6 +817,7 @@ impl Background {
         let person = || (0..CELLS).filter(|&i| job.mask[i] > 0.5);
         let count = person().count().max(1) as f32;
         let shift = person().map(|i| now[0][i] - then[0][i]).sum::<f32>() / count;
+        let shift = shift.clamp(-EXPOSURE, EXPOSURE);
         let change = |i: usize, j: usize| {
             let colour = |p: usize| (now[p][i] - then[p][j]).abs();
             (now[0][i] - then[0][j] - shift).abs() + colour(1) + colour(2)
@@ -985,8 +993,9 @@ impl Background {
         if shown == 0 {
             return self.trouble;
         }
-        // Pictures that come in bursts over Wi-Fi are lost too, but not because of the blur.
-        let busy = self.pace.work > self.pace.gap * SHARE;
+        // Pictures that come in bursts over Wi-Fi are lost too, but not because of the blur, which
+        // then needs only a small part of the second for all the pictures that came.
+        let busy = self.pace.work * (shown + lost) as f32 > 0.5;
         // A camera in the dark sends few pictures. Few masks mean nothing while the model loads.
         let few = masks < 8.min(shown / 2) && self.job.is_some();
         let slow = (busy && lost * 10 > shown + lost) || few;
@@ -1095,6 +1104,14 @@ mod tests {
             blur.apply(&scene(false), Shot::default()).unwrap(),
             "another lens",
         );
+        let mut bright = frame.clone();
+        for pixel in bright.data_mut(0) {
+            *pixel = pixel.saturating_add(70);
+        }
+        whole(
+            blur.apply(&bright, Shot::default()).unwrap(),
+            "another lens, much brighter",
+        );
         let failed = |blur: &Background, failed| {
             blur.masker
                 .as_ref()
@@ -1122,6 +1139,11 @@ mod tests {
             blur.apply(&frame, Shot::default()).unwrap(),
             "after a pause",
         );
+        with_mask(&mut blur, &frame);
+        blur.asked = None;
+        with_mask(&mut blur, &scene(false));
+        let mask = &blur.job.as_ref().unwrap().mask;
+        assert!(mask.iter().all(|&p| p == 0.0), "they left");
     }
 
     #[test]
@@ -1154,7 +1176,7 @@ mod tests {
             assert_eq!(blur.second(0), None, "still loading");
         }
         with_mask(&mut blur, &scene(true));
-        (blur.pace.gap, blur.pace.work) = (0.033, 0.008);
+        blur.pace.work = 0.008;
         for _ in 0..3 {
             blur.shown = 20;
             blur.masker
@@ -1167,7 +1189,7 @@ mod tests {
                 .count = 20;
             assert_eq!(blur.second(10), None, "bursts over Wi-Fi");
         }
-        blur.pace.work = 0.040;
+        blur.pace.work = 0.025;
         let mut second = |shown, lost, masks| {
             let mailbox = &blur.masker.as_ref().unwrap().mailbox;
             mailbox.post.lock().unwrap().count = masks;
