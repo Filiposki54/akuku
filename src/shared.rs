@@ -285,6 +285,8 @@ struct State {
     stalled: bool,
     /// When somebody last asked for another lens, size or frame rate, which restarts the camera.
     camera_change: Option<Instant>,
+    /// The phone page came or went while the USB camera streamed.
+    page_changed: bool,
     size: (u32, u32),
     base_size: (u32, u32),
     size_busy: bool,
@@ -311,12 +313,22 @@ impl State {
     }
 
     /// The phone page came or went. The USB camera streams without the page, so its picture is not
-    /// lost with it.
+    /// lost with it. The next page may be another phone, so its own picture starts covered.
     fn change_page(&mut self) {
         self.controls.clear();
         self.commands.clear();
-        if self.fast != Fast::On {
+        if self.fast == Fast::On {
+            self.page_changed = true;
+        } else {
             self.lose_picture();
+        }
+    }
+
+    fn set_size(&mut self, size: (u32, u32)) {
+        self.size = size;
+        self.size_refused = false;
+        if size != crate::setup::UHD {
+            self.base_size = size;
         }
     }
 }
@@ -344,6 +356,7 @@ impl Default for State {
             lid_moving: false,
             stalled: false,
             camera_change: None,
+            page_changed: false,
             size: (1280, 720),
             base_size: (1280, 720),
             size_busy: false,
@@ -556,7 +569,12 @@ impl Shared {
     }
 
     pub fn set_fast(&self, state: Fast) {
-        self.state.lock().unwrap().fast = state;
+        let mut s = self.state.lock().unwrap();
+        // The page sends its own picture from here on.
+        if !matches!(state, Fast::On | Fast::Starting) && std::mem::take(&mut s.page_changed) {
+            s.lose_picture();
+        }
+        s.fast = state;
     }
 
     pub fn fast(&self) -> Fast {
@@ -790,20 +808,16 @@ impl Shared {
     }
 
     pub fn set_size(&self, size: (u32, u32)) {
-        let mut s = self.state.lock().unwrap();
-        s.size = size;
-        s.size_refused = false;
-        if size != crate::setup::UHD {
-            s.base_size = size;
-        }
+        self.state.lock().unwrap().set_size(size);
     }
 
     /// A size somebody chose. The phone's camera restarts for it, which is no loss of the picture.
     pub fn choose_size(&self, size: (u32, u32)) {
-        if self.size() != size {
-            self.change_camera();
+        let mut s = self.state.lock().unwrap();
+        if s.size != size {
+            s.camera_change = Some(Instant::now());
         }
-        self.set_size(size);
+        s.set_size(size);
     }
 
     pub fn base_size(&self) -> (u32, u32) {
@@ -896,9 +910,12 @@ impl Shared {
         self.state.lock().unwrap().camera_change = Some(Instant::now());
     }
 
-    /// The changed camera sends its picture, so the next pause is a loss again.
+    /// A picture goes out. Unless the old camera may still have sent it, the change is over and the
+    /// next pause is a loss again.
     pub fn camera_settled(&self) {
-        self.state.lock().unwrap().camera_change = None;
+        const OLD_PICTURES: Duration = Duration::from_secs(1);
+        let mut s = self.state.lock().unwrap();
+        s.camera_change = s.camera_change.filter(|t| t.elapsed() < OLD_PICTURES);
     }
 
     #[cfg(test)]
@@ -1041,6 +1058,7 @@ mod tests {
         shared.choose_size((640, 360));
         assert!(shared.lose_picture());
         // Nobody chose the size that a USB camera leaves behind when its cable goes.
+        shared.camera_changed_ago(Duration::from_secs(2));
         shared.camera_settled();
         shared.set_size((1920, 1080));
         assert!(!shared.lose_picture());
@@ -1053,6 +1071,30 @@ mod tests {
         assert_eq!(shared.lid(), Lid::Open);
         shared.replace_token("new".into());
         assert_eq!(shared.lid(), Lid::Shut, "a new pairing never starts on air");
+    }
+
+    #[test]
+    fn a_page_that_comes_during_the_usb_camera_starts_covered_after_it() {
+        for end in [Fast::Off, Fast::Failed("unplugged".into())] {
+            let shared = Shared::new("tok".into(), None);
+            shared.start_covered();
+            shared.connect(Link::Usb);
+            shared.set_fast(Fast::On);
+            shared.set_lid(Lid::Open);
+            shared.connect(Link::Wifi);
+            // Another lens of the USB camera.
+            shared.set_fast(Fast::Starting);
+            shared.set_fast(Fast::On);
+            assert_eq!(shared.lid(), Lid::Open, "the USB camera streams on");
+            shared.set_fast(end);
+            assert_eq!(shared.lid(), Lid::Shut, "nobody uncovered this phone");
+
+            // The page that was there all along goes on with its own camera.
+            shared.set_fast(Fast::On);
+            shared.set_lid(Lid::Open);
+            shared.set_fast(Fast::Off);
+            assert_eq!(shared.lid(), Lid::Open);
+        }
     }
 
     #[test]

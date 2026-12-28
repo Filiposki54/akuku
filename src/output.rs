@@ -931,10 +931,10 @@ impl VideoOut {
         let stalled = self.stall.covers(last, Instant::now()) || self.restarts || waits;
         if stalled != shared.stalled() {
             shared.set_stalled(stalled);
-            if !stalled {
-                shared.camera_settled();
-            }
             notify();
+        }
+        if fresh && !stalled {
+            shared.camera_settled();
         }
         let veiled = shared.covered();
         let was = std::mem::replace(&mut self.veiled, veiled);
@@ -1722,5 +1722,26 @@ mod tests {
             shared.set_lid(lid);
             assert_eq!(out.veiled, lid != Lid::Open);
         }
+    }
+
+    #[test]
+    fn a_quick_change_of_camera_does_not_excuse_a_later_loss() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.connect(Link::Wifi);
+        shared.set_lid(Lid::Open);
+        let mut out = VideoOut::new(&shared, None, false);
+        shared.change_camera();
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        assert!(
+            shared.lose_picture(),
+            "the old camera still sent that picture"
+        );
+        // The new camera came before the cover would.
+        shared.camera_changed_ago(Duration::from_secs(2));
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        assert!(!shared.covered());
+        assert!(!shared.lose_picture());
+        assert_eq!(shared.lid(), Lid::Shut);
     }
 }

@@ -287,6 +287,9 @@ comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: i
 restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if true {
 late-camera-on-air ;; cargo:a_restarted_camera_comes_back_on_air_only_in_time ;; src/output.rs: if self.restarts { ==> if false {
 change-excuses-later-loss ;; cargo:a_restarted_camera_comes_back_on_air_only_in_time ;; src/output.rs: shared.camera_settled(); ==> ;
+quick-change-never-ends ;; cargo:a_quick_change_of_camera_does_not_excuse_a_later_loss ;; src/output.rs: if fresh && !stalled { ==> if fresh && !stalled && self.restarts {
+old-picture-ends-change ;; cargo:a_quick_change_of_camera_does_not_excuse_a_later_loss ;; src/shared.rs: s.camera_change = s.camera_change.filter(|t| t.elapsed() < OLD_PICTURES); ==> s.camera_change = None;
+next-phone-on-air ;; cargo:a_page_that_comes_during_the_usb_camera_starts_covered_after_it ;; src/shared.rs: self.page_changed = true; ==> ;
 live-before-picture ;; cargo:only_a_new_picture_takes_the_place_of_the_cover ;; src/output.rs: && last.is_some() && !fresh; ==> && false;
 stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let stalled = shared.stalled(); ==> let stalled = false;
 click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
