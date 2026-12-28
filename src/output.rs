@@ -848,6 +848,8 @@ struct VideoOut {
     sink: Sink,
     cover: Cover,
     stall: Stall,
+    /// The picture is away because somebody changed the camera, so an open lid waits for it.
+    restarts: bool,
     /// Others get the cover, while the window may go on showing the picture.
     veiled: bool,
     cover_at: Instant,
@@ -874,6 +876,7 @@ impl VideoOut {
             sink: Sink::new(width, height, device),
             cover: Cover::new(width, height),
             stall: Stall::default(),
+            restarts: false,
             veiled: false,
             cover_at: Instant::now(),
             framing: Framing::new(),
@@ -912,12 +915,16 @@ impl VideoOut {
     /// picture stands still, and the picture never touches that buffer. `last` is when the last
     /// picture came. Returns whether the cover was drawn.
     fn sync_veil(&mut self, shared: &Shared, last: Option<Instant>, notify: &dyn Fn()) -> bool {
-        let stalled = self.stall.covers(last, Instant::now());
+        if self.restarts {
+            // Asked before a picture that comes too late could go out.
+            self.restarts = shared.lose_picture() && last.is_none();
+        }
+        let stalled = self.stall.covers(last, Instant::now()) || self.restarts;
         if stalled != shared.stalled() {
             shared.set_stalled(stalled);
             notify();
         }
-        let veiled = shared.paused() || stalled;
+        let veiled = shared.covered();
         let was = std::mem::replace(&mut self.veiled, veiled);
         if !veiled {
             if was {
@@ -946,6 +953,8 @@ impl VideoOut {
             shared.set_frame(None);
         }
         self.sink.fill_idle();
+        // The cover, if it is still due, is drawn again.
+        self.veiled = false;
         self.renderer = Renderer::default();
         shared.tag.stop_learning();
         self.framing.restart();
@@ -1015,7 +1024,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         // A phone that left, or stopped sending, leaves the live view.
         if last_frame.is_some_and(|t| t.elapsed() > STALE || !VideoOut::accepts_frame(&shared)) {
             last_frame = None;
-            shared.lose_picture();
+            out.restarts = shared.lose_picture();
             out.clear_idle(&shared);
             shared.set_camera(None);
             notify_ref();
@@ -1097,6 +1106,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             continue;
         }
         if shared.size() == (out.width, out.height) && out.sink.size() == (out.width, out.height) {
+            // The lid may have shut while the picture was being scaled.
+            out.sync_veil(&shared, last_frame, notify_ref);
             out.sink.write(&shared, notify_ref);
         }
     }
@@ -1105,6 +1116,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::Lid;
 
     fn plane_set(f: &mut Video, p: usize, x: usize, y: usize, v: u8) {
         let s = f.stride(p);
@@ -1657,5 +1669,25 @@ mod tests {
         assert!(!stall.covers(Some(at(2100)), at(2130)), "and it stays away");
         assert!(stall.covers(Some(at(2100)), at(3000)));
         assert!(!stall.covers(None, at(3010)), "a lost phone ends the stall");
+    }
+
+    #[test]
+    fn a_restarted_camera_comes_back_on_air_only_in_time() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.connect(Link::Wifi);
+        let mut out = VideoOut::new(&shared, None, false);
+        for (ago, lid) in [(2, Lid::Open), (9, Lid::Shut)] {
+            shared.set_lid(Lid::Open);
+            shared.change_camera();
+            out.restarts = shared.lose_picture();
+            out.sync_veil(&shared, None, &|| {});
+            assert!(shared.covered(), "others see the cover meanwhile");
+            assert_eq!(shared.lid(), Lid::Open);
+            shared.camera_changed_ago(Duration::from_secs(ago));
+            out.sync_veil(&shared, Some(Instant::now()), &|| {});
+            assert_eq!(shared.lid(), lid, "after {ago} s");
+            assert_eq!(out.veiled, lid != Lid::Open);
+        }
     }
 }

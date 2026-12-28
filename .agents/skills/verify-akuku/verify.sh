@@ -283,8 +283,11 @@ cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if let
 cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV); ==> let _ = &cover;
 cover-odd-origin ;; cargo:cover_fits_every_size_without_panicking ;; src/output.rs: let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1); ==> let (ox, oy) = ((w - side) / 2, (h - side) / 2);
 starts-on-air ;; cargo:no_session_starts_on_air ;; src/shared.rs: s.lid = Lid::Peek; ==> s.lid = Lid::Open;
-comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts || s.active.link == Link::None { ==> if false {
-restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts || s.active.link == Link::None { ==> if true {
+comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if false {
+restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if true {
+late-camera-on-air ;; cargo:a_restarted_camera_comes_back_on_air_only_in_time ;; src/output.rs: if self.restarts { ==> if false {
+stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let paused = shared.covered(); ==> let paused = shared.paused();
+click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
 headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if self.window && self.lid == Lid::Open { ==> if self.lid == Lid::Open {
 frozen-picture-stays ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const FROZEN: Duration = Duration::from_millis(480); ==> const FROZEN: Duration = Duration::from_millis(2000);
 cover-blinks ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const SETTLE: Duration = Duration::from_millis(600); ==> const SETTLE: Duration = Duration::ZERO;

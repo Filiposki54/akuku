@@ -1,5 +1,9 @@
 // What a scenario reads from and does to the phone page, over the Chrome DevTools Protocol.
+import { readFileSync } from 'node:fs';
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Every script here gets the run directory as its second argument.
+const windowed = !readFileSync(`${process.argv[3]}/args`, 'utf8').includes('--no-window');
 
 const STATE = `(() => {
   const q = (s) => document.querySelector(s);
@@ -85,6 +89,8 @@ export class Page {
   // the page goes live by itself.
   async goLive(ms, want = () => true) {
     const s = await this.until((x) => (x.live || x.covered) && want(x), ms);
+    // With the window, a connection that goes live by itself showed others a picture nobody uncovered.
+    if (s.live && windowed) return { ...s, live: false, status: `${s.status} (nobody uncovered it)` };
     if (!s.covered) return s;
     await this.click('#pause');
     return { ...await this.until((x) => x.live && want(x), 8_000), covered: true };

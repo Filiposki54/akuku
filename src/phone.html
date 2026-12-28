@@ -1408,7 +1408,7 @@ function connect() {
     }
     if (data.startsWith('fps:')) {
       computerFps = +data.slice(4);
-      // Akuku before 0.6 cannot cover the picture and never says so. A newer one says it right after this.
+      // Akuku before 0.6 cannot cover the picture and never says so. A newer one has said it before this.
       if (!told) setTimeout(() => { if (ws === sock && !told) onPaused(false); }, 1000);
       return;
     }

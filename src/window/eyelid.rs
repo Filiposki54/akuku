@@ -995,6 +995,8 @@ pub(super) struct Pull {
     y: f32,
     at: f32,
     pub(super) moved: bool,
+    /// The press began on the pill, so letting go there is a click.
+    pub(super) on_pill: bool,
     /// Pixels a second, up is positive.
     speed: f32,
     seen: (f32, Instant),
@@ -1003,12 +1005,13 @@ pub(super) struct Pull {
 impl Pull {
     const FLICK: f32 = 260.0;
 
-    pub(super) fn new(lid: Lid, y: f32) -> Pull {
+    pub(super) fn new(lid: Lid, y: f32, on_pill: bool) -> Pull {
         Pull {
             from: lid.pull(),
             y,
             at: lid.pull(),
             moved: false,
+            on_pill,
             speed: 0.0,
             seen: (y, Instant::now()),
         }
@@ -1085,6 +1088,10 @@ impl Eyelid {
     /// How long the eye looks around for the phone, so a forgotten window does not draw all day.
     const SEARCH: Duration = Duration::from_secs(20);
     const PILL: f32 = 46.0;
+
+    pub(super) fn on_pill(&self, at: Option<(f32, f32)>) -> bool {
+        at.is_some_and(|(x, y)| self.tab.contains(x, y))
+    }
 
     pub(super) fn new() -> Eyelid {
         let nowhere = Rect::new(0.0, 0.0, 0.0, 0.0);

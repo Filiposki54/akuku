@@ -29,7 +29,7 @@ if (process.env.AKUKU_VERIFY_NO_TRUST || fileOrigin) {
 }
 
 const state = await page.goLive(30_000);
-if (state.covered) result(`${state.live ? 'PASS' : 'FAIL'}: [covered-start] the page says others see the cover until Resume`);
+if (state.covered) result(`${state.live ? 'PASS' : 'FAIL'}: the page says others see the cover until Resume`);
 await tab.shot(`${run}/phone.png`);
 log(`page: ${state.text}`);
 log(state.live ? `live, computer: ${state.fps} fps` : `not live within 30 s (computer fps ${state.fps})`);

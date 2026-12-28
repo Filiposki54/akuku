@@ -556,7 +556,12 @@ impl Shared {
     }
 
     pub fn set_fast(&self, state: Fast) {
-        self.state.lock().unwrap().fast = state;
+        let mut s = self.state.lock().unwrap();
+        if s.fast == Fast::Starting && state != Fast::Starting {
+            // The first picture of the other camera still takes a moment.
+            s.camera_change = Some(Instant::now());
+        }
+        s.fast = state;
     }
 
     pub fn fast(&self) -> Fast {
@@ -870,19 +875,33 @@ impl Shared {
     }
 
     /// The stream stopped, with or without the end of the session. The pause while the phone changes
-    /// to the lens, size or frame rate somebody just asked for is not a loss.
-    pub fn lose_picture(&self) {
+    /// to the lens, size or frame rate somebody just asked for is not a loss: then this returns true,
+    /// and the caller asks again until the picture is back, because a pause that lasts is one.
+    pub fn lose_picture(&self) -> bool {
         const RESTART: Duration = Duration::from_secs(8);
         let mut s = self.state.lock().unwrap();
-        let restarts =
+        let asked =
             s.fast == Fast::Starting || s.camera_change.is_some_and(|t| t.elapsed() < RESTART);
-        if !restarts || s.active.link == Link::None {
+        let restarts = asked && s.active.link != Link::None;
+        if !restarts {
             s.lose_picture();
         }
+        restarts
     }
 
     pub fn change_camera(&self) {
         self.state.lock().unwrap().camera_change = Some(Instant::now());
+    }
+
+    #[cfg(test)]
+    pub fn camera_changed_ago(&self, ago: Duration) {
+        self.state.lock().unwrap().camera_change = Instant::now().checked_sub(ago);
+    }
+
+    /// Whether others get the cover, for either reason.
+    pub fn covered(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.lid != Lid::Open || s.stalled
     }
 
     pub fn set_stalled(&self, on: bool) {
@@ -1000,7 +1019,18 @@ mod tests {
         // A camera that restarts with the settings somebody chose is not lost.
         shared.set_lid(Lid::Open);
         shared.change_camera();
-        shared.lose_picture();
+        assert!(shared.lose_picture());
+        assert_eq!(shared.lid(), Lid::Open);
+        // One that stays away is.
+        shared.camera_changed_ago(Duration::from_secs(9));
+        assert!(!shared.lose_picture());
+        assert_eq!(shared.lid(), Lid::Shut);
+        // The USB camera may take longer to start, and its first picture a moment more.
+        shared.set_lid(Lid::Open);
+        shared.set_fast(Fast::Starting);
+        assert!(shared.lose_picture());
+        shared.set_fast(Fast::On);
+        assert!(shared.lose_picture());
         assert_eq!(shared.lid(), Lid::Open);
 
         // The USB camera streams on without the phone page.

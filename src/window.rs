@@ -2700,6 +2700,10 @@ impl App {
 
     fn draw(&mut self) {
         self.sync_mini();
+        if self.shared.frame().is_none() {
+            // Not in `paint`, which runs without the window.
+            self.exit_mini();
+        }
         let Some((window, mut surface)) = self.window.take() else {
             return;
         };
@@ -2735,7 +2739,6 @@ impl App {
         if frame.is_none() {
             self.panel_open = false;
             self.eyelid.pull = None;
-            self.exit_mini();
             self.waiting = Some(self.idle());
         } else if !self.eyelid.leaves_idle() {
             self.waiting = None;
@@ -2893,12 +2896,11 @@ impl App {
         let Some((window, _)) = &self.window else {
             return;
         };
-        let tab = &self.eyelid.tab;
         let icon = if self.eyelid.pull.as_ref().is_some_and(|p| p.moved) {
             CursorIcon::Grabbing
         } else if self.banner_hover.is_some() || self.camera_hover.is_some() || self.theme_hover {
             CursorIcon::Pointer
-        } else if self.cursor.is_some_and(|(x, y)| tab.contains(x, y)) {
+        } else if self.eyelid.on_pill(self.cursor) {
             CursorIcon::Grab
         } else {
             CursorIcon::Default
@@ -2953,10 +2955,7 @@ impl App {
             .map_or(1.0, |(w, _)| w.scale_factor() as f32);
         if pull.moved {
             self.shared.set_lid(pull.let_go(scale));
-        } else if self
-            .cursor
-            .is_some_and(|(x, y)| self.eyelid.tab.contains(x, y))
-        {
+        } else if pull.on_pill && self.eyelid.on_pill(self.cursor) {
             self.shared.set_lid(self.shared.lid().pressed());
         }
         self.refresh();
@@ -3241,7 +3240,11 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some((_, y)) = self.cursor.filter(|(x, _)| *x < stage && !taken)
                         && self.shared.frame().is_some()
                     {
-                        self.eyelid.pull = Some(Pull::new(self.shared.lid(), y));
+                        self.eyelid.pull = Some(Pull::new(
+                            self.shared.lid(),
+                            y,
+                            self.eyelid.on_pill(self.cursor),
+                        ));
                     }
                 }
                 ElementState::Released => {
@@ -4086,6 +4089,23 @@ mod tests {
         assert!(has(&app, CameraAction::Fullscreen) && !has(&app, CameraAction::Toggle));
         paint(&mut app, 384, 216, false);
         assert!(app.eyelid.buttons.0.is_empty() && app.eyelid.tab.w > 0.0);
+    }
+
+    #[test]
+    fn a_click_on_the_pill_begins_and_ends_there() {
+        for (from_pill, lid) in [(false, Lid::Peek), (true, Lid::Open)] {
+            let mut app = with_picture(Lid::Peek);
+            paint(&mut app, 960, 560, false);
+            let pill = app.eyelid.tab;
+            let on = Some((pill.x + pill.w / 2.0, pill.y + pill.h / 2.0));
+            let beside = Some((pill.x - 20.0, pill.y + pill.h / 2.0));
+            app.cursor = if from_pill { on } else { beside };
+            let began = app.eyelid.on_pill(app.cursor);
+            let pull = Pull::new(Lid::Peek, pill.y, began);
+            app.cursor = on;
+            app.let_go_lid(&pull);
+            assert_eq!(app.shared.lid(), lid);
+        }
     }
 
     #[test]

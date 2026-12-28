@@ -603,14 +603,15 @@ impl Session {
             out.push(format!("usb:{}", usb as u8));
             self.usb = Some(usb);
         }
-        if self.fps != Some(fps) {
-            out.push(format!("fps:{fps}"));
-            self.fps = Some(fps);
-        }
-        let paused = shared.paused();
+        // Before `fps:`, which tells the phone page that this computer has said all it knows.
+        let paused = shared.covered();
         if self.paused != Some(paused) {
             out.push(format!("paused:{}", paused as u8));
             self.paused = Some(paused);
+        }
+        if self.fps != Some(fps) {
+            out.push(format!("fps:{fps}"));
+            self.fps = Some(fps);
         }
         let lenses = if cable {
             "lenses:".into()
@@ -1027,6 +1028,11 @@ mod tests {
         assert!(sess.updates().contains(&"paused:1".to_string()));
         sess.text("pause:0");
         assert!(!shared.paused());
+        assert!(sess.updates().contains(&"paused:0".to_string()));
+        // Others see the cover instead of a picture that stands still, so the phone says it too.
+        shared.set_stalled(true);
+        assert!(sess.updates().contains(&"paused:1".to_string()));
+        shared.set_stalled(false);
         assert!(sess.updates().contains(&"paused:0".to_string()));
     }
 

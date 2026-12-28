@@ -93,12 +93,34 @@ if (Test-Path "$st\rtc-cert.der") {
   Start-Sleep 25
   Log "edge: $((Get-Item $edge).VersionInfo.ProductVersion)"
   try { $page = Read-Page 9333 '*akuku-test*' } catch { Log "page read failed: $_" }
-  # Akuku starts covered: the page must say so, and Resume on the phone shows the picture to others.
-  $covered = $page -match 'Others see the cover'
-  Log "covered_start: $covered"
-  if (-not $covered) { $fail.Add('the phone page does not say that others see the cover') }
+
+  Copy-Item (Join-Path $dir 'test-camera.html') "$work\camera.html"
+  $cprof = Join-Path $env:TEMP 'akuku-edge-camera'
+  Remove-Item $cprof -Recurse -Force -ErrorAction SilentlyContinue
+  $c = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$cprof`"",'--no-first-run','--no-default-browser-check','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9334','--window-position=560,0','--window-size=720,640',"`"$(([Uri]"$work\camera.html").AbsoluteUri)`""
+  # What another app gets from each Akuku camera.
+  function Read-Camera {
+    $cam = ''
+    for ($n = 0; $n -lt 20 -and $cam -notmatch '^(done|error)'; $n++) {
+      Start-Sleep 2
+      try { $cam = Read-Page 9334 '*camera.html*' } catch {}
+    }
+    $cam
+  }
+
+  # Akuku starts covered: the page must say so and other apps must get the cover, until Resume on the
+  # phone shows them the picture. A release before 0.9 has no cover at the start.
+  if ((Get-Content "$work\cam\index.html" -Raw) -match 'Others see the cover') {
+    $covered = $page -match 'Others see the cover'
+    Log "covered_start: $covered"
+    if (-not $covered) { $fail.Add('the phone page does not say that others see the cover') }
+    $cam = Read-Camera
+    Log "camera_app_covered: $($cam -replace "`n",' | ')"
+    if ($cam -notmatch 'cover=yes' -or $cam -match 'cover=no') { $fail.Add('another app sees the picture before Resume') }
+    try { Read-Page 9334 '*camera.html*' "document.getElementById('out').textContent = 'running'; location.reload()" | Out-Null } catch { Log "camera reload failed: $_" }
+  }
   try {
-    Read-Page 9333 '*akuku-test*' "document.querySelector('#pause').click()" | Out-Null
+    if ($page -match 'Others see the cover') { Read-Page 9333 '*akuku-test*' "document.querySelector('#pause').click()" | Out-Null }
     for ($n = 0; $n -lt 20 -and $page -notmatch 'Live on your computer'; $n++) {
       Start-Sleep -Milliseconds 500
       $page = Read-Page 9333 '*akuku-test*'
@@ -106,15 +128,7 @@ if (Test-Path "$st\rtc-cert.der") {
   } catch { Log "resume failed: $_" }
   Log "page: $($page -replace "`n",' | ')"
 
-  Copy-Item (Join-Path $dir 'test-camera.html') "$work\camera.html"
-  $cprof = Join-Path $env:TEMP 'akuku-edge-camera'
-  Remove-Item $cprof -Recurse -Force -ErrorAction SilentlyContinue
-  $c = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$cprof`"",'--no-first-run','--no-default-browser-check','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9334','--window-position=560,0','--window-size=720,640',"`"$(([Uri]"$work\camera.html").AbsoluteUri)`""
-  $cam = ''
-  for ($n = 0; $n -lt 20 -and $cam -notmatch '^(done|error)'; $n++) {
-    Start-Sleep 2
-    try { $cam = Read-Page 9334 '*camera.html*' } catch {}
-  }
+  $cam = Read-Camera
   Log "camera_app: $($cam -replace "`n",' | ')"
   & $shot 'test-windows-camera.png'
   $sd = { param($pattern) if ($cam -match "(?m)^${pattern}: \d+x\d+ .*sd=(?<sd>[\d.]+)") { [double]$Matches['sd'] } else { -1 } }
