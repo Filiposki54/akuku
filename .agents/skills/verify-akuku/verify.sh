@@ -286,6 +286,8 @@ starts-on-air ;; cargo:no_session_starts_on_air ;; src/shared.rs: s.lid = Lid::P
 comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if false {
 restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if true {
 late-camera-on-air ;; cargo:a_restarted_camera_comes_back_on_air_only_in_time ;; src/output.rs: if self.restarts { ==> if false {
+change-excuses-later-loss ;; cargo:a_restarted_camera_comes_back_on_air_only_in_time ;; src/output.rs: shared.camera_settled(); ==> ;
+live-before-picture ;; cargo:only_a_new_picture_takes_the_place_of_the_cover ;; src/output.rs: && last.is_some() && !fresh; ==> && false;
 stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let stalled = shared.stalled(); ==> let stalled = false;
 click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
 headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if self.window && self.lid == Lid::Open { ==> if self.lid == Lid::Open {

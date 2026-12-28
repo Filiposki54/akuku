@@ -914,15 +914,26 @@ impl VideoOut {
 
     /// Puts the cover on the virtual camera, again on every tick, while the lid is not open or the
     /// picture stands still, and the picture never touches that buffer. `last` is when the last
-    /// picture came. Returns whether the cover was drawn.
-    fn sync_veil(&mut self, shared: &Shared, last: Option<Instant>, notify: &dyn Fn()) -> bool {
+    /// picture came, and `fresh` says that it is about to go out. Returns whether the cover was drawn.
+    fn sync_veil(
+        &mut self,
+        shared: &Shared,
+        last: Option<Instant>,
+        fresh: bool,
+        notify: &dyn Fn(),
+    ) -> bool {
         if self.restarts {
             // Asked before a picture that comes too late could go out.
             self.restarts = shared.lose_picture() && last.is_none();
         }
-        let stalled = self.stall.covers(last, Instant::now()) || self.restarts;
+        // Only a picture takes the place of the cover, so nobody is told too early that it is gone.
+        let waits = shared.stalled() && last.is_some() && !fresh;
+        let stalled = self.stall.covers(last, Instant::now()) || self.restarts || waits;
         if stalled != shared.stalled() {
             shared.set_stalled(stalled);
+            if !stalled {
+                shared.camera_settled();
+            }
             notify();
         }
         let veiled = shared.covered();
@@ -1034,7 +1045,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         }
         // The window and the phone only ask: the brake is here, and the cover goes out instead of
         // the picture.
-        let mut covered = out.sync_veil(&shared, last_frame, notify_ref);
+        let mut covered = out.sync_veil(&shared, last_frame, false, notify_ref);
 
         // A cover that was just drawn goes out at once.
         let wait = if covered {
@@ -1050,7 +1061,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                 let accepts = VideoOut::accepts_frame(&shared);
                 // The lid may have moved while this frame was awaited.
                 let last = accepts.then(Instant::now).or(last_frame);
-                covered |= out.sync_veil(&shared, last, notify_ref);
+                covered |= out.sync_veil(&shared, last, accepts, notify_ref);
                 if !accepts {
                     // Drop any frame left in the decoder or a shutting-down USB stream after disconnect.
                     false
@@ -1110,7 +1121,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         }
         if shared.size() == (out.width, out.height) && out.sink.size() == (out.width, out.height) {
             // The lid may have shut while the picture was being scaled.
-            out.sync_veil(&shared, last_frame, notify_ref);
+            out.sync_veil(&shared, last_frame, false, notify_ref);
             out.sink.write(&shared, notify_ref);
         }
     }
@@ -1675,6 +1686,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_new_picture_takes_the_place_of_the_cover() {
+        let shared = Shared::new("tok".into(), None);
+        shared.connect(Link::Wifi);
+        let mut out = VideoOut::new(&shared, None, false);
+        let frozen = Instant::now().checked_sub(Stall::FROZEN);
+        out.sync_veil(&shared, frozen, false, &|| {});
+        assert!(shared.covered());
+        // The time the cover stays at least is over, and the only picture since then came during it.
+        out.stall = Stall::default();
+        let last = Some(Instant::now());
+        out.sync_veil(&shared, last, false, &|| {});
+        assert!(shared.covered(), "the cover is still in the camera");
+        out.sync_veil(&shared, last, true, &|| {});
+        assert!(!shared.covered());
+    }
+
+    #[test]
     fn a_restarted_camera_comes_back_on_air_only_in_time() {
         let shared = Shared::new("tok".into(), None);
         shared.start_covered();
@@ -1684,12 +1712,14 @@ mod tests {
             shared.set_lid(Lid::Open);
             shared.change_camera();
             out.restarts = shared.lose_picture();
-            out.sync_veil(&shared, None, &|| {});
+            out.sync_veil(&shared, None, false, &|| {});
             assert!(shared.covered(), "others see the cover meanwhile");
             assert_eq!(shared.lid(), Lid::Open);
             shared.camera_changed_ago(Duration::from_secs(ago));
-            out.sync_veil(&shared, Some(Instant::now()), &|| {});
+            out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
             assert_eq!(shared.lid(), lid, "after {ago} s");
+            assert!(!shared.lose_picture(), "the next pause is a loss");
+            shared.set_lid(lid);
             assert_eq!(out.veiled, lid != Lid::Open);
         }
     }

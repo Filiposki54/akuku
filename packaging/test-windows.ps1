@@ -116,7 +116,7 @@ if (Test-Path "$st\rtc-cert.der") {
     if (-not $covered) { $fail.Add('the phone page does not say that others see the cover') }
     $cam = Read-Camera
     Log "camera_app_covered: $($cam -replace "`n",' | ')"
-    if ($cam -notmatch 'cover=yes' -or $cam -match 'cover=no') { $fail.Add('another app sees the picture before Resume') }
+    if ($cam -notmatch 'cover=yes' -or $cam -match 'cover=(no|blank)') { $fail.Add('another app does not see the cover before Resume') }
     try { Read-Page 9334 '*camera.html*' "document.getElementById('out').textContent = 'running'; location.reload()" | Out-Null } catch { Log "camera reload failed: $_" }
   }
   try {
@@ -131,7 +131,7 @@ if (Test-Path "$st\rtc-cert.der") {
   $cam = Read-Camera
   Log "camera_app: $($cam -replace "`n",' | ')"
   & $shot 'test-windows-camera.png'
-  if ($cam -match 'cover=yes') { $fail.Add('another app still sees the cover after Resume') }
+  if ($cam -match 'cover=(yes|blank)') { $fail.Add('another app still sees the cover after Resume') }
   $sd = { param($pattern) if ($cam -match "(?m)^${pattern}: \d+x\d+ .*sd=(?<sd>[\d.]+)") { [double]$Matches['sd'] } else { -1 } }
   if ((& $sd 'Akuku') -lt 8) { $fail.Add('the DirectShow Akuku camera shows no picture in a browser') }
   # Windows translates the suffix of the Media Foundation camera: "Akuku (Windows Virtual Camera)" in English.

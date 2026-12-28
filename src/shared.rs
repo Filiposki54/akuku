@@ -891,6 +891,11 @@ impl Shared {
         self.state.lock().unwrap().camera_change = Some(Instant::now());
     }
 
+    /// The changed camera sends its picture, so the next pause is a loss again.
+    pub fn camera_settled(&self) {
+        self.state.lock().unwrap().camera_change = None;
+    }
+
     #[cfg(test)]
     pub fn camera_changed_ago(&self, ago: Duration) {
         self.state.lock().unwrap().camera_change = Instant::now().checked_sub(ago);
