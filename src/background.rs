@@ -1059,10 +1059,12 @@ mod tests {
 
     /// Shows `frame` until its mask is there. The model gets as long as it needs.
     fn with_mask(blur: &mut Background, frame: &Video) {
+        (blur.asked, blur.pace.last) = (None, None);
         blur.apply(frame, Shot::default()).unwrap();
         let masker = blur.masker.as_ref().unwrap();
         masker.take(Duration::from_secs(60), &mut blur.job);
         let job = blur.job.as_mut().expect("no mask");
+        assert_eq!(job.key.3, blur.breaks, "the mask is an old one");
         job.taken = Instant::now();
         blur.pace.last = Some(job.taken);
         // No new mask, so the next frame shows this one.
@@ -1155,7 +1157,6 @@ mod tests {
             "after a gap, as when the lens changes",
         );
         with_mask(&mut blur, &frame);
-        blur.asked = None;
         with_mask(&mut blur, &scene(false));
         let mask = &blur.job.as_ref().unwrap().mask;
         assert!(mask.iter().all(|&p| p == 0.0), "they left");
