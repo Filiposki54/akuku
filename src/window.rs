@@ -3070,7 +3070,8 @@ impl App {
         if pull.moved {
             self.shared.let_go_lid(pull.let_go(scale), pull.covers);
         } else if pull.on_pill && self.eyelid.on_pill(self.cursor) {
-            self.shared.set_lid(self.shared.lid().pressed());
+            let to = self.shared.lid().pressed();
+            self.shared.let_go_lid(to, pull.covers);
         }
         self.refresh();
     }
@@ -3354,9 +3355,11 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some((_, y)) = self.cursor.filter(|(x, _)| *x < stage && !taken)
                         && self.shared.frame().is_some()
                     {
+                        // Before the lid, so a lock between the two counts.
+                        let covers = self.shared.covers();
                         self.eyelid.pull = Some(Pull::new(
                             self.shared.lid(),
-                            self.shared.covers(),
+                            covers,
                             y,
                             self.eyelid.on_pill(self.cursor),
                         ));
@@ -4385,18 +4388,26 @@ mod tests {
 
     #[test]
     fn a_click_on_the_pill_begins_and_ends_there() {
-        for (from_pill, lid) in [(false, Lid::Peek), (true, Lid::Open)] {
+        for (from_pill, locked, lid) in [
+            (false, false, Lid::Peek),
+            (true, false, Lid::Open),
+            (true, true, Lid::Peek),
+        ] {
             let mut app = with_picture(Lid::Peek);
+            app.shared.start_covered();
             paint(&mut app, 960, 560, false);
             let pill = app.eyelid.tab;
             let on = Some((pill.x + pill.w / 2.0, pill.y + pill.h / 2.0));
             let beside = Some((pill.x - 20.0, pill.y + pill.h / 2.0));
             app.cursor = if from_pill { on } else { beside };
             let began = app.eyelid.on_pill(app.cursor);
-            let pull = Pull::new(Lid::Peek, 0, pill.y, began);
+            let pull = Pull::new(Lid::Peek, app.shared.covers(), pill.y, began);
+            if locked {
+                app.shared.phone_locked();
+            }
             app.cursor = on;
             app.let_go_lid(&pull);
-            assert_eq!(app.shared.lid(), lid);
+            assert_eq!(app.shared.lid(), lid, "locked: {locked}");
         }
     }
 

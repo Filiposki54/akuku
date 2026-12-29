@@ -289,14 +289,14 @@ dead-pause ;; pause ;; $('#pause').onclick = () => sendText('pause:' + (paused ?
 pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
 cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');
 live-before-told ;; contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (true) status(paused || stalled ? en('covered') : text, 'ok');
-pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.set_paused(on == "1"); ==> let _ = on;
+pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.set_paused(self.id, on == "1"); ==> let _ = on;
 cover-plain ;; cargo:cover_draws_the_shut_lid ;; src/output.rs: if let Err(e) = cover.paint() { ==> if let Err(e) = Err::<(), &str>("") {
 cover-black ;; cargo:cover_that_cannot_be_drawn_is_the_idle_slate ;; src/output.rs: crate::sink::fill_yuyv(&mut slate, crate::sink::IDLE_YUYV); ==> let _ = &mut slate;
 cover-skewed ;; cargo:cover_draws_the_shut_lid ;; src/output.rs: line.copy_from_slice(&data[y * stride..][..w * 2]); ==> line.copy_from_slice(&data[y * w * 2..][..w * 2]);
 panel-jumps ;; cargo:the_panel_slides_with_the_picture_and_turns_back_without_a_jump ;; src/window/eyelid.rs: let mut at = self.panel.unwrap_or(to); ==> let mut at = to;
 panel-clicks-stay ;; cargo:the_panel_slides_with_the_picture_and_turns_back_without_a_jump ;; src/window.rs: let dx = self.eyelid.panel_away(); ==> let dx = 0.0;
 name-over-picture ;; cargo:icons_say_their_name_beside_the_picture ;; src/window/eyelid.rs: Tools::Narrow => (76.0, 0.0), ==> Tools::Narrow => (60.0, 0.0),
-icons-say-nothing ;; cargo:icons_say_their_name_beside_the_picture ;; src/window/eyelid.rs: matches!(self, Tool::Lens | Tool::Framing) ==> false
+icons-say-nothing ;; cargo:icons_say_their_name_beside_the_picture ;; src/window/eyelid.rs: matches!(self, Tool::Lens | Tool::Framing | Tool::Blur) ==> false
 starts-on-air ;; cargo:no_session_starts_on_air ;; src/shared.rs: s.lid = Lid::Peek; ==> s.lid = Lid::Open;
 comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if false {
 restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if true {
@@ -307,10 +307,11 @@ old-picture-ends-change ;; cargo:a_quick_change_of_camera_does_not_excuse_a_late
 next-phone-on-air ;; cargo:a_page_that_comes_during_the_usb_camera_starts_covered_after_it ;; src/shared.rs: self.page_changed = true; ==> ;
 live-before-picture ;; cargo:only_a_new_picture_takes_the_place_of_the_cover ;; src/output.rs: && last.is_some() && !fresh; ==> && false;
 stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let stalled = shared.stalled(); ==> let stalled = false;
-hand-undoes-lock ;; cargo:a_hand_on_the_lid_does_not_undo_a_lock ;; src/shared.rs: if s.covers == covers { to } else { to.min(s.lid) } ==> { let _ = covers; to }
+hand-undoes-lock ;; cargo:a_hand_on_the_lid_does_not_undo_a_lock ;; src/shared.rs: let to = if s.covers == covers { ==> let to = if s.covers >= covers {
 old-page-uncovers ;; cargo:no_session_starts_on_air ;; src/shared.rs: if !s.active.is_active(id) { ==> if false {
+click-undoes-lock ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: self.shared.let_go_lid(to, pull.covers); ==> self.shared.set_lid(to);
 click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
-headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if self.window && self.lid == Lid::Open { ==> if self.lid == Lid::Open {
+headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if !self.window { ==> if false {
 frozen-picture-stays ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const FROZEN: Duration = Duration::from_millis(480); ==> const FROZEN: Duration = Duration::from_millis(2000);
 cover-blinks ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const SETTLE: Duration = Duration::from_millis(600); ==> const SETTLE: Duration = Duration::ZERO;
 phone-lock-unsaid ;; locked ;; sendText('away:' + (document.hidden ? 1 : 0)); ==> void 0;
@@ -325,7 +326,7 @@ stray-picture-uncovers ;; cargo:pictures_that_slip_through_a_long_break_do_not_e
 blink-of-a-lock-on-air ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/output.rs: const AWAY: Duration = Duration::from_millis(240); ==> const AWAY: Duration = Self::FROZEN;
 busy-computer-misses-break ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: let before = self.seen.replace(last).unwrap_or(last); ==> let before = last;
 new-page-forgets-lock ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: s.away.hidden |= s.fast == Fast::On && s.active.link == Link::None; ==> ();
-uncovered-phone-still-away ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: s.away.back = None; ==> ();
+uncovered-phone-still-away ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: self.away.back = None; ==> ();
 fading-tab-clicks ;; cargo:a_click_during_a_change_of_tabs_hits_only_what_shows ;; src/window.rs: let seen = chrome.before.is_none() || chrome.shows > 0.5; ==> let seen = true;
 names-on-picture ;; cargo:no_name_stands_on_an_open_picture ;; src/window/eyelid.rs: 1.0 - dark ==> 1.0
 long-break-on-air ;; cargo:a_long_break_shuts_the_lid_even_if_nobody_said_why ;; src/output.rs: (self.stall.lasts(now) || shared.is_away()) ==> shared.is_away()
