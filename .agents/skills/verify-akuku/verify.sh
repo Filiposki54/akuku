@@ -297,11 +297,12 @@ lid-skips-peek ;; lid-peek ;; peekKnown ? at + 1 : Lid.OPEN ==> Lid.OPEN
 peek-ignored ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: shared.phone_lid(self.id, Lid::Peek, Lid::Shut); ==> ;
 peek-undone-by-hand ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: s.covers += u32::from(to != Lid::Open); ==> ;
 phone-undoes-unseen-cover ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: (to > s.lid && s.lid < seen) ==> { let _ = seen; false }
+second-tap-hides-cover-seen ;; contract/lid-hand-keeps-lock ;; const saw = Lid.state(); ==> const saw = Lid.wish ?? Lid.state();
 opening-reads-shut ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: lids.reverse(); ==> ;
-resume-then-lock-on-air ;; contract/lock-covers-any-computer ;; (!paused || Lid.wish === Lid.OPEN) ==> !paused
+resume-then-lock-on-air ;; contract/lock-covers-any-computer ;; if (fast !== 'unknown') sendText('pause:1'); ==> if (fast !== 'unknown' && !paused) sendText('pause:1');
 hand-undoes-lock-on-phone ;; contract/lid-hand-keeps-lock ;; if (p.lost) to = Math.min(to, Lid.state()); ==> ;
 old-computer-gets-peek ;; contract/lid-hand-keeps-lock ;; peekKnown ? at + 1 : Lid.OPEN ==> at + 1
-old-computer-on-air-after-lock ;; contract/lock-covers-any-computer ;; if (fast !== 'unknown' && ==> if (false &&
+old-computer-on-air-after-lock ;; contract/lock-covers-any-computer ;; if (fast !== 'unknown') sendText('pause:1'); ==> ;
 old-computer-back-on-air ;; contract/lock-covers-any-computer ;; if ((Away.cover || document.hidden) && fast === 'off') sendText('pause:1'); ==> ;
 pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
 cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');

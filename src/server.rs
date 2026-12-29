@@ -561,7 +561,7 @@ impl Session {
         } else if let Some(on) = text.strip_prefix("mic:") {
             shared.set_mic(on == "1");
         } else if let Some(on) = text.strip_prefix("pause:") {
-            // An uncovering says which cover the person saw. A page that says nothing saw the shut lid.
+            // Raising the lid says from where, unless the person saw it shut.
             let (to, seen) = match on {
                 "1" => (Lid::Shut, Lid::Shut),
                 "0:peek" => (Lid::Open, Lid::Peek),
@@ -570,6 +570,8 @@ impl Session {
             shared.phone_lid(self.id, to, seen);
         } else if text == "peek" {
             shared.phone_lid(self.id, Lid::Peek, Lid::Shut);
+        } else if text == "peek:open" {
+            shared.phone_lid(self.id, Lid::Peek, Lid::Open);
         } else if let Some(on) = text.strip_prefix("away:") {
             shared.set_away(self.id, on == "1");
         } else if text == "restart" {
@@ -1095,7 +1097,12 @@ mod tests {
         sess.updates();
         shared.set_lid(Lid::Shut);
         sess.text("pause:0:peek");
+        sess.text("peek:open");
         assert_eq!(shared.lid(), Lid::Shut, "nobody saw that cover yet");
+        shared.set_lid(Lid::Open);
+        sess.text("peek:open");
+        assert_eq!(shared.lid(), Lid::Peek);
+        sess.text("pause:1");
         sess.updates();
         sess.text("peek");
         sess.updates();

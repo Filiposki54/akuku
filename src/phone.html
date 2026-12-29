@@ -503,9 +503,10 @@ class Lid {
   static live() { return document.body.dataset.state === 'ok' && told; }
 
   static ask(to) {
-    // The computer does not uncover what it covered further meanwhile, so it hears which cover this was.
-    const seen = Lid.wish ?? Lid.state();
-    sendText(to === Lid.PEEK ? 'peek' : to === Lid.SHUT ? 'pause:1' : seen === Lid.PEEK ? 'pause:0:peek' : 'pause:0');
+    // The computer does not raise a lid that it shut meanwhile, unless this page already shows it shut.
+    const saw = Lid.state();
+    sendText(to === Lid.SHUT ? 'pause:1' : to === Lid.PEEK ? saw === Lid.OPEN ? 'peek:open' : 'peek'
+      : saw === Lid.SHUT ? 'pause:0' : 'pause:0:peek');
     if (to === Lid.OPEN) Away.cover = false;
     Lid.wish = to;
     clearTimeout(Lid.timer);
@@ -1345,7 +1346,8 @@ class Away {
   static left() {
     if (fast === 'on' || fast === 'starting') return;
     Away.cover = true;
-    if (fast !== 'unknown' && (!paused || Lid.wish === Lid.OPEN)) sendText('pause:1');
+    // Also under a cover: a Resume may still be on its way.
+    if (fast !== 'unknown') sendText('pause:1');
   }
 
   static disconnected() { Away.cover ||= document.hidden || told && paused && !peekKnown; }

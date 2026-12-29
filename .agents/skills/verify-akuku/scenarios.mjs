@@ -404,7 +404,11 @@ await check('contract/lid-hand-keeps-lock', async () => {
     const away = await asked();
     await main.computerSays('paused:0');
     // A computer that never spoke of "only you" is asked only for what it knows, and the page does not claim more.
-    const known = await main.tab.eval('const was = [peekKnown, peek]; peekKnown = peek = false; was');
+    const known = await main.tab.eval('[peekKnown, peek]');
+    // Every try to raise the lid says what the page showed, also a second one before the answer.
+    await main.tab.eval('peekKnown = true; Lid.ask(Lid.PEEK); peek = true; onPaused(true); Lid.step(); Lid.step(); peek = false; Lid.told(); Lid.step(); onPaused(false); true');
+    const saw = await asked();
+    await main.tab.eval('peekKnown = peek = false; true');
     await main.click('#pill');
     await main.computerSays('paused:1');
     const look = await lidLook();
@@ -412,8 +416,8 @@ await check('contract/lid-hand-keeps-lock', async () => {
     const old = await asked();
     await main.computerSays('paused:0');
     await main.tab.eval(`peekKnown = ${known[0]}; true`);
-    return [!locked && !away && old === 'pause:1,pause:0' && look.startsWith('shut'),
-      `covered under the finger, then let go open: asked "${locked}"; page out of sight under the finger: "${away}"; computer without "only you": "${old}", "${look}"`];
+    return [!locked && away === 'pause:1' && saw === 'peek:open,pause:0:peek,pause:0:peek,peek' && old === 'pause:1,pause:0' && look.startsWith('shut'),
+      `covered under the finger, then let go open: asked "${locked}"; page out of sight under the finger: "${away}"; said what it showed: "${saw}"; computer without "only you": "${old}", "${look}"`];
   } finally {
     await main.tab.eval('window.__end(); true');
     await main.goLive(8_000);
@@ -434,7 +438,8 @@ await check('contract/lock-covers-any-computer', async () => {
       see(false); const locked = asks();
       see(true); const after = again();
       // Resume was tapped just before the lock, and the computer has not answered yet.
-      told = paused = true; Lid.ask(Lid.OPEN); asks(); see(false); const raced = asks();
+      // Nor for longer than the lid runs ahead of the answer.
+      told = paused = true; Lid.ask(Lid.OPEN); Lid.wish = null; asks(); see(false); const raced = asks();
       see(true); Lid.ask(Lid.OPEN); asks(); const later = again();
       paused = false; told = true; fast = 'on'; see(false); const usb = asks();
       see(true); fast = 'off'; Away.cover = false;
