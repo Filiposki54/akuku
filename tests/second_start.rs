@@ -22,8 +22,11 @@ struct Desk(PathBuf);
 
 impl Desk {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("akuku-second-start-{}", std::process::id()));
-        fs::create_dir_all(dir.join("bin")).unwrap();
+        // Cargo's own absolute directory inside `target`, which nobody else writes to.
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("second-start-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("bin")).unwrap();
         let pactl = dir.join("bin/pactl");
         fs::write(&pactl, PACTL).unwrap();
         fs::set_permissions(&pactl, fs::Permissions::from_mode(0o755)).unwrap();
@@ -54,7 +57,10 @@ impl Desk {
             .env("PATH", format!("{}:{path}", self.0.join("bin").display()))
             .env("PACTL_DIR", &self.0)
             .env("XDG_RUNTIME_DIR", &self.0)
-            .env("XDG_STATE_HOME", self.0.join(name.replace(".log", "")))
+            // Even if the system's pactl ran instead, it could not reach the user's microphone.
+            .env("PULSE_SERVER", self.0.join("no-sound-server"))
+            .env("XDG_STATE_HOME", self.0.join("state"))
+            .env("XDG_DATA_HOME", self.0.join("data"))
             .stdout(out.try_clone().unwrap())
             .stderr(out)
             .spawn()

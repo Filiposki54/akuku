@@ -35,6 +35,7 @@ impl Owner {
                         _lock: lock,
                     }
                 }
+                // Without a lock file a lone Akuku must still work.
                 Err(e) => {
                     eprintln!("Could not check for another Akuku: {e}");
                     Owner {
