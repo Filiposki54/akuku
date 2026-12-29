@@ -333,7 +333,7 @@ await check('locked', async () => {
     }; return true; })()`);
   const said = () => main.tab.eval(`window.__texts.filter((t) => t.startsWith('away:')).join()`);
   const says = async (want, ms) => {
-    for (const end = Date.now() + ms; await said() !== want && Date.now() < end;) await sleep(100);
+    for (const end = Date.now() + ms; await said() !== want && Date.now() < end;) await sleep(100); // sleep-ok: polls what the page has sent, with a deadline
     return said();
   };
   try {

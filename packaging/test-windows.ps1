@@ -102,7 +102,7 @@ if (Test-Path "$st\rtc-cert.der") {
   function Read-Camera {
     $cam = ''
     for ($n = 0; $n -lt 20 -and $cam -notmatch '^(done|error)'; $n++) {
-      Start-Sleep 2
+      Start-Sleep 2 # sleep-ok: polls the camera page until it says done, at most 20 times
       try { $cam = Read-Page 9334 '*camera.html*' } catch {}
     }
     $cam
@@ -122,7 +122,7 @@ if (Test-Path "$st\rtc-cert.der") {
   try {
     if ($page -match 'Others see the cover') { Read-Page 9333 '*akuku-test*' "document.querySelector('#pause').click()" | Out-Null }
     for ($n = 0; $n -lt 20 -and $page -notmatch 'Live on your computer'; $n++) {
-      Start-Sleep -Milliseconds 500
+      Start-Sleep -Milliseconds 500 # sleep-ok: polls the phone page until it says live, at most 20 times
       $page = Read-Page 9333 '*akuku-test*'
     }
   } catch { Log "resume failed: $_" }
