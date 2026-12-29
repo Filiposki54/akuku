@@ -4235,7 +4235,7 @@ mod tests {
     #[test]
     fn icons_say_their_name_beside_the_picture() {
         for lang in ["en", "pl", "es", "ja"] {
-            for (w, h) in [(620, 500), (440, 460), (500, 900)] {
+            for (w, h) in [(620, 500), (620, 352), (440, 460), (500, 900)] {
                 let mut app = with_picture(Lid::Peek);
                 app.text = LangChoice::parse(lang).resolve().text();
                 let (id, _) = app.shared.controls();
