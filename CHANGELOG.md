@@ -8,6 +8,12 @@ a fix-only release bumps PATCH.
 - New desktop window, the eyelid: "A…" hides you, "A ku…" shows the picture only to you and "A kuku!" shows
   you to others. Akuku and every new connection start covered. Space covers you at once. The phone page says
   "Others see the cover" whenever they do.
+- New phone page, the same eyelid upright: the picture fills the screen, the buttons lie on the lower lid and
+  Settings rise from it. Pull the picture down to cover yourself, and others lose it while your finger still
+  moves. Pull it up, and they see you when you let go. "A ku…" shows the picture only to you.
+- The phone's camera starts again by itself when you come back to the page from the browser's settings.
+- After the phone was locked, the new page keeps you covered until you uncover the picture, also with
+  Akuku 0.8.0 and with `--no-window`.
 - When the phone's picture freezes, others see the cover after about half a second instead of a frozen
   picture for two seconds.
 - After the phone was locked, others see you only when you uncover the picture, also in the 60 fps mode over

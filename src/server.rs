@@ -22,7 +22,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::cameras::{self, Kind};
 use crate::setup::{SIZES, UHD};
-use crate::shared::{Fast, Link, Orientation, Packet, Shared};
+use crate::shared::{Fast, Lid, Link, Orientation, Packet, Shared};
 
 const REPLACED: u16 = 4000;
 const MAX_CONNECTIONS: usize = 16;
@@ -460,6 +460,7 @@ pub struct Session {
     fast: Option<String>,
     usb: Option<bool>,
     fps: Option<u32>,
+    peek: Option<bool>,
     paused: Option<bool>,
     stalled: bool,
     size: Option<(u32, u32)>,
@@ -488,6 +489,7 @@ impl Session {
             fast: None,
             usb: None,
             fps: None,
+            peek: None,
             paused: None,
             stalled: false,
             size: None,
@@ -560,6 +562,8 @@ impl Session {
             shared.set_mic(on == "1");
         } else if let Some(on) = text.strip_prefix("pause:") {
             shared.set_paused(self.id, on == "1");
+        } else if text == "peek" {
+            shared.peek(self.id);
         } else if let Some(on) = text.strip_prefix("away:") {
             shared.set_away(self.id, on == "1");
         } else if text == "restart" {
@@ -610,8 +614,16 @@ impl Session {
             out.push(format!("usb:{}", usb as u8));
             self.usb = Some(usb);
         }
+        // Before `paused:`, which is 1 for both states of the cover. A page learns from this message that
+        // the computer knows "only you see this", and an older page ignores it.
+        let lid = shared.lid();
+        let peek = lid == Lid::Peek;
+        if self.peek != Some(peek) {
+            out.push(format!("peek:{}", peek as u8));
+            self.peek = Some(peek);
+        }
         // Before `fps:`, which tells the phone page that this computer has said all it knows.
-        let paused = shared.paused();
+        let paused = lid != Lid::Open;
         if self.paused != Some(paused) {
             out.push(format!("paused:{}", paused as u8));
             self.paused = Some(paused);
@@ -1046,6 +1058,29 @@ mod tests {
         assert_eq!(sess.updates(), ["stalled:1"]);
         shared.set_stalled(false);
         assert_eq!(sess.updates(), ["stalled:0"]);
+    }
+
+    #[test]
+    fn only_the_phone_sees_the_picture_when_it_asks_to_peek() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let mut sess = Session::new(shared.clone(), Link::Wifi, 0);
+        let at = |updates: &[String], text: &str| updates.iter().position(|u| u == text);
+        assert!(at(&sess.updates(), "peek:0").is_some(), "said at once");
+        let covers = shared.covers();
+        sess.text("peek");
+        assert_eq!(shared.lid(), Lid::Peek);
+        assert!(
+            shared.covers() > covers,
+            "a hand on the lid may not undo it"
+        );
+        // An older page hears only the second message, and that one alone says "covered".
+        assert_eq!(sess.updates(), ["peek:1", "paused:1"]);
+        sess.text("pause:1");
+        assert_eq!(shared.lid(), Lid::Shut);
+        assert_eq!(sess.updates(), ["peek:0"]);
+        shared.connect(Link::Wifi);
+        sess.text("peek");
+        assert_eq!(shared.lid(), Lid::Shut, "a replaced phone moves nothing");
     }
 
     #[test]

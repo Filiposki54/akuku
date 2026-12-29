@@ -37,13 +37,15 @@ const LAYOUT = `(() => {
     if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
+    // Words for a screen reader only, and the two shapes that fill the screen and are cut at its edge.
+    if (el.closest('.vh, #notice') && getComputedStyle(el.closest('.vh, #notice')).clipPath !== 'none' || el.matches('#pic, #low')) continue;
     if (r.left < -1 || r.right > W + 1) {
       const name = el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '');
       bad.push(name + ' sticks out at ' + Math.round(r.left) + '..' + Math.round(r.right));
     }
   }
   // Chips over the picture must not cover each other (the stats once hid the アクク and LIVE pills).
-  const chips = ['#brandPill', '#livePill', '#stats', '#lensChip'].map((s) => [s, document.querySelector(s)])
+  const chips = ['#brandPill', '#livePill', '#lensChip', ...document.querySelector('#info') ? ['#pill', '#info', '#sheet', '#bar'] : ['#stats']].map((s) => [s, document.querySelector(s)])
     .filter(([, el]) => el && !el.closest('[hidden]') && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
     .map(([s, el]) => [s, el.getBoundingClientRect()]);
   for (let i = 0; i < chips.length; i++) for (let j = i + 1; j < chips.length; j++) {
@@ -104,6 +106,28 @@ export class Page {
 
   click(selector) {
     return this.tab.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error('no ${selector}'); el.click(); return true; })()`);
+  }
+
+  // A finger that presses in the middle of the picture and moves through ys, as shares of its height.
+  // `up: false` keeps it on the glass.
+  async finger(ys, { up = true, down = true } = {}) {
+    const [x, h] = await this.tab.eval('[document.querySelector("#pill").getBoundingClientRect().x + 20, innerHeight]');
+    const touch = (type, y) => this.tab.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y * h }] });
+    let at = this.at ?? ys[0];
+    if (down) await touch('touchStart', at = ys[0]);
+    for (const y of ys) {
+      for (const from = at, step = (y - at) / 8; Math.abs(y - at) > 0.001;) {
+        at = Math.abs(y - at) < Math.abs(step) * 1.5 ? y : at + step;
+        await touch('touchMove', at);
+        await sleep(16); // sleep-ok: a finger moves once a frame
+        if (from === y) break;
+      }
+    }
+    this.at = at;
+    if (up) {
+      await sleep(120); // sleep-ok: a finger that rests before it leaves the glass is no flick
+      await touch('touchEnd');
+    }
   }
 
   shown(selector) {

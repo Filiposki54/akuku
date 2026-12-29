@@ -970,6 +970,15 @@ impl Shared {
         s.move_lid(if on { Lid::Shut } else { Lid::Open });
     }
 
+    /// The phone asks for "A ku…": the person sees the picture and others see the cover.
+    pub fn peek(&self, id: u64) {
+        let mut s = self.state.lock().unwrap();
+        if s.active.is_active(id) {
+            s.covers += 1;
+            s.move_lid(Lid::Peek);
+        }
+    }
+
     /// Whether the lid gives others the cover instead of the picture.
     pub fn paused(&self) -> bool {
         self.lid() != Lid::Open

@@ -201,7 +201,7 @@ button-too-wide ;; +takeover layout/trust ;; </style> ==> #trust{min-width:420px
 stale-live ;; stale-live ;; @a9e202b
 offline-controls ;; stale-live ;; const online = ws?.readyState === 1; ==> const online = true;
 offline-dim ;; stale-live ;; stopCamera(); stopMic(); setPaused(false); $('#dim').hidden = true; ==> stopCamera(); stopMic(); setPaused(false);
-offline-chips ;; stale-live ;; .pill{display:flex}.pill,.chip{ ==> .pill,.chip{display:flex;
+offline-chips ;; stale-live ;; body[data-state=ok] #chips{display:flex} ==> #chips{display:flex}
 offline-mic ;; stale-live ;; for (const id of ['mic', 'lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online; ==> for (const id of ['lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online;
 no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 1500); ==> retry = 0;
 no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
@@ -214,7 +214,7 @@ dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
 slider-reset ;; desktop-sliders ;; return apply(start); ==> return apply(min);
 no-adjust ;; desktop-controls ;; return desktopControls(data); ==> return;
 no-controls ;; cargo:controls_follow_active_phone ;; src/server.rs: out.extend(shared.take_commands(self.id)); ==> let _ = shared.take_commands(self.id);
-no-grid ;; framing ;; grid.hidden = !$('#thirds').checked ==> grid.hidden = true
+no-grid ;; framing ;; $('#grid').hidden = !$('#thirds').checked ==> $('#grid').hidden = true
 dead-auto ;; profiles ;; $('#auto').onclick = () => profile(true, true); ==> $('#auto').onclick = () => {};
 dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};
 dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==> $('#o90').onclick = () => {};
@@ -288,7 +288,18 @@ stale-ice-pass ;; cargo:reset_pairing_refuses_old_stun_credentials ;; src/rtc.rs
 usb-stays-on-after-reset ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_code ;; src/shared.rs: self.want_fast(false); ==> ;
 stale-code-takes-over ;; cargo:code_checked_before_a_reset_does_not_take_over ;; src/server.rs: let id = if current { shared.connect(link) } else { 0 }; ==> let id = shared.connect(link);
 old-stall-lingers ;; contract/cover-never-reads-live ;; told = stalled = false; ==> told = false;
-dead-pause ;; pause ;; $('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1')); ==> $('#pause').onclick = () => {};
+dead-pause ;; pause ;; $('#pause').onclick = () => Lid.ask(paused ? Lid.OPEN : Lid.SHUT); ==> $('#pause').onclick = () => {};
+chips-over-buttons ;; layout/small ;; bottom:calc(var(--bar) + 8px);display:none ==> bottom:8px;display:none
+dead-lid ;; lid-gesture ;; p.moved = Lid.dragged = true; ==> return;
+lid-covers-late ;; lid-gesture ;; if ((p.asked ?? p.from) === Lid.OPEN && ==> if (false &&
+lid-uncovers-early ;; lid-gesture ;; p.over = Lid.nearest(p.at); ==> p.over = Lid.nearest(p.at); if (p.over > Lid.state()) Lid.ask(p.over);
+lid-skips-peek ;; lid-peek ;; peekKnown ? at + 1 : Lid.OPEN ==> Lid.OPEN
+peek-ignored ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: shared.peek(self.id); ==> ;
+peek-undone-by-hand ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: s.covers += 1; ==> ;
+hand-undoes-lock-on-phone ;; contract/lid-hand-keeps-lock ;; if (p.lost) to = Math.min(to, Lid.state()); ==> ;
+old-computer-gets-peek ;; contract/lid-hand-keeps-lock ;; peekKnown ? at + 1 : Lid.OPEN ==> at + 1
+old-computer-on-air-after-lock ;; contract/lock-covers-any-computer ;; else if (!paused && fast !== 'on' && fast !== 'starting') sendText('pause:1'); ==> ;
+old-computer-back-on-air ;; contract/lock-covers-any-computer ;; if ((Away.cover || document.hidden) && fast === 'off') sendText('pause:1'); ==> ;
 pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
 cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');
 live-before-told ;; contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (true) status(paused || stalled ? en('covered') : text, 'ok');
