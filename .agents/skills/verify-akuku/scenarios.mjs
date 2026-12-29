@@ -604,10 +604,15 @@ await check('contract/cover-never-reads-live', async () => {
   const pause = await page.tab.eval(`document.querySelector('#pause').getAttribute('aria-pressed') === 'false'`);
   await page.computerSays('stalled:0');
   await now();
+  // The computer tells a new connection only what holds now, so what the last one heard is over.
+  await page.computerSays('stalled:1');
+  await page.tab.eval('ws.onopen()');
+  await page.computerSays('paused:0');
+  await now();
   return [said.join() === 'Connecting to the computer…,Others see the cover,Others see the cover,Live on your computer,'
-    + 'Others see the cover,Live on your computer' && pause,
+    + 'Others see the cover,Live on your computer,Live on your computer' && pause,
     `not told yet: "${said[0]}", covered: "${said[1]}", camera restarted: "${said[2]}", uncovered: "${said[3]}", `
-    + `stalled: "${said[4]}" and Pause still works: ${pause}, moves again: "${said[5]}"`];
+    + `stalled: "${said[4]}" and Pause still works: ${pause}, moves again: "${said[5]}", stalled before a new connection: "${said[6]}"`];
 });
 await check('contract/usb-error-stays-readable', async () => {
   // The reason a USB mode failed was gone within 60 ms: the phone's own camera went live over it.

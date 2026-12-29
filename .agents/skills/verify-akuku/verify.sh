@@ -285,6 +285,7 @@ unpaired-stays-live ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_
 stale-ice-pass ;; cargo:reset_pairing_refuses_old_stun_credentials ;; src/rtc.rs: if shared.pairing_generation() != self.generation { ==> if false {
 usb-stays-on-after-reset ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_code ;; src/shared.rs: self.want_fast(false); ==> ;
 stale-code-takes-over ;; cargo:code_checked_before_a_reset_does_not_take_over ;; src/server.rs: let id = if current { shared.connect(link) } else { 0 }; ==> let id = shared.connect(link);
+old-stall-lingers ;; contract/cover-never-reads-live ;; told = stalled = false; ==> told = false;
 dead-pause ;; pause ;; $('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1')); ==> $('#pause').onclick = () => {};
 pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
 cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');

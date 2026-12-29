@@ -1363,7 +1363,7 @@ function connect() {
   sock.onopen = () => {
     if (ws !== sock) return;
     opened = true; needKey = true; sock.heard = performance.now();
-    told = false; liveText = '';
+    told = stalled = false; liveText = '';
     if (stream) showLive(en('live'));
     if (document.hidden) sendText('away:1');
     updateControls();

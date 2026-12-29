@@ -100,15 +100,17 @@ if ($mf) {
 $app = Start-Process "$installDir\akuku.exe" -ArgumentList '--no-usb' -WorkingDirectory $installDir -PassThru -RedirectStandardError "$work\akuku-stderr.txt"
 $deadline = [DateTime]::UtcNow.AddSeconds(30)
 $fed = -1
+# Akuku starts with its lid shut, so the cameras get the yellow cover until somebody opens it.
+$cover = { param($luma) $luma -ge 160 -and $luma -le 185 }
 do {
   $fed = Grab 'with-akuku'
-} while (($fed -lt 24 -or $fed -gt 40) -and -not $app.HasExited -and [DateTime]::UtcNow -lt $deadline)
-"frame with Akuku running: mean luma $fed (Akuku's idle picture is 32)"
-if ($fed -lt 24 -or $fed -gt 40) { $fail.Add("the camera does not show Akuku's picture (mean luma $fed)") }
+} while (-not (& $cover $fed) -and -not $app.HasExited -and [DateTime]::UtcNow -lt $deadline)
+"frame with Akuku running: mean luma $fed (Akuku's cover is 173)"
+if (-not (& $cover $fed)) { $fail.Add("the camera does not show Akuku's cover (mean luma $fed)") }
 if ($mf) {
   $grab = Mf grab
   "media foundation with Akuku running: $grab"
-  if ($grab -notmatch 'mean luma ([\d.]+)' -or [double]$Matches[1] -lt 24 -or [double]$Matches[1] -gt 40) { $fail.Add("the Media Foundation camera does not show Akuku's picture") }
+  if ($grab -notmatch 'mean luma ([\d.]+)' -or -not (& $cover ([double]$Matches[1]))) { $fail.Add("the Media Foundation camera does not show Akuku's cover") }
   foreach ($spec in '1280x720@30', '1280x720@60', '3840x2160@30') {
     $grab = Mf grab $spec
     "media foundation $spec with Akuku running: $grab"
@@ -118,8 +120,8 @@ if ($mf) {
 
 # #162: a phone page without H.264 sends JPEG, which the packaged program has to decode by itself.
 cmd /c "`"$ff`" -hide_banner -loglevel error -y -f lavfi -i color=white:s=640x360 -pix_fmt yuvj420p -frames:v 1 `"$work\phone.jpg`" 2>&1" | Out-Host
-$phone = Start-ThreadJob -ArgumentList "$work\phone.jpg", (Join-Path $env:LOCALAPPDATA 'akuku\pairing') {
-  param($jpeg, $pairing)
+$phone = Start-ThreadJob -ArgumentList "$work\phone.jpg", (Join-Path $env:LOCALAPPDATA 'akuku\pairing'), "$work\resume", "$work\sending" {
+  param($jpeg, $pairing, $resume, $sending)
   $ErrorActionPreference = 'Stop'
   $none = [Threading.CancellationToken]::None
   $url = "ws://127.0.0.1:8765/ws?t=$((Get-Content $pairing -Raw).Trim())"
@@ -134,9 +136,24 @@ $phone = Start-ThreadJob -ArgumentList "$work\phone.jpg", (Join-Path $env:LOCALA
   $frame = [ArraySegment[byte]]::new([byte[]](@([byte]0) + [IO.File]::ReadAllBytes($jpeg)))
   while ($true) {
     $ws.SendAsync($frame, [Net.WebSockets.WebSocketMessageType]::Binary, $true, $none).Wait()
+    if (-not (Test-Path $sending)) { New-Item $sending | Out-Null }
+    if (Test-Path $resume) {
+      # Resume on the phone opens the lid.
+      Remove-Item $resume
+      $text = [ArraySegment[byte]]::new([Text.Encoding]::UTF8.GetBytes('pause:0'))
+      $ws.SendAsync($text, [Net.WebSockets.WebSocketMessageType]::Text, $true, $none).Wait()
+    }
     [Threading.Thread]::Sleep(50) # sleep-ok: 20 fps, the pace of a phone
   }
 }
+$deadline = [DateTime]::UtcNow.AddSeconds(30)
+while (-not (Test-Path "$work\sending") -and $phone.State -in 'NotStarted', 'Running' -and [DateTime]::UtcNow -lt $deadline) {
+  [Threading.Thread]::Sleep(100) # sleep-ok: polls until the phone has sent its first picture
+}
+$covered = Grab 'phone-before-resume'
+"frame while the phone sends and nobody opened the lid: mean luma $covered"
+if (-not (& $cover $covered)) { $fail.Add("the camera shows a phone that nobody uncovered (mean luma $covered)") }
+New-Item "$work\resume" | Out-Null
 $deadline = [DateTime]::UtcNow.AddSeconds(30)
 do {
   $jpegLuma = Grab 'phone-sends-jpeg'

@@ -17,7 +17,8 @@ const STATE = `(() => {
     lens: q('#lensName')?.dataset.key ?? q('#lensName')?.textContent ?? '', track: typeof stream !== 'undefined' ? stream?.getVideoTracks()[0]?.id ?? '' : '',
     marked: typeof reloadMarker !== 'undefined',
     clean: location.hash === '' && !history.state?.sheet,
-    paused: document.body?.dataset.paused === 'true',
+    // The button and not the pill, which says so for a picture that stands still as well.
+    paused: document.querySelector('#pause')?.getAttribute('aria-pressed') === 'true',
     live: status === 'Live on your computer' && fps > 0,
     covered: status === 'Others see the cover' && fps > 0,
     text: (document.body?.innerText ?? '').replace(/\\s*\\n\\s*/g, ' | '),
