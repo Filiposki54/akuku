@@ -287,7 +287,7 @@ unpaired-stays-live ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_
 stale-ice-pass ;; cargo:reset_pairing_refuses_old_stun_credentials ;; src/rtc.rs: if shared.pairing_generation() != self.generation { ==> if false {
 usb-stays-on-after-reset ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_code ;; src/shared.rs: self.want_fast(false); ==> ;
 stale-code-takes-over ;; cargo:code_checked_before_a_reset_does_not_take_over ;; src/server.rs: let id = if current { shared.connect(link) } else { 0 }; ==> let id = shared.connect(link);
-old-stall-lingers ;; contract/cover-never-reads-live ;; told = stalled = false; ==> told = false;
+old-stall-lingers ;; contract/cover-never-reads-live ;; told = stalled = peek = peekKnown = false; ==> told = false;
 dead-pause ;; pause ;; $('#pause').onclick = () => Lid.ask(paused ? Lid.OPEN : Lid.SHUT); ==> $('#pause').onclick = () => {};
 chips-over-buttons ;; layout/small ;; bottom:calc(var(--bar) + 8px);display:none ==> bottom:8px;display:none
 dead-lid ;; lid-gesture ;; p.moved = Lid.dragged = true; ==> return;
@@ -326,7 +326,7 @@ next-phone-on-air ;; cargo:a_page_that_comes_during_the_usb_camera_starts_covere
 live-before-picture ;; cargo:only_a_new_picture_takes_the_place_of_the_cover ;; src/output.rs: && last.is_some() && !fresh; ==> && false;
 stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let stalled = shared.stalled(); ==> let stalled = false;
 hand-undoes-lock ;; cargo:a_hand_on_the_lid_does_not_undo_a_lock ;; src/shared.rs: let to = if s.covers == covers { ==> let to = if s.covers >= covers {
-old-page-uncovers ;; cargo:no_session_starts_on_air ;; src/shared.rs: if !s.active.is_active(id) { ==> if false {
+old-page-uncovers ;; cargo:no_session_starts_on_air ;; src/shared.rs: !s.active.is_active(id) || (to > s.lid ==> (to > s.lid
 click-undoes-lock ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: self.shared.let_go_lid(to, pull.covers); ==> self.shared.set_lid(to);
 click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
 headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if !self.window { ==> if false {
