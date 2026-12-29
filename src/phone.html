@@ -525,8 +525,8 @@ class Lid {
   // The computer said something new about the lid.
   static told() {
     const at = Lid.state(), {pull} = Lid;
-    // Somebody else covered the picture while the hand held the lid: the hand may not undo that.
-    if (pull && at < Math.min(pull.from, pull.asked ?? Lid.OPEN)) pull.lost = true;
+    // Somebody else covered the picture, or it was lost, while the hand held the lid: the hand may not undo that.
+    if (pull && (stalled || at < Math.min(pull.from, pull.asked ?? Lid.OPEN))) pull.lost = true;
     if (Lid.wish === at) Lid.wish = null;
     if (told && at !== Lid.PEEK) Away.asked = false;
     Lid.words();
@@ -541,7 +541,7 @@ class Lid {
     Lid.dragged = false;
     if (!Lid.live() || !Lid.now || !e.isPrimary || e.button || stalled && !paused) return;
     Lid.pull = {id: e.pointerId, y: e.clientY, lid: Lid.now.lid, from: Lid.state(), at: 0, asked: null, moved: false,
-      lost: false, speed: 0, seen: [e.clientY, e.timeStamp]};
+      lost: stalled, speed: 0, seen: [e.clientY, e.timeStamp]};
   }
 
   static drag(e) {
@@ -1349,10 +1349,11 @@ class Away {
   static ask() { sendText('pause:1'); Away.asked = true; }
 
   static left() {
-    if (fast === 'on' || fast === 'starting') return;
+    if (fast === 'on') return;
+    // Also while the USB camera starts: if it fails, the browser's camera comes back.
     Away.cover = true;
     // Also under a cover: a Resume may still be on its way.
-    if (fast !== 'unknown') Away.ask();
+    if (fast === 'off') Away.ask();
   }
 
   static disconnected() { Away.cover ||= document.hidden || told && paused && !peekKnown; }

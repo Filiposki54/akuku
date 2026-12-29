@@ -134,9 +134,15 @@ $phone = Start-ThreadJob -ArgumentList "$work\phone.jpg", (Join-Path $env:LOCALA
   }
   # The first byte says what the message holds: 0 is a JPEG picture.
   $frame = [ArraySegment[byte]]::new([byte[]](@([byte]0) + [IO.File]::ReadAllBytes($jpeg)))
+  $said = [ArraySegment[byte]]::new([byte[]]::new(4096))
+  $heard = $ws.ReceiveAsync($said, $none)
   while ($true) {
     $ws.SendAsync($frame, [Net.WebSockets.WebSocketMessageType]::Binary, $true, $none).Wait()
-    if (-not (Test-Path $sending)) { New-Item $sending | Out-Null }
+    # `fps:` above zero means that Akuku has decoded pictures of this phone.
+    while ($heard.IsCompleted) {
+      if ([Text.Encoding]::UTF8.GetString($said.Array, 0, $heard.Result.Count) -match '^fps:[1-9]') { New-Item $sending -Force | Out-Null }
+      $heard = $ws.ReceiveAsync($said, $none)
+    }
     if (Test-Path $resume) {
       # Resume on the phone opens the lid.
       Remove-Item $resume
@@ -148,7 +154,7 @@ $phone = Start-ThreadJob -ArgumentList "$work\phone.jpg", (Join-Path $env:LOCALA
 }
 $deadline = [DateTime]::UtcNow.AddSeconds(30)
 while (-not (Test-Path "$work\sending") -and $phone.State -in 'NotStarted', 'Running' -and [DateTime]::UtcNow -lt $deadline) {
-  [Threading.Thread]::Sleep(100) # sleep-ok: polls until the phone has sent its first picture
+  [Threading.Thread]::Sleep(100) # sleep-ok: polls until Akuku has decoded pictures of the phone
 }
 $covered = Grab 'phone-before-resume'
 "frame while the phone sends and nobody opened the lid: mean luma $covered"

@@ -641,12 +641,15 @@ impl Session {
         if !paused {
             lids.reverse();
         }
-        out.extend(lids);
+        // A picture that stands still is said before the lid opens, and one that moves again after it shut,
+        // so the page never says "they see you" in between.
         let stalled = shared.stalled();
         if self.stalled != stalled {
-            out.push(format!("stalled:{}", stalled as u8));
+            let at = if stalled { 0 } else { lids.len() };
+            lids.insert(at, format!("stalled:{}", stalled as u8));
             self.stalled = stalled;
         }
+        out.extend(lids);
         if self.fps != Some(fps) {
             out.push(format!("fps:{fps}"));
             self.fps = Some(fps);
@@ -1070,6 +1073,10 @@ mod tests {
         // Others see the cover instead of a picture that stands still. Pause stays what it was.
         shared.set_stalled(true);
         assert_eq!(sess.updates(), ["stalled:1"]);
+        // A page that connects now hears of the stall before it hears of the open lid.
+        let next = Session::new(shared.clone(), Link::Wifi, 0).updates();
+        let at = |text: &str| next.iter().position(|u| u == text);
+        assert!(at("stalled:1").unwrap() < at("paused:0").unwrap());
         shared.set_stalled(false);
         assert_eq!(sess.updates(), ["stalled:0"]);
     }

@@ -298,13 +298,16 @@ peek-ignored ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; sr
 peek-undone-by-hand ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: s.covers += u32::from(to != Lid::Open); ==> ;
 phone-undoes-unseen-cover ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: (to > s.lid && s.lid < seen) ==> { let _ = seen; false }
 second-tap-hides-cover-seen ;; contract/lid-hand-keeps-lock ;; Away.asked ? Lid.SHUT : Lid.state(); ==> Lid.wish ?? Lid.state();
+stall-said-last ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let at = if stalled { 0 } else { lids.len() }; ==> let at = lids.len();
+hand-outlasts-stall ;; contract/lid-hand-keeps-lock ;; if (pull && (stalled || ==> if (pull && (false ||
 opening-reads-shut ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: lids.reverse(); ==> ;
 own-cover-outlives-connection ;; contract/lock-covers-any-computer ;; Away.asked = false; liveText = ''; ==> liveText = '';
 own-cover-stops-resume ;; contract/lock-covers-any-computer ;; Away.asked ? Lid.SHUT : Lid.state(); ==> Lid.state();
-resume-then-lock-on-air ;; contract/lock-covers-any-computer ;; if (fast !== 'unknown') Away.ask(); ==> if (fast !== 'unknown' && !paused) Away.ask();
+resume-then-lock-on-air ;; contract/lock-covers-any-computer ;; if (fast === 'off') Away.ask(); ==> if (fast === 'off' && !paused) Away.ask();
+usb-start-forgets-lock ;; contract/lock-covers-any-computer ;; if (fast === 'on') return; ==> if (fast === 'on' || fast === 'starting') return;
 hand-undoes-lock-on-phone ;; contract/lid-hand-keeps-lock ;; if (p.lost) to = Math.min(to, Lid.state()); ==> ;
 old-computer-gets-peek ;; contract/lid-hand-keeps-lock ;; peekKnown ? at + 1 : Lid.OPEN ==> at + 1
-old-computer-on-air-after-lock ;; contract/lock-covers-any-computer ;; if (fast !== 'unknown') Away.ask(); ==> ;
+old-computer-on-air-after-lock ;; contract/lock-covers-any-computer ;; if (fast === 'off') Away.ask(); ==> ;
 old-computer-back-on-air ;; contract/lock-covers-any-computer ;; if ((Away.cover || document.hidden) && fast === 'off') Away.ask(); ==> ;
 pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
 cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');

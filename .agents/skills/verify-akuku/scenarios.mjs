@@ -398,13 +398,21 @@ await check('contract/lid-hand-keeps-lock', async () => {
     await main.computerSays('paused:1');
     await main.finger([0.1], { down: false });
     const locked = await asked();
+    // The picture was lost under "only you", which the computer says only as a stall.
+    const known = await main.tab.eval('[peekKnown, peek]');
+    await main.tab.eval('peekKnown = peek = true; onPaused(true); true');
+    await main.finger([0.5, 0.53], { up: false });
+    await main.computerSays('stalled:1');
+    await main.computerSays('stalled:0');
+    await main.finger([0.1], { down: false });
+    const lost = await asked();
+    await main.tab.eval(`peekKnown = ${known[0]}; peek = ${known[1]}; onPaused(false); true`);
     await main.finger([0.75, 0.1], { up: false });
     await main.tab.eval(`Object.defineProperty(document, 'hidden', {get: () => true, configurable: true}); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; true`);
     await main.finger([0.1], { down: false });
     const away = await asked();
     await main.computerSays('paused:0');
     // A computer that never spoke of "only you" is asked only for what it knows, and the page does not claim more.
-    const known = await main.tab.eval('[peekKnown, peek]');
     // Every try to raise the lid says what the page showed, also a second one before the answer.
     await main.tab.eval('peekKnown = true; Lid.ask(Lid.PEEK); peek = true; onPaused(true); Lid.step(); Lid.step(); peek = false; Lid.told(); Lid.step(); onPaused(false); true');
     const saw = await asked();
@@ -416,8 +424,8 @@ await check('contract/lid-hand-keeps-lock', async () => {
     const old = await asked();
     await main.computerSays('paused:0');
     await main.tab.eval(`peekKnown = ${known[0]}; true`);
-    return [!locked && away === 'pause:1' && saw === 'peek:open,pause:0:peek,pause:0:peek,peek' && old === 'pause:1,pause:0' && look.startsWith('shut'),
-      `covered under the finger, then let go open: asked "${locked}"; page out of sight under the finger: "${away}"; said what it showed: "${saw}"; computer without "only you": "${old}", "${look}"`];
+    return [!locked && !lost && away === 'pause:1' && saw === 'peek:open,pause:0:peek,pause:0:peek,peek' && old === 'pause:1,pause:0' && look.startsWith('shut'),
+      `covered under the finger, then let go open: asked "${locked}"; lost under the finger: "${lost}"; page out of sight under the finger: "${away}"; said what it showed: "${saw}"; computer without "only you": "${old}", "${look}"`];
   } finally {
     await main.tab.eval('window.__end(); true');
     await main.goLive(8_000);
@@ -442,17 +450,19 @@ await check('contract/lock-covers-any-computer', async () => {
       told = paused = true; Lid.ask(Lid.OPEN); Lid.wish = null; asks(); see(false); const raced = asks();
       see(true); Lid.ask(Lid.OPEN); asks(); const later = again();
       paused = false; told = true; fast = 'on'; see(false); const usb = asks();
-      see(true); fast = 'off';
+      // The USB camera was still starting at the lock, and fails when the page is back.
+      Away.cover = false; fast = 'starting'; see(false); see(true); fast = 'unknown'; asks();
+      const failed = again(); Away.cover = false; fast = 'off';
       // A new Akuku starts at "only you", and the cover that this page asked for comes a moment later.
       Away.cover = true; again(); peekKnown = true; peek = true; onPaused(true);
       Lid.ask(Lid.OPEN); Lid.ask(Lid.OPEN); const own = asks();
       Away.cover = false; Away.asked = true; ws.onopen(); const kept = Away.asked;
-      return [locked, after, raced, later, usb, own, String(kept)];
+      return [locked, after, raced, later, usb, own, String(kept), failed];
     } finally { delete document.hidden; ws.send = send; }
   })()`);
   await main.tab.eval('ws.close()');
   await main.goLive(20_000);
-  return [asked.join('|') === 'pause:1|pause:1|pause:1|||pause:0,pause:0:peek|false', `locked: "${asked[0]}", next connection: "${asked[1]}", locked right after Resume: "${asked[2]}", connection after a hand uncovered: "${asked[3]}", USB camera: "${asked[4]}", Resume right after the page asked for the cover, twice: "${asked[5]}", remembered on the next connection: ${asked[6]}`];
+  return [asked.join('|') === 'pause:1|pause:1|pause:1|||pause:0,pause:0:peek|false|pause:1', `locked: "${asked[0]}", next connection: "${asked[1]}", locked right after Resume: "${asked[2]}", connection after a hand uncovered: "${asked[3]}", USB camera: "${asked[4]}", Resume right after the page asked for the cover, twice: "${asked[5]}", remembered on the next connection: ${asked[6]}, USB camera failed after a lock: "${asked[7]}"`];
 });
 
 // --- A locked phone, or another app over the page: the page says so at once, because its camera may
