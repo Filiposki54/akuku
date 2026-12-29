@@ -304,11 +304,17 @@ phone-lock-unsaid ;; locked ;; sendText('away:' + (document.hidden ? 1 : 0)); ==
 connects-locked ;; locked ;; if (document.hidden) sendText('away:1'); ==> void 0;
 away-ignored ;; cargo:a_phone_page_out_of_sight_is_heard ;; src/server.rs: shared.set_away(self.id, on == "1"); ==> let _ = on;
 hidden-page-on-air ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: if on && s.fast != Fast::On { ==> if false {
-hidden-page-takes-over ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: && (std::mem::take(&mut s.page_changed) || s.away.hidden()) ==> && std::mem::take(&mut s.page_changed)
+hidden-page-takes-over ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: && (std::mem::take(&mut s.page_changed) || s.away.hidden) ==> && std::mem::take(&mut s.page_changed)
 short-lock-on-air ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/output.rs: (self.stall.lasts(now) || shared.is_away()) ==> self.stall.lasts(now)
 unlocked-too-soon ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: const TAIL: Duration = Duration::from_secs(3); ==> const TAIL: Duration = Duration::ZERO;
-change-excuses-lock ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: && left.is_none_or(|left| t > left) ==> && (left.is_none() || true)
+change-excuses-lock ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: !self.hidden && self.back.is_none_or(|t| change > t) ==> { let _ = change; true }
 stray-picture-uncovers ;; cargo:pictures_that_slip_through_a_long_break_do_not_end_it ;; src/output.rs: const STEADY: Duration = Duration::from_millis(300); ==> const STEADY: Duration = Duration::ZERO;
+blink-of-a-lock-on-air ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/output.rs: const AWAY: Duration = Duration::from_millis(240); ==> const AWAY: Duration = Self::FROZEN;
+busy-computer-misses-break ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: let before = self.seen.replace(last).unwrap_or(last); ==> let before = last;
+new-page-forgets-lock ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: s.away.hidden |= s.fast == Fast::On && s.active.link == Link::None; ==> ();
+uncovered-phone-still-away ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: s.away.back = None; ==> ();
+fading-tab-clicks ;; cargo:a_click_during_a_change_of_tabs_hits_only_what_shows ;; src/window.rs: let seen = chrome.before.is_none() || chrome.shows > 0.5; ==> let seen = true;
+names-on-picture ;; cargo:no_name_stands_on_an_open_picture ;; src/window/eyelid.rs: 1.0 - dark ==> 1.0
 long-break-on-air ;; cargo:a_long_break_shuts_the_lid_even_if_nobody_said_why ;; src/output.rs: (self.stall.lasts(now) || shared.is_away()) ==> shared.is_away()
 shut-lid-shows-picture ;; cargo:only_a_raised_lid_shows_the_picture ;; src/window/eyelid.rs: pose.iris = if pull > 0.06 { 1.0 } else { 0.0 }; ==> pose.iris = 1.0;
 space-skips-peek ;; cargo:space_peeks_first_and_covers_at_once ;; src/window/eyelid.rs: lid => lid.step(true), ==> _ => Lid::Open,

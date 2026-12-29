@@ -2924,7 +2924,14 @@ impl App {
     fn buttons(&self) -> impl Iterator<Item = (Rect, f32, &CameraAction)> {
         let panel = self.chrome.as_ref().filter(|_| self.camera_visible);
         let dx = self.eyelid.panel_away();
-        let panel = panel.into_iter().flat_map(|chrome| &chrome.buttons.0);
+        let panel = panel.into_iter().flat_map(|chrome| {
+            // Until the other tab is the one to see, only the tabs and the way out are where they seem.
+            let seen = chrome.before.is_none() || chrome.shows > 0.5;
+            let buttons = chrome.buttons.0.iter();
+            buttons.filter(move |(_, a)| {
+                seen || matches!(a, CameraAction::Tab(_) | CameraAction::Close)
+            })
+        });
         let panel = panel.map(move |(r, a)| (Rect { x: r.x + dx, ..*r }, dx, a));
         panel.chain(self.eyelid.buttons.0.iter().map(|(r, a)| (*r, 0.0, a)))
     }
@@ -4237,6 +4244,50 @@ mod tests {
                 assert!(name.iter().all(|&(_, y)| y > r.bottom()));
             }
         }
+    }
+
+    #[test]
+    fn no_name_stands_on_an_open_picture() {
+        let mut app = with_picture(Lid::Open);
+        let (id, _) = app.shared.controls();
+        let mut with_lens = |lens: &str| {
+            app.shared
+                .set_controls(id, &format!("lens={lens};flip=Off"));
+            let mut buf = Vec::new();
+            for _ in 0..60 {
+                app.eyelid.wait(16);
+                buf = paint(&mut app, 620, 500, false).0;
+            }
+            assert!(app.buttons().any(|(r, ..)| r.y > 50.0), "the icons show");
+            buf
+        };
+        assert!(with_lens("Main") == with_lens("Telephoto"));
+    }
+
+    #[test]
+    fn a_click_during_a_change_of_tabs_hits_only_what_shows() {
+        let mut app = with_picture(Lid::Open);
+        let (id, _) = app.shared.controls();
+        app.shared.set_controls(id, "lens=Main;size=720p;rate=30");
+        app.panel_open = true;
+        paint(&mut app, 960, 540, false);
+        let tabs = |app: &App| {
+            // The panel is 340 wide, and its own button stays where it is too.
+            let panel = app.buttons().filter(|(r, ..)| r.x > 620.0);
+            let fixed = |a: &CameraAction| matches!(a, CameraAction::Tab(_) | CameraAction::Close);
+            let (fixed, rest): (Vec<_>, Vec<_>) = panel.partition(|(.., a)| fixed(a));
+            (fixed.len(), rest.len())
+        };
+        let before = tabs(&app);
+        assert!(before.0 > 1 && before.1 > 0, "{before:?}");
+        app.tab = CameraTab::Tag;
+        paint(&mut app, 960, 540, false);
+        assert_eq!(tabs(&app), (before.0, 0), "the old tab still shows");
+        for _ in 0..60 {
+            app.eyelid.wait(16);
+            paint(&mut app, 960, 540, false);
+        }
+        assert!(tabs(&app).1 > 0);
     }
 
     #[test]

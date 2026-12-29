@@ -334,16 +334,21 @@ await check('locked', async () => {
   try {
     await main.tab.eval('window.__see(false)');
     const locked = await says('away:1', 2_000);
-    const covered = !windowed || (await main.until((x) => x.covered, 4_000)).covered;
-    // A connection that begins while the phone is locked.
-    await main.tab.eval('ws.close()');
-    const again = await says('away:1,away:1', 15_000);
+    // An Akuku without the lid shows the picture again by itself, and so does one without its window.
+    const lid = windowed && (await main.until((x) => x.covered, 4_000)).covered;
     await main.tab.eval('window.__see(true)');
-    const unlocked = await says('away:1,away:1,away:0', 2_000);
+    const unlocked = await says('away:1,away:0', 2_000);
+    const lifted = lid && (await main.until((x) => !x.covered, 2_000));
     const back = await main.goLive(15_000);
-    return [locked === 'away:1' && covered && again === 'away:1,away:1' && unlocked === 'away:1,away:1,away:0' && back.live,
-      `locked: "${locked}"${windowed ? `, others see the cover: ${covered}` : ''}, connected while locked: "${again}", `
-      + `unlocked: "${unlocked}", live again: ${back.live}`];
+    // A connection that begins while the phone is locked.
+    await main.tab.eval('window.__texts = []; window.__see(false); ws.close()');
+    const again = await says('away:1', 15_000);
+    await main.tab.eval('window.__see(true)');
+    const live = await main.goLive(15_000);
+    return [locked === 'away:1' && unlocked === 'away:1,away:0' && lid === windowed && (!lid || lifted.covered)
+      && back.live && again === 'away:1' && live.live,
+      `locked: "${locked}", unlocked: "${unlocked}"${windowed ? `, covered: ${lid}, still covered: ${lifted.covered}` : ''}, `
+      + `live again: ${back.live}, connected while locked: "${again}", live again: ${live.live}`];
   } finally {
     await main.tab.eval('delete document.hidden; delete document.visibilityState; true');
   }

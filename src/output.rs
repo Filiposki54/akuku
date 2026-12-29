@@ -786,39 +786,56 @@ struct Stall {
     broke: Option<Instant>,
     /// The first of the pictures that keep coming since.
     flows: Option<Instant>,
+    /// The last picture so far, so a gap counts even if nobody looked during it.
+    seen: Option<Instant>,
 }
 
 impl Stall {
     /// Longer than the usual gaps of a busy Wi-Fi, so they pass without the cover.
     const FROZEN: Duration = Duration::from_millis(480);
+    /// Enough while the phone page is out of sight, when a pause is no hiccup.
+    const AWAY: Duration = Duration::from_millis(240);
     /// The cover stays at least this long, so a stream that comes and goes does not blink.
     const SETTLE: Duration = Duration::from_millis(600);
     /// The pictures must keep coming for this long before others see them again.
     const STEADY: Duration = Duration::from_millis(300);
 
+    /// The longest gap between pictures that is not a break.
+    fn limit(shared: &Shared) -> Duration {
+        if shared.is_away() {
+            Self::AWAY
+        } else {
+            Self::FROZEN
+        }
+    }
+
     /// How long to wait for the next picture, so the cover is not late when none comes.
-    fn wait(last: Option<Instant>, now: Instant) -> Duration {
-        let left = last.map(|t| (t + Self::FROZEN).saturating_duration_since(now));
+    fn wait(last: Option<Instant>, now: Instant, limit: Duration) -> Duration {
+        let left = last.map(|t| (t + limit).saturating_duration_since(now));
         left.filter(|left| !left.is_zero())
             .map_or(IDLE_TICK, |left| left.min(IDLE_TICK))
     }
 
     /// Whether the cover hides the picture now, when the last one came at `last`.
-    fn covers(&mut self, last: Option<Instant>, now: Instant) -> bool {
+    fn covers(&mut self, last: Option<Instant>, now: Instant, limit: Duration) -> bool {
         let Some(last) = last else {
             *self = Self::default();
             return false;
         };
-        if now.duration_since(last) >= Self::FROZEN {
+        let before = self.seen.replace(last).unwrap_or(last);
+        if now.duration_since(before) >= limit {
             self.since.get_or_insert(now);
-            self.broke.get_or_insert(last);
+            self.broke.get_or_insert(before);
             self.flows = None;
-        } else if let Some(since) = self.since {
+        }
+        if let Some(since) = self.since
+            && now.duration_since(last) < limit
+        {
             let flows = *self.flows.get_or_insert(last);
             if last.duration_since(flows) >= Self::STEADY
                 && now.duration_since(since) >= Self::SETTLE
             {
-                *self = Self::default();
+                (self.since, self.broke, self.flows) = (None, None, None);
             }
         }
         self.since.is_some()
@@ -921,7 +938,7 @@ impl VideoOut {
         // Only a picture takes the place of the cover, so nobody is told too early that it is gone.
         let waits = shared.stalled() && last.is_some() && !fresh;
         let now = Instant::now();
-        let stalls = self.stall.covers(last, now);
+        let stalls = self.stall.covers(last, now, Stall::limit(shared));
         if stalls && (self.stall.lasts(now) || shared.is_away()) {
             shared.lose_picture();
         }
@@ -1048,7 +1065,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         let wait = if covered {
             Duration::ZERO
         } else {
-            Stall::wait(last_frame, Instant::now())
+            Stall::wait(last_frame, Instant::now(), Stall::limit(&shared))
         };
         let changed = match slot.take(wait) {
             Some(Decoded {
@@ -1536,8 +1553,8 @@ mod tests {
 
     #[test]
     fn cover_that_cannot_be_drawn_is_the_idle_slate() {
-        let blank = Cover::blank(641, 361);
-        assert_eq!(blank.yuyv.len(), 641 * 361 * 2);
+        let blank = Cover::blank(640, 360);
+        assert_eq!(blank.yuyv.len(), 640 * 360 * 2);
         for pair in blank.yuyv.as_chunks::<4>().0 {
             assert_eq!(pair, &crate::sink::IDLE_YUYV);
         }
@@ -1641,25 +1658,41 @@ mod tests {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut stall = Stall::default();
-        assert!(!stall.covers(None, at(0)), "no picture yet");
+        assert!(!stall.covers(None, at(0), Stall::FROZEN), "no picture yet");
         for gap in [33, 200, 450] {
-            assert!(!stall.covers(Some(at(1000)), at(1000 + gap)), "{gap} ms");
+            assert!(
+                !stall.covers(Some(at(1000)), at(1000 + gap), Stall::FROZEN),
+                "{gap} ms"
+            );
         }
-        assert_eq!(Stall::wait(Some(at(1000)), at(1450)).as_millis(), 30);
-        assert!(stall.covers(Some(at(1000)), at(1480)));
+        assert_eq!(
+            Stall::wait(Some(at(1000)), at(1450), Stall::FROZEN).as_millis(),
+            30
+        );
+        assert!(stall.covers(Some(at(1000)), at(1480), Stall::FROZEN));
         assert!(
-            stall.covers(Some(at(1500)), at(1500)),
+            stall.covers(Some(at(1500)), at(1500), Stall::FROZEN),
             "one picture does not uncover at once"
         );
         assert!(
-            stall.covers(Some(at(1900)), at(1900)),
+            stall.covers(Some(at(1900)), at(1900), Stall::FROZEN),
             "it steadies at once"
         );
-        assert!(stall.covers(Some(at(2060)), at(2070)));
-        assert!(!stall.covers(Some(at(2090)), at(2090)));
-        assert!(!stall.covers(Some(at(2100)), at(2130)), "and it stays away");
-        assert!(stall.covers(Some(at(2100)), at(3000)));
-        assert!(!stall.covers(None, at(3010)), "a lost phone ends the stall");
+        assert!(stall.covers(Some(at(2060)), at(2070), Stall::FROZEN));
+        assert!(!stall.covers(Some(at(2090)), at(2090), Stall::FROZEN));
+        assert!(
+            !stall.covers(Some(at(2100)), at(2130), Stall::FROZEN),
+            "and it stays away"
+        );
+        assert!(stall.covers(Some(at(2100)), at(3000), Stall::FROZEN));
+        assert!(
+            !stall.covers(None, at(3010), Stall::FROZEN),
+            "a lost phone ends the stall"
+        );
+        // The computer was busy, and the next picture was already there when it looked again.
+        assert!(!stall.covers(Some(at(4000)), at(4000), Stall::FROZEN));
+        assert!(stall.covers(Some(at(4500)), at(4500), Stall::FROZEN));
+        assert!(!stall.lasts(at(4500)));
     }
 
     #[test]
@@ -1676,7 +1709,7 @@ mod tests {
                     last = ms;
                 }
                 let at = |ms: u64| start + Duration::from_millis(ms);
-                let covers = stall.covers(Some(at(last)), at(ms));
+                let covers = stall.covers(Some(at(last)), at(ms), Stall::FROZEN);
                 lifted |= covered && !covers;
                 covered |= covers;
                 lasted |= covers && stall.lasts(at(ms));
@@ -1692,9 +1725,11 @@ mod tests {
         }
     }
 
-    /// Whether an open lid stays open through a pause of the picture, `during` which things happen.
+    /// Whether an open lid stays open through a pause of the picture this long, `during` which things
+    /// happen on the phone.
     fn stays_open(
         fast: Fast,
+        pause: Duration,
         before: impl Fn(&Shared, u64),
         during: impl Fn(&Shared, u64),
     ) -> bool {
@@ -1705,11 +1740,10 @@ mod tests {
         let mut out = VideoOut::new(&shared, None, false);
         shared.set_lid(Lid::Open);
         before(&shared, page);
-        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        out.sync_veil(&shared, Instant::now().checked_sub(pause), true, &|| {});
         during(&shared, page);
-        let frozen = Instant::now().checked_sub(Stall::FROZEN);
-        out.sync_veil(&shared, frozen, false, &|| {});
-        assert!(shared.covered());
+        // Nobody looked during the pause, so all there is to see is that the last picture is old.
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
         out.stall = Stall::default();
         out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
         assert_eq!(shared.covered(), shared.lid() != Lid::Open);
@@ -1725,19 +1759,35 @@ mod tests {
         };
         let change = |shared: &Shared, _| shared.change_camera();
         let nothing = |_: &Shared, _| {};
+        let short = Stall::AWAY + Duration::from_millis(10);
+        let hiccup = Stall::FROZEN - Duration::from_millis(100);
         for fast in [Fast::Off, Fast::On] {
-            assert!(stays_open(fast.clone(), nothing, nothing), "a hiccup");
-            assert!(!stays_open(fast.clone(), nothing, lock), "{fast:?}");
-            assert!(!stays_open(fast.clone(), nothing, look), "{fast:?}");
-            // 60 fps, 30 fps or another lens right before the lock is no excuse.
-            assert!(!stays_open(fast.clone(), change, lock), "{fast:?}");
-            assert!(!stays_open(fast.clone(), change, look), "{fast:?}");
-            assert!(stays_open(fast, change, nothing), "a change alone");
+            assert!(stays_open(fast.clone(), hiccup, nothing, nothing));
+            assert!(stays_open(fast.clone(), hiccup, change, nothing));
+            assert!(!stays_open(fast.clone(), short, nothing, lock), "{fast:?}");
+            assert!(!stays_open(fast.clone(), short, nothing, look), "{fast:?}");
+            // 60 fps, 30 fps or another lens right before the lock is no excuse, and neither is one
+            // that the locked phone tells of only now.
+            let late = |shared: &Shared, page| {
+                lock(shared, page);
+                change(shared, page);
+            };
+            assert!(!stays_open(fast.clone(), short, change, look), "{fast:?}");
+            assert!(!stays_open(fast.clone(), short, nothing, late), "{fast:?}");
         }
-        // The USB camera needs no page, and somebody at the computer may choose another lens.
-        assert!(stays_open(Fast::On, lock, change));
         let gone = |shared: &Shared, page| shared.disconnect(page);
-        assert!(!stays_open(Fast::On, nothing, gone), "no page to ask");
+        assert!(!stays_open(Fast::On, short, nothing, gone), "no page");
+        let again = |shared: &Shared, page| {
+            shared.disconnect(page);
+            shared.connect(Link::Usb);
+        };
+        assert!(!stays_open(Fast::On, short, nothing, again), "a new page");
+        // Another lens for the USB camera, from the phone that is back.
+        let back = |shared: &Shared, page| {
+            look(shared, page);
+            change(shared, page);
+        };
+        assert!(stays_open(Fast::On, short, back, nothing));
     }
 
     #[test]

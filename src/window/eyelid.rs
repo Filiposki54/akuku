@@ -1806,13 +1806,6 @@ impl Eyelid {
         now: &Now,
     ) {
         let s = stage.scale;
-        let shows = if knob.tool.needs_name() {
-            alpha
-        } else if self.named == Some(knob.tool) {
-            alpha * self.name
-        } else {
-            return;
-        };
         // Its neighbor's name may stand right beside it.
         let room = match (stage.tools, knob.tool) {
             (Tools::Narrow, _) => 64.0,
@@ -1832,6 +1825,21 @@ impl Eyelid {
         let open = Pose::open(stage).picture(stage);
         let covered = open.bottom() > y && open.x < x + w && open.right() > x;
         let dark = if covered { full } else { 0.0 };
+        // Over the picture a name shows only when somebody asks for it.
+        let asked = if self.named == Some(knob.tool) {
+            self.name
+        } else {
+            0.0
+        };
+        let always = if knob.tool.needs_name() {
+            1.0 - dark
+        } else {
+            0.0
+        };
+        let shows = alpha * asked.max(always);
+        if shows <= 0.0 {
+            return;
+        }
         if dark > 0.0 {
             let h = 18.0 * s;
             let ground = (INK, 0.72 * dark * shows);

@@ -260,35 +260,33 @@ impl ActiveLink {
     }
 }
 
-/// When the phone page was out of sight: a locked phone, another app or tab. Its camera stops then,
+/// Whether the phone page is out of sight: a locked phone, another app or tab. Its camera stops then,
 /// and nobody who locked the phone expects to be on air again just because it is unlocked.
 #[derive(Default)]
 struct Away {
-    left: Option<Instant>,
+    hidden: bool,
     back: Option<Instant>,
 }
 
 impl Away {
-    /// The camera may stop a little after the page left, and start again a little after it is back.
+    /// The camera may start again a little after the page is back.
     const TAIL: Duration = Duration::from_secs(3);
 
     fn set(&mut self, on: bool) {
-        let now = Some(Instant::now());
-        match (on, self.hidden()) {
-            (true, false) => (self.left, self.back) = (now, None),
-            (false, true) => self.back = now,
-            _ => {}
+        if self.hidden && !on {
+            self.back = Some(Instant::now());
         }
+        self.hidden = on;
     }
 
-    fn hidden(&self) -> bool {
-        self.left.is_some() && self.back.is_none()
+    fn counts(&self) -> bool {
+        self.hidden || self.back.is_some_and(|t| t.elapsed() < Self::TAIL)
     }
 
-    /// Since when, if a pause of the picture now is due to it.
-    fn since(&self) -> Option<Instant> {
-        self.left
-            .filter(|_| self.back.is_none_or(|t| t.elapsed() < Self::TAIL))
+    /// Whether a change of camera may keep the lid open through a pause. The phone may tell of a
+    /// change from before the lock only after it, so while the page is out of sight none does.
+    fn excuses(&self, change: Instant) -> bool {
+        !self.hidden && self.back.is_none_or(|t| change > t)
     }
 }
 
@@ -352,7 +350,6 @@ impl State {
         self.commands.clear();
         if self.fast == Fast::On {
             self.page_changed = true;
-            self.away.set(true);
         } else {
             self.away = Away::default();
             self.lose_picture();
@@ -492,6 +489,8 @@ impl Shared {
         let mut s = self.state.lock().unwrap();
         // A phone can come back before its old session ended.
         s.change_page();
+        // Nobody knows what the phone did while it had no page.
+        s.away.hidden |= s.fast == Fast::On && s.active.link == Link::None;
         s.away.set(false);
         s.active.connect(link)
     }
@@ -609,7 +608,7 @@ impl Shared {
         let mut s = self.state.lock().unwrap();
         // The page sends its own picture from here on.
         if !matches!(state, Fast::On | Fast::Starting)
-            && (std::mem::take(&mut s.page_changed) || s.away.hidden())
+            && (std::mem::take(&mut s.page_changed) || s.away.hidden)
         {
             s.lose_picture();
         }
@@ -921,7 +920,12 @@ impl Shared {
     }
 
     pub fn set_lid(&self, lid: Lid) {
-        self.state.lock().unwrap().lid = lid;
+        let mut s = self.state.lock().unwrap();
+        s.lid = lid;
+        if lid == Lid::Open {
+            // Somebody uncovered the picture after the phone came back.
+            s.away.back = None;
+        }
     }
 
     /// With the window, the person decides in it when others see the first picture.
@@ -937,11 +941,9 @@ impl Shared {
     pub fn lose_picture(&self) -> bool {
         const RESTART: Duration = Duration::from_secs(8);
         let mut s = self.state.lock().unwrap();
-        // A change from before the phone was locked does not excuse the lock.
-        let left = s.away.since();
         let restarts = s.active.link != Link::None
             && s.camera_change
-                .is_some_and(|t| t.elapsed() < RESTART && left.is_none_or(|left| t > left));
+                .is_some_and(|t| t.elapsed() < RESTART && s.away.excuses(t));
         if !restarts {
             s.lose_picture();
         }
@@ -964,7 +966,7 @@ impl Shared {
     /// loss then, however short.
     pub fn is_away(&self) -> bool {
         let s = self.state.lock().unwrap();
-        s.active.link == Link::None || s.away.since().is_some()
+        s.active.link == Link::None || s.away.counts()
     }
 
     pub fn change_camera(&self) {
@@ -1149,6 +1151,9 @@ mod tests {
         assert_eq!(shared.lid(), Lid::Shut, "its camera stops now");
         shared.set_away(page, false);
         assert_eq!(shared.lid(), Lid::Shut);
+        assert!(shared.is_away(), "its camera needs a moment");
+        shared.set_lid(Lid::Open);
+        assert!(!shared.is_away(), "somebody uncovered it");
 
         shared.set_fast(Fast::On);
         shared.set_lid(Lid::Open);
@@ -1157,6 +1162,15 @@ mod tests {
         shared.set_fast(Fast::Off);
         assert_eq!(shared.lid(), Lid::Shut, "the page is still out of sight");
         shared.connect(Link::Usb);
+        assert!(!shared.is_away());
+
+        // A lens that somebody chose just before the lock reaches the phone only after it.
+        let page = shared.connect(Link::Usb);
+        shared.set_fast(Fast::On);
+        shared.set_lid(Lid::Open);
+        shared.connect(Link::Usb);
+        assert!(!shared.is_away(), "both pages were in sight");
+        shared.disconnect(page);
         assert!(!shared.is_away());
         shared.replace_token("new".into());
         assert!(shared.is_away(), "no page at all");
