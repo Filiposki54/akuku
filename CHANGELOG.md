@@ -6,8 +6,8 @@ a fix-only release bumps PATCH.
 ## Unreleased
 
 - New desktop window, the eyelid: "A…" hides you, "A ku…" shows the picture only to you and "A kuku!" shows
-  you to others. Akuku and every new connection start covered. Space covers you at once. The phone page says
-  "Others see the cover" whenever they do.
+  you to others. With the window, Akuku and every new connection start covered. Space covers you at once. The
+  phone page says "Others see the cover" whenever they do.
 - New phone page, the same eyelid upright: the picture fills the screen, the buttons lie on the lower lid and
   Settings rise from it. Pull the picture down to cover yourself, and others lose it while your finger still
   moves. Pull it up, and they see you when you let go. "A ku…" shows the picture only to you.
@@ -17,8 +17,8 @@ a fix-only release bumps PATCH.
 - When the phone's picture freezes, others see the cover after about half a second instead of a frozen
   picture for two seconds.
 - After the phone was locked, others see you only when you uncover the picture, also in the 60 fps mode over
-  USB if the phone tells when its screen goes off. With `--no-window` a lock does not cover that mode, and a
-  lost connection comes back as you left it.
+  USB if the phone tells when its screen goes off. With `--no-window` a lock covers only the phone browser's
+  camera, and a lost connection comes back as you left it.
 - Background blur: the computer blurs everything behind you, for others and in the preview. Turn it on beside
   the picture, in the camera panel or in the tray menu.
 - The picture over USB comes back after a stall. If it does not, the camera restarts once, and then the phone

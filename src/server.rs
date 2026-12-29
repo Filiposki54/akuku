@@ -626,6 +626,9 @@ impl Session {
         // "only you see this", and an older page ignores it. The one that keeps the page from calling an
         // open lid shut goes first. Both go before `fps:`, which tells the page that this computer has
         // said all it knows.
+        // The stall is read before the lid: a loss shuts the lid first and ends the stall then, so a page
+        // never hears that the stall is over while the shut lid is not said yet.
+        let stalled = shared.stalled();
         let lid = shared.lid();
         let peek = lid == Lid::Peek;
         let paused = lid != Lid::Open;
@@ -643,7 +646,6 @@ impl Session {
         }
         // A picture that stands still is said before the lid opens, and one that moves again after it shut,
         // so the page never says "they see you" in between.
-        let stalled = shared.stalled();
         if self.stalled != stalled {
             let at = if stalled { 0 } else { lids.len() };
             lids.insert(at, format!("stalled:{}", stalled as u8));
