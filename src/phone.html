@@ -808,9 +808,24 @@ function stopCamera() {
   cameraTools(null);
 }
 
+// The camera could not start while the page was out of sight, or the person has just allowed it in the
+// browser's settings. Without permission the page does not ask again by itself.
+let cameraWaits = false, timesHidden = 0;
+async function cameraAgain() {
+  const off = () => !stream && ws?.readyState === 1 && fast !== 'on' && fast !== 'starting';
+  if (cameraWaits && off()) return startCamera();
+  if ($('#start').hidden) return;
+  const {state} = await navigator.permissions?.query({name: 'camera'}).catch(() => 0) || {};
+  if (state === 'granted' && off() && !document.hidden && !$('#start').hidden) startCamera();
+}
+
 async function startCamera(_, tries = 0) {
   if (!token || awaitingTrust || DirectSocket.broken || ws?.readyState !== 1) return;
   if (!tries) $('#start').hidden = true;
+  // Chrome on Android answers a page out of sight with "NotAllowedError", whatever the person allowed.
+  cameraWaits = document.hidden;
+  if (cameraWaits) return status(en('conn'));
+  const hides = timesHidden;
   if (!navigator.mediaDevices?.getUserMedia) {
     status(en('secure'), 'warn');
     return;
@@ -830,6 +845,7 @@ async function startCamera(_, tries = 0) {
     }
   } catch (e) {
     if (gen !== generation) return;
+    if (e.name === 'NotAllowedError' && hides !== timesHidden) return startCamera();
     const hints = {
       NotAllowedError: /iPhone|iPad/.test(navigator.userAgent) ? en('safari') : en('perm'),
       NotReadableError: BUSY,
@@ -1650,6 +1666,8 @@ $('#dim').onclick = () => { $('#dim').hidden = true; };
 // A locked phone or another app: the computer must not show the picture to others by itself again.
 document.addEventListener('visibilitychange', () => {
   sendText('away:' + (document.hidden ? 1 : 0));
+  if (document.hidden) timesHidden++;
+  else cameraAgain();
   if (document.visibilityState === 'visible' && token) {
     keepAwake();
     if (!ws && !awaitingTrust && !DirectSocket.broken && $('#takeover').hidden) connect();

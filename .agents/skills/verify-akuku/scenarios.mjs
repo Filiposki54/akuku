@@ -688,6 +688,66 @@ await check('contract/camera-comes-back', async () => {
   const back = await page.resume(15_000);
   return [/not found/.test(off.status) && offered && hidden && quiet && back.live, `"${off.status}", button shown: ${offered}; USB starting: button gone ${hidden}, no more requests ${quiet}; then "${back.status}" without a tap`];
 });
+await check('contract/camera-after-hidden', async () => {
+  // The USB camera streamed, Chrome's settings covered the page and Akuku connected again. Chrome on
+  // Android refuses a page out of sight although the camera is allowed, so the page showed "allow
+  // Camera" and stayed off after the person came back. Desktop Chromium does not refuse, so the
+  // refusal is replayed here; the connection, the camera and the permission are real.
+  await page.tab.eval(`(() => {
+    const media = navigator.mediaDevices, open = media.getUserMedia.bind(media), ask = navigator.permissions.query;
+    const fake = window.hiddenCamera = {asked: 0, denied: false};
+    media.getUserMedia = async (c) => {
+      fake.asked++;
+      if (document.hidden || fake.denied) throw new DOMException('Permission denied', 'NotAllowedError');
+      return open(c);
+    };
+    fake.see = (seen) => {
+      for (const [key, value] of [['hidden', !seen], ['visibilityState', seen ? 'visible' : 'hidden']]) {
+        Object.defineProperty(document, key, { get: () => value, configurable: true });
+      }
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    fake.deny = (on) => {
+      fake.denied = on;
+      navigator.permissions.query = on ? async () => ({state: 'denied'}) : ask.bind(navigator.permissions);
+    };
+    fake.end = () => { media.getUserMedia = open; delete navigator.permissions.query; delete document.hidden; delete document.visibilityState; };
+  })()`);
+  const connected = () => page.tab.eval(`ws?.readyState === 1 && fast === 'off'`);
+  const again = async () => {
+    await page.computerSays('fast:on');
+    await page.tab.eval(`hiddenCamera.see(false); fast = 'unknown'; ws.close()`);
+    for (const end = Date.now() + 15_000; !await connected() && Date.now() < end;) await page.state();
+    // Akuku repeats what it says to every new connection.
+    await page.computerSays('fast:off');
+  };
+  try {
+    await again();
+    const away = await page.state();
+    await page.tab.eval('hiddenCamera.see(true)');
+    const back = await page.until((x) => x.track && (x.live || x.covered), 10_000);
+    const covered = back.paused;
+    const live = await page.resume(10_000);
+    // Now the person really refuses the camera.
+    await page.tab.eval('hiddenCamera.deny(true)');
+    await again();
+    const before = await page.tab.eval('hiddenCamera.asked');
+    await page.tab.eval('hiddenCamera.see(true)');
+    const denied = await page.until((x) => /allow Camera/.test(x.status), 5_000);
+    await page.tab.eval('hiddenCamera.see(false); hiddenCamera.see(true); new Promise((r) => setTimeout(r, 1500))'); // sleep-ok: proves that no second request comes
+    const asked = await page.tab.eval('hiddenCamera.asked') - before;
+    const button = await page.shown('#start');
+    // Allowed again in the browser's settings.
+    await page.tab.eval('hiddenCamera.see(false); hiddenCamera.deny(false); hiddenCamera.see(true)');
+    const allowed = await page.resume(10_000);
+    // The page asks for every shape of the camera once at most, and NotAllowedError ends that at the first.
+    return [!!back.track && (!windowed || covered) && live.live && /allow Camera/.test(denied.status) && asked === 1 && button && allowed.live,
+      `out of sight: "${away.status}"; back: camera ${back.track ? 'on' : 'off'} without a tap, "${back.status}"${windowed ? `, still covered: ${covered}` : ''}; `
+      + `refused: "${denied.status}" after ${asked} request, button ${button}; allowed in the settings: ${allowed.live ? 'live' : allowed.status}`];
+  } finally {
+    await page.tab.eval('hiddenCamera.end(); true');
+  }
+});
 await check('contract/h264-after-restart', async () => {
   // #4: after one encoder failure the page stayed on JPEG until a reload.
   const again = await page.tab.eval(`(async () => { jpegOnly = true; await startCamera(); return jpegOnly; })()`);

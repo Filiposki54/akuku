@@ -223,6 +223,8 @@ mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.s
 usb-error-raw-on-phone ;; contract/usb-error-translated ;; /^\[server\] ERROR: Camera error(: \d+)?$/.test(error) ==> false
 cancelled-keeps-asking ;; contract/camera-comes-back ;; gen !== generation || e.name === 'NotAllowedError' ==> e.name === 'NotAllowedError'
 camera-asked-once ;; contract/camera-comes-back ;; tries < 10 ==> false
+hidden-camera-stays-off ;; contract/camera-after-hidden ;; if (cameraWaits && off()) return startCamera(); ==> ;
+refused-camera-nags ;; contract/camera-after-hidden ;; if (state === 'granted' && off() ==> if (off()
 usb-error-flashes ;; contract/usb-error-stays-readable ;; if (Status.held) setKey('#sub', Status.held); ==> if (false) setKey('#sub', Status.held);
 jpeg-forever ;; contract/h264-after-restart ;; @c26016a
 forget-keeps-trust ;; forget ;; if (print) DirectSocket.untrust(print); ==> ;
