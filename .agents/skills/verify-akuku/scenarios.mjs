@@ -92,8 +92,8 @@ await check('install-demo', async () => {
     return [!problem, problem || 'switch installers and return from preview to setup'];
   } finally {
     await site.close();
-    // The other tab was over the phone page, which with the window covers the picture for good.
-    if (windowed) await main.until((x) => x.paused, 2_000);
+    // The other tab was over the phone page, which covers the picture for good, a moment later.
+    await main.until((x) => x.paused, 2_000);
     await main.resume(8_000);
   }
 });
