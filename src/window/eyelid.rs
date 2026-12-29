@@ -1094,8 +1094,8 @@ pub(super) struct Now<'a> {
 
 /// The hand on the lid.
 pub(super) struct Pull {
-    /// Where the hand left the lid last. Meanwhile a lost phone may have shut it.
-    pub(super) lid: Lid,
+    /// `Shared::covers` when the hand took the lid.
+    pub(super) covers: u32,
     from: f32,
     y: f32,
     at: f32,
@@ -1110,9 +1110,9 @@ pub(super) struct Pull {
 impl Pull {
     const FLICK: f32 = 260.0;
 
-    pub(super) fn new(lid: Lid, y: f32, on_pill: bool) -> Pull {
+    pub(super) fn new(lid: Lid, covers: u32, y: f32, on_pill: bool) -> Pull {
         Pull {
-            lid,
+            covers,
             from: lid.pull(),
             y,
             at: lid.pull(),

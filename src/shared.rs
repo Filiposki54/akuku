@@ -313,6 +313,8 @@ struct State {
     window: bool,
     /// Whether the window needs the picture although the lid is shut, because the lid is moving.
     lid_moving: bool,
+    /// How many times something else than the window asked for the cover.
+    covers: u32,
     /// The picture stands still, so others see the cover until it moves again.
     stalled: bool,
     /// When somebody last asked for another lens, size or frame rate, which restarts the camera.
@@ -348,7 +350,11 @@ impl State {
     /// A lost phone must not come back on air by itself, so an open lid shuts. Without the window
     /// only the phone could open it again, so there it stays as the phone left it.
     fn lose_picture(&mut self) {
-        if self.window && self.lid == Lid::Open {
+        if !self.window {
+            return;
+        }
+        self.covers += 1;
+        if self.lid == Lid::Open {
             self.lid = Lid::Shut;
         }
     }
@@ -397,6 +403,7 @@ impl Default for State {
             lid: Lid::Open,
             window: false,
             lid_moving: false,
+            covers: 0,
             stalled: false,
             camera_change: None,
             page_changed: false,
@@ -959,6 +966,7 @@ impl Shared {
         if !s.active.is_active(id) {
             return;
         }
+        s.covers += u32::from(on);
         s.move_lid(if on { Lid::Shut } else { Lid::Open });
     }
 
@@ -973,6 +981,22 @@ impl Shared {
 
     pub fn set_lid(&self, lid: Lid) {
         self.state.lock().unwrap().move_lid(lid);
+    }
+
+    pub fn covers(&self) -> u32 {
+        self.state.lock().unwrap().covers
+    }
+
+    /// The hand lets the lid go, which it took when `covers` was this. If somebody locked the phone
+    /// meanwhile, the hand may only cover.
+    pub fn let_go_lid(&self, to: Lid, covers: u32) {
+        let mut s = self.state.lock().unwrap();
+        let to = if s.covers == covers {
+            to
+        } else {
+            to.min(s.lid)
+        };
+        s.move_lid(to);
     }
 
     /// With the window, the person decides in it when others see the first picture.
@@ -1251,6 +1275,28 @@ mod tests {
             shared.set_fast(Fast::Off);
             assert_eq!(shared.lid(), Lid::Open);
         }
+    }
+
+    #[test]
+    fn a_hand_on_the_lid_does_not_undo_a_lock() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        let page = shared.connect(Link::Usb);
+        // What happens while the hand holds the lid, and where it may leave it at most.
+        let let_go = |during: &dyn Fn(), to| {
+            shared.set_lid(Lid::Open);
+            let covers = shared.covers();
+            shared.set_lid(Lid::Peek);
+            during();
+            shared.let_go_lid(to, covers);
+            shared.lid()
+        };
+        let locked = || shared.phone_locked();
+        assert_eq!(let_go(&|| {}, Lid::Open), Lid::Open);
+        assert_eq!(let_go(&locked, Lid::Open), Lid::Peek);
+        assert_eq!(let_go(&locked, Lid::Shut), Lid::Shut);
+        let paused = || shared.set_paused(page, true);
+        assert_eq!(let_go(&paused, Lid::Open), Lid::Shut, "paused on the phone");
     }
 
     #[test]

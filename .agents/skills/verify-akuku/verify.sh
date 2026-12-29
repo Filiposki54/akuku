@@ -307,7 +307,7 @@ old-picture-ends-change ;; cargo:a_quick_change_of_camera_does_not_excuse_a_late
 next-phone-on-air ;; cargo:a_page_that_comes_during_the_usb_camera_starts_covered_after_it ;; src/shared.rs: self.page_changed = true; ==> ;
 live-before-picture ;; cargo:only_a_new_picture_takes_the_place_of_the_cover ;; src/output.rs: && last.is_some() && !fresh; ==> && false;
 stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let stalled = shared.stalled(); ==> let stalled = false;
-hand-undoes-lock ;; cargo:a_hand_on_the_lid_does_not_undo_a_lock ;; src/window.rs: if lid == pull.lid { to } else { to.min(lid) } ==> to
+hand-undoes-lock ;; cargo:a_hand_on_the_lid_does_not_undo_a_lock ;; src/shared.rs: if s.covers == covers { to } else { to.min(s.lid) } ==> { let _ = covers; to }
 old-page-uncovers ;; cargo:no_session_starts_on_air ;; src/shared.rs: if !s.active.is_active(id) { ==> if false {
 click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
 headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if self.window && self.lid == Lid::Open { ==> if self.lid == Lid::Open {

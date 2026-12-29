@@ -3056,7 +3056,6 @@ impl App {
         self.shared.set_lid_moving(true);
         // Covering cannot wait for the hand: others lose the picture as the lid comes down.
         if self.shared.lid() == Lid::Open && over != Lid::Open {
-            pull.lid = Lid::Peek;
             self.shared.set_lid(Lid::Peek);
             self.refresh();
         }
@@ -3069,10 +3068,7 @@ impl App {
             .as_ref()
             .map_or(1.0, |(w, _)| w.scale_factor() as f32);
         if pull.moved {
-            let (to, lid) = (pull.let_go(scale), self.shared.lid());
-            // Somebody locked the phone meanwhile: the hand may only cover then.
-            self.shared
-                .set_lid(if lid == pull.lid { to } else { to.min(lid) });
+            self.shared.let_go_lid(pull.let_go(scale), pull.covers);
         } else if pull.on_pill && self.eyelid.on_pill(self.cursor) {
             self.shared.set_lid(self.shared.lid().pressed());
         }
@@ -3360,6 +3356,7 @@ impl ApplicationHandler<UserEvent> for App {
                     {
                         self.eyelid.pull = Some(Pull::new(
                             self.shared.lid(),
+                            self.shared.covers(),
                             y,
                             self.eyelid.on_pill(self.cursor),
                         ));
@@ -4387,26 +4384,6 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_on_the_lid_does_not_undo_a_lock() {
-        for (locked, pixels, lid) in [
-            (false, 20.0, Lid::Open),
-            (true, 20.0, Lid::Shut),
-            (true, 500.0, Lid::Shut),
-        ] {
-            let mut app = with_picture(Lid::Open);
-            app.shared.start_covered();
-            app.shared.set_lid(Lid::Open);
-            let mut pull = Pull::new(Lid::Open, 100.0, true);
-            assert!(pull.follow(100.0 + pixels, 560.0, 1.0));
-            if locked {
-                app.shared.phone_locked();
-            }
-            app.let_go_lid(&pull);
-            assert_eq!(app.shared.lid(), lid, "locked: {locked}, {pixels} px");
-        }
-    }
-
-    #[test]
     fn a_click_on_the_pill_begins_and_ends_there() {
         for (from_pill, lid) in [(false, Lid::Peek), (true, Lid::Open)] {
             let mut app = with_picture(Lid::Peek);
@@ -4416,7 +4393,7 @@ mod tests {
             let beside = Some((pill.x - 20.0, pill.y + pill.h / 2.0));
             app.cursor = if from_pill { on } else { beside };
             let began = app.eyelid.on_pill(app.cursor);
-            let pull = Pull::new(Lid::Peek, pill.y, began);
+            let pull = Pull::new(Lid::Peek, 0, pill.y, began);
             app.cursor = on;
             app.let_go_lid(&pull);
             assert_eq!(app.shared.lid(), lid);
