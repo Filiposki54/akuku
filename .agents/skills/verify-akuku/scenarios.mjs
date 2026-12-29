@@ -500,9 +500,9 @@ await check('takeover', async () => {
     await snap(other, 'trust');
     await trustAndGoLive(other);
     const s = await main.until((x) => x.takeover, 8_000);
-    if (s.takeover) await snap(main, 'takeover');
-    // The person holds the first phone again; a page out of sight would stay covered.
+    // The person holds the first phone again; a page out of sight is not laid out and would stay covered.
     await main.tab.send('Page.bringToFront');
+    if (s.takeover) await snap(main, 'takeover');
     await main.click('#takeover');
     const back = await main.goLive(25_000, (x) => !x.takeover);
     const lost = await other.until((x) => x.takeover, 8_000);
