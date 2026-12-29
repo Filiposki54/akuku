@@ -411,6 +411,8 @@ await check('contract/lid-hand-keeps-lock', async () => {
     await main.tab.eval(`Object.defineProperty(document, 'hidden', {get: () => true, configurable: true}); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; true`);
     await main.finger([0.1], { down: false });
     const away = await asked();
+    // The computer covers the picture, and a hand uncovers it there.
+    await main.computerSays('paused:1');
     await main.computerSays('paused:0');
     // A computer that never spoke of "only you" is asked only for what it knows, and the page does not claim more.
     // Every try to raise the lid says what the page showed, also a second one before the answer.
