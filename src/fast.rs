@@ -130,7 +130,7 @@ struct Screen(Child);
 impl Screen {
     /// Prints `true` or `false` until nobody reads it any more.
     const ASK: &str =
-        "while on=$(dumpsys deviceidle get screen) && echo \"$on\"; do sleep 0.3; done";
+        "while echo \"$(dumpsys deviceidle get screen 2>&1 | head -n 1)\"; do sleep 0.3; done";
 
     /// `on` is what the phone said last, also before the camera restarted.
     fn watch(serial: &str, shared: &Arc<Shared>, on: &Arc<AtomicBool>) -> Option<Self> {
@@ -148,13 +148,19 @@ impl Screen {
     }
 
     /// Only a screen that goes off shuts the lid. Somebody may open it again and leave the phone
-    /// dark. A phone that answers anything else cannot tell, and is not asked again.
+    /// dark. Another answer tells nothing.
     fn read(answers: impl BufRead, shared: &Shared, on: &AtomicBool) {
-        for line in answers.lines() {
-            let now = match line.as_deref().map(str::trim) {
-                Ok("true") => true,
-                Ok("false") => false,
-                _ => return,
+        let mut told = false;
+        for line in answers.lines().map_while(Result::ok) {
+            let now = match line.trim() {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    if !std::mem::replace(&mut told, true) {
+                        eprintln!("USB: the phone does not say whether its screen is on");
+                    }
+                    continue;
+                }
             };
             if on.swap(now, Ordering::Relaxed) && !now {
                 shared.phone_locked();
@@ -634,7 +640,9 @@ mod tests {
         assert_eq!(lid("true\nfalse\nfalse\n"), Lid::Shut, "locked");
         assert_eq!(lid("false\nfalse\n"), Lid::Open, "opened in the dark");
         assert_eq!(lid("true\nfalse\ntrue\n"), Lid::Shut, "a short lock");
-        assert_eq!(lid("Can't find service: deviceidle\nfalse\n"), Lid::Open);
+        let silent = "Can't find service: deviceidle\n\n";
+        assert_eq!(lid(silent), Lid::Open, "no answer is no lock");
+        assert_eq!(lid(&format!("{silent}false\n")), Lid::Shut, "a late one is");
     }
 
     #[test]

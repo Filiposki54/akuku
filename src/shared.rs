@@ -46,7 +46,7 @@ pub enum NoCamera {
 
 /// Where the eyelid is. Only `Open` lets others see the picture: in the other two the virtual camera
 /// gets the cover.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Lid {
     /// "A…": nobody sees the picture, not even this window. The phone calls it paused.
     Shut,
@@ -337,6 +337,14 @@ struct State {
 }
 
 impl State {
+    fn move_lid(&mut self, lid: Lid) {
+        self.lid = lid;
+        if lid == Lid::Open {
+            // Somebody uncovered the picture after the phone came back.
+            self.away.back = None;
+        }
+    }
+
     /// A lost phone must not come back on air by itself, so an open lid shuts. Without the window
     /// only the phone could open it again, so there it stays as the phone left it.
     fn lose_picture(&mut self) {
@@ -944,8 +952,14 @@ impl Shared {
 
     /// The phone's Pause and Resume, which shut and open the lid. Nothing restarts: the phone goes on
     /// sending and the computer goes on decoding.
-    pub fn set_paused(&self, on: bool) {
-        self.set_lid(if on { Lid::Shut } else { Lid::Open });
+    /// Pause or Resume on the phone. Only the page that is still connected may ask, so the last word
+    /// of the one before does not uncover the next.
+    pub fn set_paused(&self, id: u64, on: bool) {
+        let mut s = self.state.lock().unwrap();
+        if !s.active.is_active(id) {
+            return;
+        }
+        s.move_lid(if on { Lid::Shut } else { Lid::Open });
     }
 
     /// Whether the lid gives others the cover instead of the picture.
@@ -958,12 +972,7 @@ impl Shared {
     }
 
     pub fn set_lid(&self, lid: Lid) {
-        let mut s = self.state.lock().unwrap();
-        s.lid = lid;
-        if lid == Lid::Open {
-            // Somebody uncovered the picture after the phone came back.
-            s.away.back = None;
-        }
+        self.state.lock().unwrap().move_lid(lid);
     }
 
     /// With the window, the person decides in it when others see the first picture.
@@ -1117,11 +1126,12 @@ mod tests {
             shared.paused(),
             "the phone must hear that others see the cover"
         );
-        shared.set_paused(false);
+        shared.set_paused(first, false);
         assert_eq!(shared.lid(), Lid::Open, "Resume on the phone is a choice");
 
         // The phone comes back before its old session is dropped.
         let second = shared.connect(Link::Wifi);
+        shared.set_paused(first, false);
         assert_eq!(shared.lid(), Lid::Shut);
         shared.set_lid(Lid::Open);
         shared.disconnect(first);
@@ -1251,7 +1261,7 @@ mod tests {
         shared.disconnect(first);
         assert!(!shared.paused(), "nobody at the computer could open it");
         let second = shared.connect(Link::Wifi);
-        shared.set_paused(true);
+        shared.set_paused(second, true);
         shared.disconnect(second);
         shared.connect(Link::Wifi);
         assert!(shared.paused(), "a paused phone does not come back on air");

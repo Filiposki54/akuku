@@ -559,7 +559,7 @@ impl Session {
         } else if let Some(on) = text.strip_prefix("mic:") {
             shared.set_mic(on == "1");
         } else if let Some(on) = text.strip_prefix("pause:") {
-            shared.set_paused(on == "1");
+            shared.set_paused(self.id, on == "1");
         } else if let Some(on) = text.strip_prefix("away:") {
             shared.set_away(self.id, on == "1");
         } else if text == "restart" {

@@ -1094,6 +1094,8 @@ pub(super) struct Now<'a> {
 
 /// The hand on the lid.
 pub(super) struct Pull {
+    /// Where the hand left the lid last. Meanwhile a lost phone may have shut it.
+    pub(super) lid: Lid,
     from: f32,
     y: f32,
     at: f32,
@@ -1110,6 +1112,7 @@ impl Pull {
 
     pub(super) fn new(lid: Lid, y: f32, on_pill: bool) -> Pull {
         Pull {
+            lid,
             from: lid.pull(),
             y,
             at: lid.pull(),

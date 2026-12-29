@@ -266,7 +266,7 @@ usb-burst-is-recovery ;; cargo:a_lost_picture_is_told_then_restarted_then_given_
 locked-usb-phone-on-air ;; cargo:a_phone_whose_screen_goes_off_shuts_the_lid ;; src/fast.rs: if on.swap(now, Ordering::Relaxed) && !now { ==> if on.swap(now, Ordering::Relaxed) && now {
 dark-phone-never-opens ;; cargo:a_phone_whose_screen_goes_off_shuts_the_lid ;; src/fast.rs: if on.swap(now, Ordering::Relaxed) && !now { ==> if !now {
 usb-recovery-uncovers ;; cargo:a_usb_camera_that_returns_by_itself_stays_covered ;; src/output.rs: if stalls && (self.stall.lasts(now) || shared.is_away()) { ==> if false {
-blur-leaves-sharp-under-lid ;; cargo:under_a_shut_lid_only_the_blur_asks_for_one_more_picture ;; src/output.rs: && (self.blurred || !self.background.on()) ==> ;
+blur-leaves-sharp-under-lid ;; cargo:under_a_shut_lid_only_the_blur_asks_for_one_more_picture ;; src/output.rs: && (self.blurred || !self.background.on()) ==> && true
 blur-works-for-nobody ;; cargo:under_a_shut_lid_only_the_blur_asks_for_one_more_picture ;; src/output.rs: && (self.blurred || !self.background.on()) ==> && !self.background.on()
 picture-time-lost ;; cargo:decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: packet.set_pts(taken); ==> let _ = taken;
 yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: scaler.run(source, Pixel::YUYV422, ==> scaler.run(source, Pixel::UYVY422,
@@ -307,6 +307,8 @@ old-picture-ends-change ;; cargo:a_quick_change_of_camera_does_not_excuse_a_late
 next-phone-on-air ;; cargo:a_page_that_comes_during_the_usb_camera_starts_covered_after_it ;; src/shared.rs: self.page_changed = true; ==> ;
 live-before-picture ;; cargo:only_a_new_picture_takes_the_place_of_the_cover ;; src/output.rs: && last.is_some() && !fresh; ==> && false;
 stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let stalled = shared.stalled(); ==> let stalled = false;
+hand-undoes-lock ;; cargo:a_hand_on_the_lid_does_not_undo_a_lock ;; src/window.rs: if lid == pull.lid { to } else { to.min(lid) } ==> to
+old-page-uncovers ;; cargo:no_session_starts_on_air ;; src/shared.rs: if !s.active.is_active(id) { ==> if false {
 click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
 headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if self.window && self.lid == Lid::Open { ==> if self.lid == Lid::Open {
 frozen-picture-stays ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const FROZEN: Duration = Duration::from_millis(480); ==> const FROZEN: Duration = Duration::from_millis(2000);
