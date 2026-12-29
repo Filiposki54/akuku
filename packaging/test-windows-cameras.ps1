@@ -156,6 +156,7 @@ $deadline = [DateTime]::UtcNow.AddSeconds(30)
 while (-not (Test-Path "$work\sending") -and $phone.State -in 'NotStarted', 'Running' -and [DateTime]::UtcNow -lt $deadline) {
   [Threading.Thread]::Sleep(100) # sleep-ok: polls until Akuku has decoded pictures of the phone
 }
+if (-not (Test-Path "$work\sending")) { $fail.Add('Akuku never said that it gets pictures from the phone') }
 $covered = Grab 'phone-before-resume'
 "frame while the phone sends and nobody opened the lid: mean luma $covered"
 if (-not (& $cover $covered)) { $fail.Add("the camera shows a phone that nobody uncovered (mean luma $covered)") }

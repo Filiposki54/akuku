@@ -528,7 +528,6 @@ class Lid {
     // Somebody else covered the picture, or it was lost, while the hand held the lid: the hand may not undo that.
     if (pull && (stalled || at < Math.min(pull.from, pull.asked ?? Lid.OPEN))) pull.lost = true;
     if (Lid.wish === at) Lid.wish = null;
-    if (told && at !== Lid.PEEK) Away.asked = false;
     Lid.words();
   }
 
@@ -1347,6 +1346,8 @@ class Away {
   // This page asked for the cover itself and has not seen it yet, so the next Resume knows of it.
   static asked = false;
   static ask() { sendText('pause:1'); Away.asked = true; }
+  // The computer spoke of its lid, not only of a picture that stands still.
+  static answered() { if (told && Lid.state() === Lid.SHUT) Away.asked = false; }
 
   static left() {
     if (fast === 'on') return;
@@ -1361,7 +1362,6 @@ class Away {
   // The first word of a new connection about its camera comes before any picture.
   static connected() {
     if ((Away.cover || document.hidden) && fast === 'off') Away.ask();
-    if (fast === 'on') Away.cover = false;
   }
 }
 
@@ -1749,9 +1749,10 @@ function connect() {
       peekKnown = true;
       peek = data === 'peek:1';
       Lid.told();
+      Away.answered();
       return Lid.move();
     }
-    if (data.startsWith('paused:')) return onPaused(data === 'paused:1');
+    if (data.startsWith('paused:')) { onPaused(data === 'paused:1'); return Away.answered(); }
     // Others see the cover because the picture stands still, whatever Pause says.
     if (data.startsWith('stalled:')) return onPaused(paused, data === 'stalled:1');
     if (data.startsWith('size:')) return onSize(data.slice(5));

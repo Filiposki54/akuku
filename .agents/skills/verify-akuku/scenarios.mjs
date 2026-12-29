@@ -452,17 +452,23 @@ await check('contract/lock-covers-any-computer', async () => {
       paused = false; told = true; fast = 'on'; see(false); const usb = asks();
       // The USB camera was still starting at the lock, and fails when the page is back.
       Away.cover = false; fast = 'starting'; see(false); see(true); fast = 'unknown'; asks();
-      const failed = again(); Away.cover = false; fast = 'off';
+      const failed = again();
+      // The same, but it says "on" for a moment before it fails.
+      Away.cover = false; fast = 'starting'; see(false); see(true); asks();
+      ws.onmessage({data: 'fast:on'}); ws.onmessage({data: 'fast:err:gone'});
+      const flicker = asks(); Away.cover = false; fast = 'off';
       // A new Akuku starts at "only you", and the cover that this page asked for comes a moment later.
-      Away.cover = true; again(); peekKnown = true; peek = true; onPaused(true);
+      // A stall that is said in between is no answer to that.
+      paused = peek = false; Away.cover = true; again();
+      for (const data of ['stalled:1', 'peek:1', 'paused:1']) ws.onmessage({data});
       Lid.ask(Lid.OPEN); Lid.ask(Lid.OPEN); const own = asks();
       Away.cover = false; Away.asked = true; ws.onopen(); const kept = Away.asked;
-      return [locked, after, raced, later, usb, own, String(kept), failed];
+      return [locked, after, raced, later, usb, own, String(kept), failed, flicker];
     } finally { delete document.hidden; ws.send = send; }
   })()`);
   await main.tab.eval('ws.close()');
   await main.goLive(20_000);
-  return [asked.join('|') === 'pause:1|pause:1|pause:1|||pause:0,pause:0:peek|false|pause:1', `locked: "${asked[0]}", next connection: "${asked[1]}", locked right after Resume: "${asked[2]}", connection after a hand uncovered: "${asked[3]}", USB camera: "${asked[4]}", Resume right after the page asked for the cover, twice: "${asked[5]}", remembered on the next connection: ${asked[6]}, USB camera failed after a lock: "${asked[7]}"`];
+  return [asked.join('|') === 'pause:1|pause:1|pause:1|||pause:0,pause:0:peek|false|pause:1|pause:1', `locked: "${asked[0]}", next connection: "${asked[1]}", locked right after Resume: "${asked[2]}", connection after a hand uncovered: "${asked[3]}", USB camera: "${asked[4]}", Resume right after the page asked for the cover, twice: "${asked[5]}", remembered on the next connection: ${asked[6]}, USB camera failed after a lock: "${asked[7]}", after a moment: "${asked[8]}"`];
 });
 
 // --- A locked phone, or another app over the page: the page says so at once, because its camera may

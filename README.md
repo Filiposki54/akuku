@@ -54,6 +54,8 @@ only when you uncover the picture. **Space** covers you at once, and from a shut
 to show you. The phone shows the same lid:
 pull the picture down to cover yourself and up to show yourself, or tap Pause and Resume.
 The lid does not mute the microphone.
+With `--no-window` nothing starts covered, a lost connection comes back as you left it, and a lock does not
+cover the 60 fps camera over USB. There a lock covers only the phone browser's camera.
 
 **Blur** beside the picture hides what is behind you, for others and in the preview. Everything happens on
 your computer. When Akuku is not sure where you are, it blurs the whole picture. The blur takes most of one

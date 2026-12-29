@@ -1079,6 +1079,11 @@ mod tests {
         assert!(at("stalled:1").unwrap() < at("paused:0").unwrap());
         shared.set_stalled(false);
         assert_eq!(sess.updates(), ["stalled:0"]);
+        shared.set_stalled(true);
+        sess.updates();
+        shared.set_lid(Lid::Shut);
+        shared.set_stalled(false);
+        assert_eq!(sess.updates(), ["paused:1", "stalled:0"]);
     }
 
     #[test]
