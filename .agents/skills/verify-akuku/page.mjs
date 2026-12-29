@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Every script here gets the run directory as its second argument.
-const windowed = !readFileSync(`${process.argv[3]}/args`, 'utf8').includes('--no-window');
+export const windowed = !readFileSync(`${process.argv[3]}/args`, 'utf8').includes('--no-window');
 
 const STATE = `(() => {
   const q = (s) => document.querySelector(s);

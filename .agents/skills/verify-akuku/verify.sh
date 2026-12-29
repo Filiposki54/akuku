@@ -296,6 +296,16 @@ click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;;
 headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if self.window && self.lid == Lid::Open { ==> if self.lid == Lid::Open {
 frozen-picture-stays ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const FROZEN: Duration = Duration::from_millis(480); ==> const FROZEN: Duration = Duration::from_millis(2000);
 cover-blinks ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const SETTLE: Duration = Duration::from_millis(600); ==> const SETTLE: Duration = Duration::ZERO;
+phone-lock-unsaid ;; locked ;; sendText('away:' + (document.hidden ? 1 : 0)); ==> void 0;
+connects-locked ;; locked ;; if (document.hidden) sendText('away:1'); ==> void 0;
+away-ignored ;; cargo:a_phone_page_out_of_sight_is_heard ;; src/server.rs: shared.set_away(self.id, on == "1"); ==> let _ = on;
+hidden-page-on-air ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: if on && s.fast != Fast::On { ==> if false {
+hidden-page-takes-over ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: && (std::mem::take(&mut s.page_changed) || s.away.hidden()) ==> && std::mem::take(&mut s.page_changed)
+short-lock-on-air ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/output.rs: (self.stall.lasts(now) || shared.is_away()) ==> self.stall.lasts(now)
+unlocked-too-soon ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: const TAIL: Duration = Duration::from_secs(3); ==> const TAIL: Duration = Duration::ZERO;
+change-excuses-lock ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: && left.is_none_or(|left| t > left) ==> && (left.is_none() || true)
+stray-picture-uncovers ;; cargo:pictures_that_slip_through_a_long_break_do_not_end_it ;; src/output.rs: const STEADY: Duration = Duration::from_millis(300); ==> const STEADY: Duration = Duration::ZERO;
+long-break-on-air ;; cargo:a_long_break_shuts_the_lid_even_if_nobody_said_why ;; src/output.rs: (self.stall.lasts(now) || shared.is_away()) ==> shared.is_away()
 shut-lid-shows-picture ;; cargo:only_a_raised_lid_shows_the_picture ;; src/window/eyelid.rs: iris: if pull > 0.06 { 1.0 } else { 0.0 }, ==> iris: 1.0,
 space-skips-peek ;; cargo:space_peeks_first_and_covers_at_once ;; src/window/eyelid.rs: lid => lid.step(true), ==> _ => Lid::Open,
 loss-not-said ;; cargo:a_lost_picture_says_so_before_the_code_comes_back ;; src/window.rs: self.lost = Some(Instant::now()); ==> self.lost = None;

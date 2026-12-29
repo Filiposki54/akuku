@@ -49,8 +49,9 @@ The window is an eye under a lid. Pull the lid, click the black pill, or press *
 - **A ku…** Only you see the picture, whole, the way others would get it.
 - **A kuku!** Others see you.
 
-Akuku starts covered, and so does every new connection. **Space** covers you at once, and from a
-shut lid it takes two presses to show you. Pause and Resume on the phone shut and open the lid too.
+Akuku starts covered, and so does every new connection. After you lock the phone, others see you again
+only when you uncover the picture. **Space** covers you at once, and from a shut lid it takes two presses
+to show you. Pause and Resume on the phone shut and open the lid too.
 The lid does not mute the microphone.
 
 ## Desktop preview

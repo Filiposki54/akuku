@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { openTab, phoneTab } from './cdp.mjs';
-import { Page } from './page.mjs';
+import { Page, windowed } from './page.mjs';
 
 const [port, run, verify, bin, root] = process.argv.slice(2);
 const web = process.env.AKUKU_VERIFY_WEB;
@@ -312,6 +312,41 @@ await check('pause', async () => {
   return [covered.paused && onPressed && covered.covered && off.live && !offPressed,
     `paused: ${covered.paused}, button "${onLabel}", pill "${onPill}", status "${covered.status}", still decoding ${covered.fps} fps; `
     + `resumed: ${off.live}, button "${back}"`];
+});
+
+// --- A locked phone, or another app over the page: the page says so at once, because its camera may
+// stop only for a moment. With the window the picture then stays covered until somebody uncovers it.
+await check('locked', async () => {
+  await main.goLive(8_000);
+  await main.tab.eval(`(() => { const send = sendText; window.__texts = [];
+    sendText = (text) => { window.__texts.push(text); return send(text); };
+    window.__see = (seen) => {
+      for (const [key, value] of [['hidden', !seen], ['visibilityState', seen ? 'visible' : 'hidden']]) {
+        Object.defineProperty(document, key, { get: () => value, configurable: true });
+      }
+      document.dispatchEvent(new Event('visibilitychange'));
+    }; return true; })()`);
+  const said = () => main.tab.eval(`window.__texts.filter((t) => t.startsWith('away:')).join()`);
+  const says = async (want, ms) => {
+    for (const end = Date.now() + ms; await said() !== want && Date.now() < end;) await sleep(100);
+    return said();
+  };
+  try {
+    await main.tab.eval('window.__see(false)');
+    const locked = await says('away:1', 2_000);
+    const covered = !windowed || (await main.until((x) => x.covered, 4_000)).covered;
+    // A connection that begins while the phone is locked.
+    await main.tab.eval('ws.close()');
+    const again = await says('away:1,away:1', 15_000);
+    await main.tab.eval('window.__see(true)');
+    const unlocked = await says('away:1,away:1,away:0', 2_000);
+    const back = await main.goLive(15_000);
+    return [locked === 'away:1' && covered && again === 'away:1,away:1' && unlocked === 'away:1,away:1,away:0' && back.live,
+      `locked: "${locked}"${windowed ? `, others see the cover: ${covered}` : ''}, connected while locked: "${again}", `
+      + `unlocked: "${unlocked}", live again: ${back.live}`];
+  } finally {
+    await main.tab.eval('delete document.hidden; delete document.visibilityState; true');
+  }
 });
 
 // --- a second phone takes over, and the first one takes it back

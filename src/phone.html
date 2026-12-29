@@ -1364,6 +1364,7 @@ function connect() {
     opened = true; needKey = true; sock.heard = performance.now();
     told = false; liveText = '';
     if (stream) showLive(en('live'));
+    if (document.hidden) sendText('away:1');
     updateControls();
     sendInfo();
     sendText('mic:' + (micWanted ? 1 : 0));
@@ -1645,7 +1646,9 @@ $('#mic').onclick = () => {
 $('#dimBtn').onclick = () => { $('#dim').hidden = false; };
 $('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1'));
 $('#dim').onclick = () => { $('#dim').hidden = true; };
+// A locked phone or another app: the computer must not show the picture to others by itself again.
 document.addEventListener('visibilitychange', () => {
+  sendText('away:' + (document.hidden ? 1 : 0));
   if (document.visibilityState === 'visible' && token) {
     keepAwake();
     if (!ws && !awaitingTrust && !DirectSocket.broken && $('#takeover').hidden) connect();

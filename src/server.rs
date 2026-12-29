@@ -560,6 +560,8 @@ impl Session {
             shared.set_mic(on == "1");
         } else if let Some(on) = text.strip_prefix("pause:") {
             shared.set_paused(on == "1");
+        } else if let Some(on) = text.strip_prefix("away:") {
+            shared.set_away(self.id, on == "1");
         } else if text == "restart" {
             // The phone changes its own camera, because the person chose another lens or frame rate.
             shared.change_camera();
@@ -1044,6 +1046,19 @@ mod tests {
         assert_eq!(sess.updates(), ["stalled:1"]);
         shared.set_stalled(false);
         assert_eq!(sess.updates(), ["stalled:0"]);
+    }
+
+    #[test]
+    fn a_phone_page_out_of_sight_is_heard() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let sess = Session::new(shared.clone(), Link::Wifi, 0);
+        assert!(!shared.is_away());
+        sess.text("away:1");
+        assert!(shared.is_away());
+        sess.text("away:0");
+        assert!(shared.is_away(), "its camera needs a moment");
+        shared.connect(Link::Wifi);
+        assert!(!shared.is_away(), "a new page looks");
     }
 
     async fn raw_request(addr: SocketAddr, req: &str) -> String {
