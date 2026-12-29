@@ -1083,6 +1083,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                     // Nobody sees the picture, so it is not even scaled.
                     last_frame = Some(Instant::now());
                     fps_count += 1;
+                    shared.set_picture_at(Instant::now());
                     false
                 } else {
                     let yuyv = out.sink.yuyv_mut().filter(|_| !out.veiled);
@@ -1116,6 +1117,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         if changed {
             last_frame = Some(Instant::now());
             fps_count += 1;
+            shared.set_picture_at(Instant::now());
             if let (Some(notify), Some(frame)) = (&notify, &out.frame) {
                 shared.set_frame(Some(Arc::new(Frame {
                     width: out.width,
@@ -1651,6 +1653,38 @@ mod tests {
             decoder.decode(&blank(4200, 4200), None).is_err(),
             "frame over MAX_FRAME_DIM squared refused before allocation"
         );
+    }
+
+    // The picture is a grey 16x16 one from x264, because not every FFmpeg can encode H.264.
+    #[test]
+    fn usb_picture_returns_after_a_stall() {
+        const CONFIG: &[u8] = b"\0\0\0\x01\x67\x42\xc0\x0a\xda\x7b\x01\x10\x00\x00\x03\x00\x10\x00\x00\x07\x80\xf1\x22\x6a\0\0\0\x01\x68\xce\x0f\xc8";
+        const KEY: &[u8] = b"\0\0\0\x01\x65\x88\x84\x3a\x26\x28\x0e";
+        const NEXT: &[u8] = b"\0\0\0\x01\x41\x9a\x20\x6a\x50";
+        for (version, config, key) in [("3.3.4", 1 << 63, 1 << 62), ("5.0.1", 1 << 62, 1 << 61)] {
+            let shared = Arc::new(Shared::new("tok".into(), None));
+            let mut video = crate::fast::Video::new(version);
+            let mut send = |head: u64, data: &[u8]| {
+                if let Some(packet) = video.packet(head, data.to_vec()) {
+                    shared.push(packet);
+                }
+            };
+            // Nobody takes the packets, so the queue overflows and the stream's start is lost.
+            send(config, CONFIG);
+            send(key, KEY);
+            for at in 1..60 {
+                send(at, NEXT);
+            }
+            send(60 | key, KEY);
+            let slot = Arc::new(Slot::default());
+            {
+                let (shared, slot) = (shared.clone(), slot.clone());
+                thread::spawn(move || decode_loop(shared, slot));
+            }
+            let picture = slot.take(Duration::from_secs(5));
+            let picture = picture.unwrap_or_else(|| panic!("scrcpy {version}: no picture"));
+            assert_eq!(picture.frame.pts(), Some(60), "scrcpy {version}");
+        }
     }
 
     #[test]

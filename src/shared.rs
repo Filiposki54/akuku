@@ -305,6 +305,7 @@ struct State {
     fast_wanted: bool,
     fast: Fast,
     fps: u32,
+    picture_at: Option<Instant>,
     mic: bool,
     lid: Lid,
     /// Akuku runs with its window, so a lost picture comes back covered.
@@ -382,6 +383,7 @@ impl Default for State {
             fast_wanted: false,
             fast: Fast::Off,
             fps: 0,
+            picture_at: None,
             mic: false,
             lid: Lid::Open,
             window: false,
@@ -767,6 +769,15 @@ impl Shared {
 
     pub fn fps(&self) -> u32 {
         self.state.lock().unwrap().fps
+    }
+
+    /// When the last picture went out to the window and the virtual camera.
+    pub fn set_picture_at(&self, at: Instant) {
+        self.state.lock().unwrap().picture_at = Some(at);
+    }
+
+    pub fn picture_at(&self) -> Option<Instant> {
+        self.state.lock().unwrap().picture_at
     }
 
     pub fn set_mic(&self, on: bool) {
