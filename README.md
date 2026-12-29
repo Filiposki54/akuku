@@ -54,6 +54,10 @@ only when you uncover the picture. **Space** covers you at once, and from a shut
 to show you. Pause and Resume on the phone shut and open the lid too.
 The lid does not mute the microphone.
 
+**Blur** beside the picture hides what is behind you, for others and in the preview. Everything happens on
+your computer. When Akuku is not sure where you are, it blurs the whole picture. The blur takes most of one
+processor core at 1080p and 60 fps.
+
 ## Desktop preview
 
 While streaming in a wide window, click the sliders button at the top or press **D**. **Stream** lets you

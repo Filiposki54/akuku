@@ -10,6 +10,12 @@ a fix-only release bumps PATCH.
   "Others see the cover" whenever they do.
 - When the phone's picture freezes, others see the cover after about half a second instead of a frozen
   picture for two seconds.
+- After the phone was locked, others see you only when you uncover the picture, also in the 60 fps mode over
+  USB if the phone tells when its screen goes off.
+- Background blur: the computer blurs everything behind you, for others and in the preview. Turn it on beside
+  the picture, in the camera panel or in the tray menu.
+- The picture over USB comes back after a stall. If it does not, the camera restarts once, and then the phone
+  says that the picture is gone.
 - Windows 10 works again: AkukuSetup.exe installs there and adds the DirectShow camera that browsers and
   call apps read. The Camera app and other Store apps still need Windows 11.
 
