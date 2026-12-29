@@ -86,8 +86,9 @@ export class Page {
 
   // Live after a break in the picture, which with the window may have covered it.
   async resume(ms, want = () => true) {
-    const s = await this.until((x) => (x.live || x.covered) && want(x), ms);
-    if (!s.covered) return s;
+    // A break of the network covers it too, but that ends by itself, and Pause would cover it for good.
+    const s = await this.until((x) => (x.live || x.paused) && want(x), ms);
+    if (!s.paused) return s;
     await this.click('#pause');
     return { ...await this.until((x) => x.live && want(x), 8_000), covered: true };
   }

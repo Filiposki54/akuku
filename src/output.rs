@@ -1759,8 +1759,8 @@ mod tests {
         };
         let change = |shared: &Shared, _| shared.change_camera();
         let nothing = |_: &Shared, _| {};
-        let short = Stall::AWAY + Duration::from_millis(10);
-        let hiccup = Stall::FROZEN - Duration::from_millis(100);
+        let short = Duration::from_millis(250);
+        let hiccup = Duration::from_millis(380);
         for fast in [Fast::Off, Fast::On] {
             assert!(stays_open(fast.clone(), hiccup, nothing, nothing));
             assert!(stays_open(fast.clone(), hiccup, change, nothing));

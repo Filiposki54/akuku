@@ -90,7 +90,12 @@ await check('install-demo', async () => {
     })()`);
     await site.shot(run + '/shots/install.png');
     return [!problem, problem || 'switch installers and return from preview to setup'];
-  } finally { await site.close(); }
+  } finally {
+    await site.close();
+    // The other tab was over the phone page, which with the window covers the picture for good.
+    if (windowed) await main.until((x) => x.paused, 2_000);
+    await main.resume(8_000);
+  }
 });
 
 // --- translation: a Polish phone must not rewrite the page (the brand turned into "Koko", the lens into "Strona główna")
@@ -341,7 +346,7 @@ await check('locked', async () => {
     const lifted = lid && (await main.until((x) => !x.covered, 2_000));
     const back = await main.goLive(15_000);
     // A connection that begins while the phone is locked.
-    await main.tab.eval('window.__texts = []; window.__see(false); ws.close()');
+    await main.tab.eval('window.__see(false); window.__texts = []; ws.close()');
     const again = await says('away:1', 15_000);
     await main.tab.eval('window.__see(true)');
     const live = await main.goLive(15_000);
@@ -363,6 +368,8 @@ await check('takeover', async () => {
     await trustAndGoLive(other);
     const s = await main.until((x) => x.takeover, 8_000);
     if (s.takeover) await snap(main, 'takeover');
+    // The person holds the first phone again; a page out of sight would stay covered.
+    await main.tab.send('Page.bringToFront');
     await main.click('#takeover');
     const back = await main.goLive(25_000, (x) => !x.takeover);
     const lost = await other.until((x) => x.takeover, 8_000);
