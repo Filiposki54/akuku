@@ -139,16 +139,17 @@ scenarios() {
     node "$HERE/scenarios.mjs" $CDP "$RUN" "$0" "$BIN" "$ROOT"
 }
 
-# Auto-framing: Akuku restarts with the switch on and the name tag "Test" on, and a fresh browser
+# Auto-framing and background blur: Akuku restarts with both on and the name tag "Test" on, and a fresh browser
 # streams a face that walks from the left to the right of the picture and then leaves
 # (face-video.mjs). framing.mjs follows Akuku's log; AKUKU_TAG_TIMING=pos logs where the tag is drawn.
 framing() {
-  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY && ! auto-framing-name-tag =~ $AKUKU_VERIFY_ONLY ]] && return 0
+  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY && ! auto-framing-name-tag =~ $AKUKU_VERIFY_ONLY && ! background-blur =~ $AKUKU_VERIFY_ONLY ]] && return 0
   doctor >/dev/null || exit 1
   node "$HERE/face-video.mjs" "$HERE/face.pgm" "$RUN/face.y4m" || fail "[auto-framing] could not write the face video"
   reap chrome; rm -rf "$RUN/chrome"
   stop >/dev/null || exit 1
   printf 'on\n' > "$RUN/state/akuku/framing"
+  printf 'on\n' > "$RUN/state/akuku/blur"
   printf 'on\nTest\n' > "$RUN/state/akuku/name-tag"
   local from; from=$(wc -l < "$RUN/akuku.log")
   AKUKU_TAG_TIMING=pos start >/dev/null || exit 1
@@ -262,6 +263,11 @@ usb-config-forgotten ;; cargo:usb_picture_returns_after_a_stall ;; src/fast.rs: 
 usb-stall-called-live ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: if gone >= Self::STALE { ==> if gone >= Self::LOST * 2 {
 usb-restarts-forever ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: std::mem::replace(&mut self.restarted, true) ==> std::mem::replace(&mut self.restarted, false)
 usb-burst-is-recovery ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: at - self.started >= Self::LOST ==> at > self.started
+locked-usb-phone-on-air ;; cargo:a_phone_whose_screen_goes_off_shuts_the_lid ;; src/fast.rs: if on.swap(now, Ordering::Relaxed) && !now { ==> if on.swap(now, Ordering::Relaxed) && now {
+dark-phone-never-opens ;; cargo:a_phone_whose_screen_goes_off_shuts_the_lid ;; src/fast.rs: if on.swap(now, Ordering::Relaxed) && !now { ==> if !now {
+usb-recovery-uncovers ;; cargo:a_usb_camera_that_returns_by_itself_stays_covered ;; src/output.rs: if stalls && (self.stall.lasts(now) || shared.is_away()) { ==> if false {
+blur-leaves-sharp-under-lid ;; cargo:under_a_shut_lid_only_the_blur_asks_for_one_more_picture ;; src/output.rs: && (self.blurred || !self.background.on()) ==> ;
+blur-works-for-nobody ;; cargo:under_a_shut_lid_only_the_blur_asks_for_one_more_picture ;; src/output.rs: && (self.blurred || !self.background.on()) ==> && !self.background.on()
 picture-time-lost ;; cargo:decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: packet.set_pts(taken); ==> let _ = taken;
 yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: scaler.run(source, Pixel::YUYV422, ==> scaler.run(source, Pixel::UYVY422,
 orient-turn-broken ;; cargo:orientation_maps_every_pixel_of_planar_frames ;; src/output.rs: 1 => (dy, dw - 1 - dx), ==> 1 => (dy, dx),
@@ -342,6 +348,20 @@ framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; 
 framing-skips-edge ;; cargo:framing_keeps_the_smaller_face_at_the_edge ;; src/framing.rs: self.detect(input, true)? ==> self.detect(input, false)?
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
 framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: out.name_tag(&shared, &decoded, view); ==> if view.is_none() { out.name_tag(&shared, &decoded, view); }
+blur-never-finds-anybody ;; background-blur ;; bin:src/background.rs: .filter(|job| job.key == key && ==> .filter(|job| job.key != key &&
+blur-takes-the-person ;; cargo:blur_keeps_the_person_sharp_and_hides_the_rest ;; src/background.rs: let Some(mask) = mask else { ==> let Some(mask) = mask.filter(|_| false) else {
+blur-too-weak ;; cargo:blur_keeps_the_person_sharp_and_hides_the_rest ;; src/background.rs: const BLUR: usize = 4; ==> const BLUR: usize = 0;
+blur-old-stream-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|job| job.key == key && ==> .filter(|job| job.key.1 == key.1 &&
+blur-old-lens-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: other as f32 <= 0.45 * count ==> { let _ = (other, count); true }
+blur-stale-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: now.saturating_duration_since(job.taken) < STALE) ==> true)
+blur-any-exposure ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: shift.clamp(-EXPOSURE, EXPOSURE); ==> shift.clamp(-EXPOSURE - 1.0, EXPOSURE + 1.0);
+blur-lingers-after-leaving ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: if !self.fill(&mut job.mask, w as usize, h as usize) { ==> if !self.fill(&mut job.mask, w as usize, h as usize) && false {
+blur-failed-model-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|_| !masker.failed()) ==> .filter(|_| true)
+blur-mask-from-before-a-gap ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: let steady = gap < 0.2; ==> let steady = true;
+blur-shows-what-was-uncovered ;; cargo:blur_hides_what_the_person_uncovers_before_the_next_mask ;; src/background.rs: *out *= ((CHANGED.1 - least) ==> *out *= 1.0f32.max((CHANGED.1 - least)
+blur-not-in-the-outputs ;; cargo:blur_reaches_the_window_and_the_virtual_camera ;; src/output.rs: source = background.apply(source, shot)?; ==> background.apply(source, shot)?;
+blur-blames-the-network ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let busy = self.pace.work * (shown + lost) as f32 > 0.5; ==> let busy = true;
+blur-silent-when-slow ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let slow = (busy && lost * 10 > shown + lost) || few; ==> let slow = { let _ = (busy, few); false };
 adb-never-looked-for-again ;; cargo:looks_for_adb_again_while_an_android_phone_is_plugged_in ;; src/adb.rs: if (!self.looked || phone) && runs() { ==> if !self.looked && runs() {
 installer-no-adb ;; sh:usb-pacman usb-apt usb-dnf usb-zypper usb-old-scrcpy ;; site/install.sh: has adb || set -- adb ==> :
 installer-reinstall ;; sh:usb-pacman usb-keep-adb ;; site/install.sh: --needed --noconfirm "$1" ==> --noconfirm "$1"

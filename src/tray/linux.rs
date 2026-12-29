@@ -21,6 +21,7 @@ struct Item {
     sender: Sender,
     live: bool,
     framing: bool,
+    blur: bool,
     lang: LangChoice,
     update_label: String,
     update_enabled: bool,
@@ -162,6 +163,15 @@ impl ksni::Tray for Item {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: text.ctl_blur.into(),
+                checked: self.blur,
+                activate: Box::new(|item: &mut Self, _| {
+                    item.sender.send(Command::Blur(!item.blur))
+                }),
+                ..Default::default()
+            }
+            .into(),
             self.language_menu(),
             MenuItem::Separator,
             StandardItem {
@@ -203,6 +213,7 @@ struct Inner {
     handle: Option<Handle<Item>>,
     live: bool,
     framing: bool,
+    blur: bool,
     lang: LangChoice,
     update_label: String,
     update_enabled: bool,
@@ -221,17 +232,19 @@ impl Tray {
             handle: None,
             live: false,
             framing: false,
+            blur: false,
             lang,
             update_label: lang.resolve().text().tray_check_update.into(),
             update_enabled: true,
         }));
         let slot = inner.clone();
         let register = move || {
-            let (live, framing, lang, update_label, update_enabled) = {
+            let (live, framing, blur, lang, update_label, update_enabled) = {
                 let s = slot.lock().unwrap_or_else(|e| e.into_inner());
                 (
                     s.live,
                     s.framing,
+                    s.blur,
                     s.lang,
                     s.update_label.clone(),
                     s.update_enabled,
@@ -241,6 +254,7 @@ impl Tray {
                 sender,
                 live,
                 framing,
+                blur,
                 lang,
                 update_label: update_label.clone(),
                 update_enabled,
@@ -250,13 +264,15 @@ impl Tray {
                 let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
                 if s.live != live
                     || s.framing != framing
+                    || s.blur != blur
                     || s.lang != lang
                     || s.update_label != update_label
                     || s.update_enabled != update_enabled
                 {
-                    let (live, framing, lang, label, enabled) = (
+                    let (live, framing, blur, lang, label, enabled) = (
                         s.live,
                         s.framing,
+                        s.blur,
                         s.lang,
                         s.update_label.clone(),
                         s.update_enabled,
@@ -264,6 +280,7 @@ impl Tray {
                     let _ = h.update(|item: &mut Item| {
                         item.live = live;
                         item.framing = framing;
+                        item.blur = blur;
                         item.lang = lang;
                         item.update_label = label;
                         item.update_enabled = enabled;
@@ -311,6 +328,14 @@ impl Tray {
         s.framing = on;
         if let Some(h) = s.handle.as_ref() {
             let _ = h.update(|item: &mut Item| item.framing = on);
+        }
+    }
+
+    pub fn set_blur(&self, on: bool) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.blur = on;
+        if let Some(h) = s.handle.as_ref() {
+            let _ = h.update(|item: &mut Item| item.blur = on);
         }
     }
 

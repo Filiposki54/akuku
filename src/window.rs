@@ -13,6 +13,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{CursorIcon, Fullscreen, Icon, Theme, Window, WindowId, WindowLevel};
 
+use crate::background::Trouble;
 use crate::draw::{self, Canvas, Paint};
 use crate::i18n::{LangChoice, Text};
 use crate::setup::{self, PairingCode};
@@ -521,6 +522,7 @@ pub fn run(event_loop: EventLoop<UserEvent>, shared: Arc<Shared>) {
     let proxy = event_loop.create_proxy();
     let tray = Tray::start(proxy.clone());
     tray.set_framing(shared.framing());
+    tray.set_blur(shared.blur());
     let mut app = App::new(shared, Some(tray), Some(proxy));
     #[cfg(target_os = "linux")]
     {
@@ -1119,6 +1121,8 @@ enum CameraAction {
     Slide(u64, &'static str, f32, f32),
     /// The auto-framing switch, which the computer does itself.
     Framing,
+    /// The background blur switch, also the computer's own.
+    Blur,
     TagEdit,
     TagOnOff,
     TagLearn,
@@ -1206,6 +1210,8 @@ struct Live {
     controls: (u64, String),
     size_refused: bool,
     framing: bool,
+    blur: bool,
+    blur_trouble: Option<Trouble>,
     hover: Option<CameraAction>,
     drag: Option<(&'static str, u16)>,
     colors: Palette,
@@ -1382,7 +1388,8 @@ impl Live {
                 (ink, 1.0),
                 t.reload_phone_page,
             );
-            // Auto-framing is the computer's own, so its switch stays without the phone's controls.
+            // Auto-framing and the blur are the computer's own, so their switches stay without the
+            // phone's controls.
             if self.tab != CameraTab::Image {
                 return;
             }
@@ -1414,11 +1421,17 @@ impl Live {
                     .any(|entry| entry.starts_with(key))
             })
             .count()
-            + usize::from(self.tab == CameraTab::Image);
+            + if self.tab == CameraTab::Image { 2 } else { 0 };
         let mut bottom = panel.bottom();
-        if self.size_refused && self.tab == CameraTab::Stream {
+        let notice = match self.blur_trouble {
+            _ if self.size_refused && self.tab == CameraTab::Stream => Some(t.quality_in_use),
+            Some(Trouble::Slow) => Some(t.blur_slow),
+            Some(Trouble::Failed) => Some(t.blur_failed),
+            None => None,
+        };
+        if let Some(notice) = notice {
             let mut why = Board::new(s, w, self.colors.panel_text);
-            why.notice(t.quality_in_use);
+            why.notice(notice);
             bottom -= why.height() + 8.0 * s;
             why.draw(c, x, bottom + 8.0 * s);
         }
@@ -1577,24 +1590,29 @@ impl Live {
             y += height;
         }
         if self.tab == CameraTab::Image {
-            // Auto-framing runs on the computer, so its row does not wait for the phone's controls.
-            let mid = y + height * 0.5;
-            let unit = (height * 0.8).min(35.0 * scale);
-            let size = (unit * 0.46).min(14.0 * scale);
-            if y > top {
-                c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
+            // These run on the computer, so their rows do not wait for the phone's controls.
+            for (label, on, action) in [
+                (t.ctl_auto_framing, self.framing, CameraAction::Framing),
+                (t.ctl_blur, self.blur, CameraAction::Blur),
+            ] {
+                let mid = y + height * 0.5;
+                let unit = (height * 0.8).min(35.0 * scale);
+                let size = (unit * 0.46).min(14.0 * scale);
+                if y > top {
+                    c.round_rect(x, y, w, 1.0, 0.0, (ink, 0.12));
+                }
+                let label = draw::ellipsize(&f.bold, size, label, w - 184.0 * scale);
+                c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), &label);
+                self.switch(
+                    c,
+                    Rect::new(x + w - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit),
+                    on,
+                    if on { t.val_on } else { t.val_off },
+                    action,
+                    buttons,
+                );
+                y += height;
             }
-            let label = draw::ellipsize(&f.bold, size, t.ctl_auto_framing, w - 184.0 * scale);
-            c.text(&f.bold, size, x, mid + size * 0.34, (ink, 1.0), &label);
-            let value = if self.framing { t.val_on } else { t.val_off };
-            self.switch(
-                c,
-                Rect::new(x + w - 174.0 * scale, mid - unit / 2.0, 174.0 * scale, unit),
-                self.framing,
-                value,
-                CameraAction::Framing,
-                buttons,
-            );
         }
     }
 
@@ -1801,12 +1819,14 @@ impl Live {
     /// Everything the panel shows, so the cache can tell when it went stale.
     fn key(&self) -> String {
         let mut key = format!(
-            "{} {:?} {:?} {} {} {:?} {:?} {:?}",
+            "{} {:?} {:?} {} {} {} {:?} {:?} {:?} {:?}",
             self.headline,
             self.tab,
             self.controls,
             self.size_refused,
             self.framing,
+            self.blur,
+            self.blur_trouble,
             self.hover,
             self.drag,
             self.tag
@@ -2268,6 +2288,7 @@ impl App {
             Step::Update => self.handle_tray_update(event_loop),
             Step::Language(choice) => self.set_lang(choice),
             Step::Framing(on) => self.set_framing(on),
+            Step::Blur(on) => self.set_blur(on),
             Step::Exit => {
                 if self.shared.request_shutdown() {
                     event_loop.exit();
@@ -2297,6 +2318,14 @@ impl App {
         self.shared.set_framing(on);
         if let Some(tray) = &self.tray {
             tray.set_framing(on);
+        }
+        self.refresh();
+    }
+
+    fn set_blur(&mut self, on: bool) {
+        self.shared.set_blur(on);
+        if let Some(tray) = &self.tray {
+            tray.set_blur(on);
         }
         self.refresh();
     }
@@ -2556,6 +2585,15 @@ impl App {
         Some(self.text.device_line_other.into())
     }
 
+    /// What to do in the call, unless the background blur has a problem that others can see.
+    fn headline_on_air(&self) -> &'static str {
+        match self.shared.blur_trouble() {
+            Some(Trouble::Slow) => self.text.headline_blur_slow,
+            Some(Trouble::Failed) => self.text.headline_blur_failed,
+            None => self.text.headline_choose_akuku,
+        }
+    }
+
     /// The sidebar while the picture is coming through, built from what the app really knows.
     fn live(&self) -> Live {
         let s = &self.shared;
@@ -2571,7 +2609,7 @@ impl App {
         } else if s.paused() {
             t.headline_covered
         } else {
-            t.headline_choose_akuku
+            self.headline_on_air()
         };
         let camera = camera.unwrap_or_else(|| {
             if cfg!(target_os = "macos") {
@@ -2586,6 +2624,8 @@ impl App {
             controls: s.controls(),
             size_refused: s.size_refused(),
             framing: s.framing(),
+            blur: s.blur(),
+            blur_trouble: s.blur_trouble(),
             tab: self.tab,
             hover: self.camera_hover.clone(),
             drag: self.slider_drag(),
@@ -2679,6 +2719,8 @@ impl App {
         }
         let framing = Some(Action::Click(CameraAction::Framing));
         add(Tool::Framing, t.lid_framing.into(), s.framing(), framing);
+        let blur = Some(Action::Click(CameraAction::Blur));
+        add(Tool::Blur, t.lid_blur.into(), s.blur(), blur);
         if let Some(flip) = get("flip") {
             let on = flip == "Mirror";
             let way = if on { "flip:-" } else { "flip:+" };
@@ -2722,7 +2764,7 @@ impl App {
             stalled: s.stalled(),
             knobs,
             headline: if camera {
-                t.headline_choose_akuku
+                self.headline_on_air()
             } else {
                 t.headline_preview_only
             },
@@ -3361,6 +3403,7 @@ impl ApplicationHandler<UserEvent> for App {
                             CameraAction::Tab(tab) => self.tab = tab,
                             CameraAction::Adjust(id, command) => self.shared.adjust(id, command),
                             CameraAction::Framing => self.set_framing(!self.shared.framing()),
+                            CameraAction::Blur => self.set_blur(!self.shared.blur()),
                             CameraAction::Slide(id, key, ..) => {
                                 if let Some((_, pos)) = drag {
                                     self.shared.adjust(id, format!("adjust:{key}:{pos}"));
@@ -4214,7 +4257,9 @@ mod tests {
                     .map(|(r, ..)| r)
                     .filter(|r| r.y > 50.0)
                     .collect();
-                assert_eq!(icons.len(), 5, "{lang} {w}x{h}");
+                // The narrowest row has room for one slider only.
+                let all = if w == 440 { 5 } else { 6 };
+                assert_eq!(icons.len(), all, "{lang} {w}x{h}");
                 for (i, r) in icons.iter().enumerate() {
                     app.cursor = Some((r.x + 9.0, r.y + 9.0));
                     let mut buf = Vec::new();
@@ -4223,8 +4268,8 @@ mod tests {
                         buf = paint(&mut app, w, h, false).0;
                     }
                     let name = changed(&plain, &buf);
-                    // The first two always say theirs: nobody guesses them.
-                    assert_eq!(name.is_empty(), i < 2, "{lang} {w}x{h}: icon {i}");
+                    // The first three always say theirs: nobody guesses them.
+                    assert_eq!(name.is_empty(), i < 3, "{lang} {w}x{h}: icon {i}");
                     let picture = app.eyelid.picture;
                     for (x, y) in name {
                         assert!(!picture.contains(x, y), "{lang} {w}x{h}: over the picture");

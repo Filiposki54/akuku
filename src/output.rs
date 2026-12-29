@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
+use crate::background::{Background, Shot};
 use crate::framing::{Framing, Rect};
 use crate::nametag::{self, Overlay, Placement};
 use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
@@ -29,17 +31,22 @@ const MAX_FRAME_DIM: usize = 4096;
 struct Decoded {
     frame: Video,
     blend: Option<Video>,
+    shot: Shot,
 }
 
 #[derive(Default)]
 struct Slot {
     picture: Mutex<Option<Decoded>>,
     ready: Condvar,
+    /// Pictures that a newer one replaced before the output took them.
+    lost: AtomicU32,
 }
 
 impl Slot {
     fn put(&self, picture: Decoded) {
-        *self.picture.lock().unwrap() = Some(picture);
+        if self.picture.lock().unwrap().replace(picture).is_some() {
+            self.lost.fetch_add(1, Ordering::Relaxed);
+        }
         self.ready.notify_one();
     }
 
@@ -191,14 +198,20 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     let mut pace = Pace::new();
     let mut skipped: Option<Video> = None;
     let mut xform = Transformer::new();
+    let mut shot = Shot::default();
     loop {
         match shared.take(Duration::from_secs(1)) {
             None => {}
             Some(Packet::Jpeg(data)) => match Jpeg::decode(&data) {
                 Ok(frame) => {
                     errors = 0;
-                    if let Some(frame) = turned(&mut xform, &shared, frame) {
-                        slot.put(Decoded { frame, blend: None });
+                    shot.orient = shared.orient();
+                    if let Some(frame) = turned(&mut xform, shot.orient, frame) {
+                        slot.put(Decoded {
+                            frame,
+                            blend: None,
+                            shot,
+                        });
                     }
                 }
                 Err(e) => {
@@ -209,6 +222,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 }
             },
             Some(Packet::Reset) => {
+                shot.stream = shot.stream.wrapping_add(1);
                 h264 = None;
                 waiting_key = true;
                 skipped = None;
@@ -236,13 +250,15 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                     Ok(Some(frame)) => {
                         errors = 0;
                         let taken = frame.pts();
-                        let Some(frame) = turned(&mut xform, &shared, frame) else {
+                        shot.orient = shared.orient();
+                        let Some(frame) = turned(&mut xform, shot.orient, frame) else {
                             continue;
                         };
                         if pace.keep(taken) {
                             slot.put(Decoded {
                                 frame,
                                 blend: skipped.take(),
+                                shot,
                             });
                         } else {
                             skipped = Some(frame);
@@ -452,9 +468,9 @@ impl Transformer {
     }
 }
 
-/// Turns `frame` per the shared orientation; None means the frame could not be turned.
-fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<Video> {
-    match xform.apply(shared.orient(), &frame) {
+/// Turns `frame`; None means the frame could not be turned.
+fn turned(xform: &mut Transformer, orient: Orientation, frame: Video) -> Option<Video> {
+    match xform.apply(orient, &frame) {
         Ok(Some(turned)) => Some(turned),
         Ok(None) => Some(frame),
         Err(e) => {
@@ -576,12 +592,13 @@ impl Renderer {
         true
     }
 
-    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs. Both
-    /// outputs have the same size.
+    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs, with its
+    /// background blurred if that is on. Both outputs have the same size.
     fn render(
         &mut self,
         frame: &Video,
         blend: Option<&Video>,
+        (background, shot): (&mut Background, Shot),
         view: Option<Rect>,
         bgrz: Option<&mut Frame>,
         yuyv: Option<YuyvOut<'_>>,
@@ -591,6 +608,10 @@ impl Renderer {
             .map(|f| (f.width as usize, f.height as usize))
             .or(yuyv.as_ref().map(|y| (y.width as usize, y.height as usize)))
         else {
+            // Nobody sees the picture. A check without a window or a camera follows the blur's log.
+            if nametag::Timing::start().is_some() {
+                background.apply(frame, shot)?;
+            }
             return Ok(());
         };
         let mixed = blend.is_some_and(|prev| self.mix(frame, prev));
@@ -599,6 +620,7 @@ impl Renderer {
         } else {
             frame
         };
+        source = background.apply(source, shot)?;
         let (part, at, _) = Self::layout(source, view, dw, dh);
         if let Some(part) = part {
             source = Self::crop(source, part, &mut self.cropped);
@@ -864,6 +886,9 @@ struct VideoOut {
     /// When the cover last went into the camera's buffer.
     cover_at: Option<Instant>,
     framing: Framing,
+    background: Background,
+    /// Whether the picture in the outputs has its background blurred.
+    blurred: bool,
     tag: Overlay,
 }
 
@@ -890,6 +915,8 @@ impl VideoOut {
             veiled: false,
             cover_at: None,
             framing: Framing::new(),
+            background: Background::new(),
+            blurred: false,
             tag: Overlay::default(),
         }
     }
@@ -972,6 +999,15 @@ impl VideoOut {
             buf.copy_from_slice(&self.cover.yuyv);
         }
         self.cover_at.is_some()
+    }
+
+    /// Whether nobody would see this picture, so it is not even scaled, and no mask is made of it.
+    /// One more goes to the window when its last one is from before the background was blurred.
+    fn unseen(&self, shared: &Shared) -> bool {
+        self.veiled
+            && !shared.lid_shows_picture()
+            && shared.frame().is_some()
+            && (self.blurred || !self.background.on())
     }
 
     /// Blanks both outputs back to the idle slate so the window leaves the live view.
@@ -1067,10 +1103,14 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         } else {
             Stall::wait(last_frame, Instant::now(), Stall::limit(&shared))
         };
-        let changed = match slot.take(wait) {
+        let picture = slot.take(wait);
+        // Read after the wait, so the first picture after the switch is blurred already.
+        out.background.sync(shared.blur());
+        let changed = match picture {
             Some(Decoded {
                 frame: decoded,
                 blend,
+                shot,
             }) => {
                 let accepts = VideoOut::accepts_frame(&shared);
                 // The lid may have moved while this frame was awaited.
@@ -1079,8 +1119,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                 if !accepts {
                     // Drop any frame left in the decoder or a shutting-down USB stream after disconnect.
                     false
-                } else if out.veiled && !shared.lid_shows_picture() && shared.frame().is_some() {
-                    // Nobody sees the picture, so it is not even scaled.
+                } else if out.unseen(&shared) {
                     last_frame = Some(Instant::now());
                     fps_count += 1;
                     shared.set_picture_at(Instant::now());
@@ -1096,11 +1135,13 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                     match out.renderer.render(
                         &decoded,
                         blend.as_ref(),
+                        (&mut out.background, shot),
                         view,
                         out.frame.as_mut(),
                         yuyv,
                     ) {
                         Ok(()) => {
+                            out.blurred = out.background.on();
                             out.name_tag(&shared, &decoded, view);
                             true
                         }
@@ -1129,6 +1170,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         }
         if fps_since.elapsed() >= Duration::from_secs(1) {
             shared.set_fps(fps_count);
+            let lost = slot.lost.swap(0, Ordering::Relaxed);
+            shared.set_blur_trouble(out.background.second(lost));
             fps_count = 0;
             fps_since = Instant::now();
         }
@@ -1325,6 +1368,7 @@ mod tests {
                 .render(
                     &src,
                     None,
+                    (&mut Background::new(), Shot::default()),
                     None,
                     None,
                     Some(YuyvOut {
@@ -1354,6 +1398,7 @@ mod tests {
             .render(
                 &src,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {
@@ -1384,6 +1429,7 @@ mod tests {
             .render(
                 &yuv,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {
@@ -1400,6 +1446,45 @@ mod tests {
                 "yuv420p lane {i}: got {}, want {want}",
                 yuyv[mid + i]
             );
+        }
+    }
+
+    #[test]
+    fn blur_reaches_the_window_and_the_virtual_camera() {
+        let (w, h) = (640usize, 360usize);
+        let mut src = Video::new(Pixel::YUV420P, w as u32, h as u32);
+        src.data_mut(1).fill(128);
+        src.data_mut(2).fill(128);
+        for (i, pixel) in src.data_mut(0).iter_mut().enumerate() {
+            *pixel = [60, 180][i / 2 % 2];
+        }
+        let mut background = Background::new();
+        for on in [false, true] {
+            background.sync(on);
+            let mut frame = VideoOut::idle_frame(w as u32, h as u32);
+            let mut yuyv = vec![0u8; w * h * 2];
+            let out = YuyvOut {
+                width: w as u32,
+                height: h as u32,
+                buf: &mut yuyv,
+            };
+            // Nobody is there, so not one stripe may be left.
+            Renderer::default()
+                .render(
+                    &src,
+                    None,
+                    (&mut background, Shot::default()),
+                    None,
+                    Some(&mut frame),
+                    Some(out),
+                )
+                .unwrap();
+            let luma: Vec<u8> = yuyv.iter().step_by(2).copied().collect();
+            let camera = luma.windows(2).map(|p| p[0].abs_diff(p[1])).max();
+            let window = frame.pixels.windows(2);
+            let window = window.map(|p| (p[0] as u8).abs_diff(p[1] as u8)).max();
+            // The stripes are 120 apart.
+            assert_eq!((camera > Some(30), window > Some(30)), (!on, !on));
         }
     }
 
@@ -1423,7 +1508,14 @@ mod tests {
                 buf: &mut yuyv,
             };
             Renderer::default()
-                .render(&src, None, Some(view), None, Some(out))
+                .render(
+                    &src,
+                    None,
+                    (&mut Background::new(), Shot::default()),
+                    Some(view),
+                    None,
+                    Some(out),
+                )
                 .unwrap();
             yuyv.iter().step_by(2).copied().collect::<Vec<u8>>()
         };
@@ -1504,6 +1596,7 @@ mod tests {
             .render(
                 &src,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {
@@ -1838,6 +1931,54 @@ mod tests {
         // One picture came in between, so the last one is not old.
         out.sync_veil(&shared, ago(600), false, &|| {});
         assert_eq!(shared.lid(), Lid::Shut);
+    }
+
+    #[test]
+    fn a_usb_camera_that_returns_by_itself_stays_covered() {
+        for restarts in [false, true] {
+            let shared = Shared::new("tok".into(), None);
+            shared.start_covered();
+            shared.connect(Link::Usb);
+            shared.want_fast(true);
+            shared.set_fast(Fast::On);
+            shared.set_lid(Lid::Open);
+            let mut out = VideoOut::new(&shared, None, false);
+            out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+            assert!(!out.veiled);
+            let old = Instant::now().checked_sub(Duration::from_millis(2100));
+            out.sync_veil(&shared, old, false, &|| {});
+            shared.set_fast(Fast::Starting);
+            if restarts {
+                out.restarts = shared.lose_picture();
+                out.clear_idle(&shared);
+                out.sync_veil(&shared, None, false, &|| {});
+            }
+            shared.set_fast(Fast::On);
+            for _ in 0..3 {
+                out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+                assert!(out.veiled && shared.covered(), "restarts: {restarts}");
+                assert_eq!(shared.lid(), Lid::Shut);
+            }
+        }
+    }
+
+    #[test]
+    fn under_a_shut_lid_only_the_blur_asks_for_one_more_picture() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.connect(Link::Wifi);
+        shared.set_lid(Lid::Shut);
+        let mut out = VideoOut::new(&shared, None, true);
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        assert!(!out.unseen(&shared), "the window has no picture yet");
+        shared.set_frame(Some(Arc::new(VideoOut::idle_frame(4, 4))));
+        assert!(out.unseen(&shared));
+        out.background.sync(true);
+        assert!(!out.unseen(&shared), "the last one is sharp");
+        out.blurred = true;
+        assert!(out.unseen(&shared));
+        shared.set_lid(Lid::Peek);
+        assert!(!out.unseen(&shared), "somebody looks");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::net::TcpStream;
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -122,6 +123,53 @@ impl Drop for Session {
     }
 }
 
+/// Asks the phone over adb whether its screen is on. The USB camera streams on without a pause when
+/// somebody locks the phone, so nothing else tells.
+struct Screen(Child);
+
+impl Screen {
+    /// Prints `true` or `false` until nobody reads it any more.
+    const ASK: &str =
+        "while on=$(dumpsys deviceidle get screen) && echo \"$on\"; do sleep 0.3; done";
+
+    /// `on` is what the phone said last, also before the camera restarted.
+    fn watch(serial: &str, shared: &Arc<Shared>, on: &Arc<AtomicBool>) -> Option<Self> {
+        let mut child = crate::tools::command("adb")
+            .args(["-s", serial, "shell", Self::ASK])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let pipe = child.stdout.take()?;
+        let (shared, on) = (shared.clone(), on.clone());
+        thread::spawn(move || Self::read(BufReader::new(pipe), &shared, &on));
+        Some(Screen(child))
+    }
+
+    /// Only a screen that goes off shuts the lid. Somebody may open it again and leave the phone
+    /// dark. A phone that answers anything else cannot tell, and is not asked again.
+    fn read(answers: impl BufRead, shared: &Shared, on: &AtomicBool) {
+        for line in answers.lines() {
+            let now = match line.as_deref().map(str::trim) {
+                Ok("true") => true,
+                Ok("false") => false,
+                _ => return,
+            };
+            if on.swap(now, Ordering::Relaxed) && !now {
+                shared.phone_locked();
+            }
+        }
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Turns the packets of scrcpy's video stream into packets for the decoder.
 pub(crate) struct Video {
     /// The header bits that mark the stream's settings and a key frame.
@@ -164,6 +212,8 @@ struct Watch {
     restarted: bool,
     /// What the window calls the camera.
     camera: String,
+    /// Whether the phone's screen was on when it was last asked.
+    screen: Arc<AtomicBool>,
 }
 
 impl Watch {
@@ -177,6 +227,7 @@ impl Watch {
             started: Instant::now(),
             restarted: false,
             camera: String::new(),
+            screen: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -312,7 +363,12 @@ fn prepare(serial: &str) -> Result<(String, String), String> {
     Ok((command, version))
 }
 
-fn stream(shared: &Shared, serial: &str, direct: &Direct, watch: &mut Watch) -> Result<(), String> {
+fn stream(
+    shared: &Arc<Shared>,
+    serial: &str,
+    direct: &Direct,
+    watch: &mut Watch,
+) -> Result<(), String> {
     let mic = shared.mic();
     let generation = shared.generation();
     let (width, height) = shared.size();
@@ -408,6 +464,7 @@ fn stream(shared: &Shared, serial: &str, direct: &Direct, watch: &mut Watch) -> 
     let mut video = Video::new(&version);
     let mut announced = false;
     watch.start(shared, direct.describe());
+    let _screen = Screen::watch(serial, shared, &watch.screen);
     loop {
         match fill(&mut socket, &mut header, shared, generation, watch) {
             Ok(true) => {}
@@ -511,6 +568,7 @@ pub fn controller(shared: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::Lid;
 
     #[test]
     fn tail_log_keeps_last_16kb_safely() {
@@ -560,6 +618,23 @@ mod tests {
             Ok(()),
             "a lasting picture allows a new restart"
         );
+    }
+
+    #[test]
+    fn a_phone_whose_screen_goes_off_shuts_the_lid() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        let on = AtomicBool::new(true);
+        let lid = |answers: &str| {
+            shared.set_lid(Lid::Open);
+            Screen::read(answers.as_bytes(), &shared, &on);
+            shared.lid()
+        };
+        assert_eq!(lid("true\r\ntrue\n"), Lid::Open);
+        assert_eq!(lid("true\nfalse\nfalse\n"), Lid::Shut, "locked");
+        assert_eq!(lid("false\nfalse\n"), Lid::Open, "opened in the dark");
+        assert_eq!(lid("true\nfalse\ntrue\n"), Lid::Shut, "a short lock");
+        assert_eq!(lid("Can't find service: deviceidle\nfalse\n"), Lid::Open);
     }
 
     #[test]

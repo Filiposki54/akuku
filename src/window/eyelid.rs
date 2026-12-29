@@ -174,7 +174,7 @@ pub(super) struct Stage {
 
 impl Stage {
     pub(super) fn new(full: f32, h: f32, scale: f32, aspect: f32, panel: f32) -> Stage {
-        let tools = if h < 330.0 * scale || full < 340.0 * scale {
+        let tools = if h < 350.0 * scale || full < 340.0 * scale {
             Tools::None
         } else if h > full * 0.95 {
             Tools::Row
@@ -921,6 +921,7 @@ impl Mask {
 pub(super) enum Tool {
     Lens,
     Framing,
+    Blur,
     Mirror,
     Light,
     Zoom,
@@ -937,7 +938,7 @@ impl Tool {
 
     /// Whether its name always shows, because the icon alone does not say enough.
     fn needs_name(self) -> bool {
-        matches!(self, Tool::Lens | Tool::Framing)
+        matches!(self, Tool::Lens | Tool::Framing | Tool::Blur)
     }
 
     /// The glyph in a 24-unit box, as the distance from its strokes.
@@ -981,6 +982,21 @@ impl Tool {
                     (u - 3.97).hypot(y - 13.5)
                 };
                 corner.min(eye).min(smile)
+            }
+            // A person, and the background in dots.
+            Tool::Blur => {
+                let u = (x - 12.0).abs();
+                let shoulders = if y < 20.0 {
+                    ring(12.0, 20.0, 6.0)
+                } else {
+                    (u - 6.0).hypot(y - 20.0)
+                };
+                let dot = |du: f32, dy: f32, r: f32| (u - du).hypot(y - dy) - r;
+                ring(12.0, 8.0, 3.2)
+                    .min(shoulders)
+                    .min(dot(9.5, 13.5, 0.2))
+                    .min(dot(9.5, 8.0, 0.4))
+                    .min(dot(8.0, 3.0, 0.2))
             }
             Tool::Mirror => line(&[(12.0, 3.0), (12.0, 21.0)])
                 .min(line(&[(8.0, 7.0), (3.0, 17.0), (8.0, 17.0), (8.0, 7.0)]))
@@ -1721,12 +1737,15 @@ impl Eyelid {
                 let widths: Vec<f32> = shown.iter().map(wide).collect();
                 (widths.iter().map(|w| w + gap).sum::<f32>() - gap, widths)
             };
-            // The sliders give way first.
-            let sliders = shown.iter().filter(|k| slides(k)).count().max(1) as f32;
-            let spare = (room - long(&shown, 0.0).0) / sliders;
-            if spare < 74.0 * s {
-                shown.retain(|k| !slides(k));
-            }
+            // The sliders give way first, one by one.
+            let spare = loop {
+                let sliders = shown.iter().filter(|k| slides(k)).count().max(1) as f32;
+                let spare = (room - long(&shown, 0.0).0) / sliders;
+                match shown.iter().position(|k| slides(k)) {
+                    Some(first) if spare < 70.0 * s => shown.remove(first),
+                    _ => break spare,
+                };
+            };
             let (length, widths) = long(&shown, spare.min(92.0 * s).floor());
             let mut x = (stage.w - length) / 2.0;
             // Under them their names, and in the corner the picture size.
@@ -1743,11 +1762,13 @@ impl Eyelid {
             let column = (rest.w - peek.picture(&rest).w) / 2.0;
             let gap = if wide { mix(78.0, 64.0, full) } else { 64.0 } * s;
             let middle = mix(peek.cy, 0.55 * stage.h, full);
+            // In a low window the names of the last row still fit under it.
+            let gap = gap.min((stage.h - middle - 42.0 * s) / 1.5);
             for left in [true, false] {
                 let side: Vec<&Knob> = facts
                     .knobs
                     .iter()
-                    .filter(|k| left == matches!(k.tool, Tool::Lens | Tool::Framing | Tool::Mirror))
+                    .filter(|k| left != matches!(k.tool, Tool::Light | Tool::Zoom | Tool::Mic))
                     .collect();
                 for (i, &knob) in side.iter().enumerate() {
                     let small = if !wide {
@@ -1809,7 +1830,7 @@ impl Eyelid {
         // Its neighbor's name may stand right beside it.
         let room = match (stage.tools, knob.tool) {
             (Tools::Narrow, _) => 64.0,
-            (_, Tool::Lens | Tool::Framing) => 68.0,
+            (_, Tool::Lens | Tool::Framing | Tool::Blur) => 68.0,
             (_, Tool::Mirror) => 54.0,
             _ => 92.0,
         } * s;
@@ -1885,7 +1906,7 @@ impl Eyelid {
         pill.paint(c, r.x, r.y, mix(1.0, 0.82, full) * alpha, |col| {
             if col < split { slid } else { ground }
         });
-        let lit = matches!(knob.tool, Tool::Framing | Tool::Mirror) && knob.on;
+        let lit = matches!(knob.tool, Tool::Framing | Tool::Blur | Tool::Mirror) && knob.on;
         let color = if lit { now.skin.word } else { WHITE };
         let side = if knob.tool.needs_name() { 23.0 } else { 20.0 } * s;
         let inside = if wide { full } else { 0.0 };

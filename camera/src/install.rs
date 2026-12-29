@@ -560,6 +560,7 @@ impl VirtualCamera {
             "OFL-Inter.txt",
             "OFL-NotoSansJP.txt",
             "LICENSE-BlazeFace.txt",
+            "LICENSE-SelfieSegmentation.txt",
             "android-platform-tools-NOTICE.txt",
             "RUST-LIBRARIES.txt",
         ];

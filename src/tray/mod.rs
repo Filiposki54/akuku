@@ -49,6 +49,8 @@ pub enum Command {
     Language(LangChoice),
     /// Turns auto-framing on or off.
     Framing(bool),
+    /// Turns the background blur on or off.
+    Blur(bool),
     Quit,
 }
 
@@ -64,6 +66,7 @@ pub enum Step {
     Theme(crate::window::theme::ThemeChoice),
     Language(LangChoice),
     Framing(bool),
+    Blur(bool),
     Exit,
 }
 
@@ -77,6 +80,7 @@ impl Command {
             (Command::Update, _) => Step::Update,
             (Command::Language(choice), _) => Step::Language(choice),
             (Command::Framing(on), _) => Step::Framing(on),
+            (Command::Blur(on), _) => Step::Blur(on),
             (Command::Toggle, true) => Step::Close,
             (Command::Toggle | Command::Show, false) => Step::Open,
             (Command::Show, true) => Step::Focus,
@@ -188,6 +192,22 @@ impl Tray {
 
     #[cfg(not(any(target_os = "linux", windows)))]
     pub fn set_framing(&self, _: bool) {}
+
+    /// Ticks or clears the background blur menu entry.
+    #[cfg(target_os = "linux")]
+    pub fn set_blur(&self, on: bool) {
+        self.inner.set_blur(on);
+    }
+
+    #[cfg(windows)]
+    pub fn set_blur(&self, on: bool) {
+        if let Some(tray) = &self.inner {
+            tray.set_blur(on);
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    pub fn set_blur(&self, _: bool) {}
 
     /// Says the window switched the theme. The Windows menu is built when it opens, so only the
     /// Linux one needs it.
