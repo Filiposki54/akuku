@@ -211,6 +211,9 @@ impl AudioState {
 static AUDIO: Mutex<AudioState> = Mutex::new(AudioState::new());
 
 pub fn init() {
+    if !crate::owner::Owner::is_me() {
+        return;
+    }
     {
         let mut state = AUDIO.lock().unwrap();
         if state.initialized || state.stopped {
