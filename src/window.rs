@@ -39,12 +39,12 @@ const NOTICE: u32 = 0xff_f4_cc;
 /// The translucent pill that carries the technical line over the picture.
 const PILL: u32 = 0x0c_0d_11;
 
-mod eyelid;
+pub(crate) mod eyelid;
 mod idle;
 #[cfg(target_os = "linux")]
 pub(crate) mod omarchy;
 pub(crate) mod theme;
-use eyelid::{Action, Eyelid, Facts, Knob, Now, Pull, Skin, Stage, Tool};
+use eyelid::{Action, Eyelid, Facts, Knob, Now, Pull, Skin, Stage, Tool, lerp};
 use idle::{Fault, Idle, Mood, Status};
 use theme::ThemeChoice;
 
@@ -491,6 +491,10 @@ struct App {
     banner_pressed: Option<BannerHit>,
     /// The camera panel as it was last drawn.
     chrome: Option<Chrome>,
+    /// The last update notice, which slides away when it is over.
+    notice: Option<BannerView>,
+    /// The phone's lens in the last drawing. A new one is worth a look at its name.
+    lens: Option<String>,
     /// Modifier state from `ModifiersChanged`. winit 0.30 does not put it on the key event, and
     /// a focus loss can miss the releases, so it is cleared when the window loses focus.
     modifiers: ModifiersState,
@@ -582,9 +586,14 @@ impl Shell {
         Shell::new(size.width as f32, size.height as f32, scale as f32).live_chrome()
     }
 
+    /// In whole pixels, so the panel and the picture beside it meet without a gap.
+    fn sidebar_width(scale: f32) -> f32 {
+        (Self::SIDEBAR * scale).round()
+    }
+
     /// The camera panel's column on the right.
     fn sidebar(&self) -> Rect {
-        let width = Self::SIDEBAR * self.scale;
+        let width = Self::sidebar_width(self.scale);
         Rect::new(self.width - width, 0.0, width, self.height)
     }
 
@@ -1872,6 +1881,10 @@ struct Chrome {
     /// The column on the right, `width` pixels wide.
     pixels: Vec<u32>,
     width: usize,
+    tab: CameraTab,
+    /// The tab before this one while it fades away, and how much of this one shows.
+    before: Option<Vec<u32>>,
+    shows: f32,
 }
 
 impl Chrome {
@@ -1901,24 +1914,52 @@ impl Chrome {
                 .copied()
                 .collect(),
             width: w - from,
+            tab: live.tab,
+            before: None,
+            shows: 1.0,
         }
     }
 
-    /// Keeps `slot` showing the panel as it is now, and copies it to the right edge of the window.
-    fn draw(slot: &mut Option<Chrome>, c: &mut Canvas, shell: &Shell, live: &Live) {
+    /// Keeps `slot` showing the panel as it is now.
+    fn sync(slot: &mut Option<Chrome>, shell: &Shell, live: &Live) {
         let key = Chrome::key(shell, live);
-        if slot
-            .as_ref()
-            .is_none_or(|kept| kept.colors != live.colors || kept.key != key)
-        {
-            *slot = Some(Chrome::new(shell, live, key));
+        let stale = |kept: &Chrome| kept.colors != live.colors || kept.key != key;
+        if slot.as_ref().is_some_and(|kept| !stale(kept)) {
+            return;
         }
-        if let Some(kept) = slot {
-            let rows = c.buf.chunks_exact_mut(c.w);
-            for (row, kept_row) in rows.zip(kept.pixels.chunks_exact(kept.width)) {
-                row[c.w - kept.width..].copy_from_slice(kept_row);
+        let mut new = Chrome::new(shell, live, key);
+        if let Some(old) = slot.take().filter(|o| o.pixels.len() == new.pixels.len()) {
+            (new.before, new.shows) = if old.tab == new.tab {
+                (old.before, old.shows)
+            } else {
+                (Some(old.pixels), 0.0)
+            };
+        }
+        *slot = Some(new);
+    }
+
+    /// Copies the panel into the window with its left edge at `x`. `soon` is how much of the way to
+    /// another tab goes by in this drawing. Returns whether the tabs still change.
+    fn draw(&mut self, c: &mut Canvas, x: usize, soon: f32) -> bool {
+        let moving = self.before.is_some() && Eyelid::ease(&mut self.shows, 1.0, soon);
+        if !moving {
+            self.before = None;
+        }
+        let wide = self.width.min(c.w.saturating_sub(x));
+        let part = (self.shows * 256.0) as u32;
+        for (y, row) in c.buf.chunks_exact_mut(c.w).enumerate() {
+            let Some(new) = self.pixels.get(y * self.width..(y + 1) * self.width) else {
+                break;
+            };
+            let row = &mut row[x..x + wide];
+            row.copy_from_slice(&new[..wide]);
+            if let Some(old) = &self.before {
+                for (p, &old) in row.iter_mut().zip(&old[y * self.width..]) {
+                    *p = lerp(old, *p, part);
+                }
             }
         }
+        moving
     }
 }
 
@@ -2060,6 +2101,8 @@ impl App {
             banner_hover: None,
             banner_pressed: None,
             chrome: None,
+            notice: None,
+            lens: None,
             modifiers: ModifiersState::empty(),
             eyelid: Eyelid::new(),
             waiting: None,
@@ -2751,21 +2794,33 @@ impl App {
         let shell = Shell::new(c.w as f32, c.h as f32, scale);
         let room = !self.mini.hides_live_chrome(&shell, fullscreen);
         let panel = self.panel_open && room;
-        self.camera_visible = panel;
+        let out = self.eyelid.slide(panel, (shell.width, shell.height, scale));
+        // While it slides away it still takes clicks, where it shows.
+        self.camera_visible = out > 0.0;
         if !panel || self.tab != CameraTab::Tag || lid == Lid::Shut {
             self.shared.tag.stop_learning();
         }
         let aspect = frame.as_ref().map_or(16.0 / 9.0, |f| {
             f.width.max(1) as f32 / f.height.max(1) as f32
         });
-        let width = shell.width - if panel { shell.sidebar().w } else { 0.0 };
-        let stage = Stage::new(width, shell.height, scale, aspect, !panel);
+        let stage = Stage::new(shell.width, shell.height, scale, aspect, out);
         let facts = self.facts();
-        let live = panel.then(|| self.live());
+        let lens = Self::phone_setting(&self.shared.controls().1, "lens").map(str::to_owned);
+        if lens.is_some() && lens != self.lens {
+            if self.lens.is_some() {
+                self.activity = Instant::now();
+            }
+            self.lens = lens;
+        }
+        // Without a picture the panel leaves as it was.
+        let live = (self.camera_visible && frame.is_some()).then(|| self.live());
         let banner = self
             .shared
             .update_state()
-            .banner(Updater::can_self_update(&self.shared), self.text);
+            .banner(Updater::can_self_update(&self.shared), self.text)
+            .filter(|_| frame.is_none());
+        let wanted = banner.is_some();
+        self.notice = banner.or(self.notice.take());
         let qr = self.iphone.as_ref().or(self.qr.as_ref()).map(|(_, qr)| qr);
         let now = Now {
             text: self.text,
@@ -2773,7 +2828,7 @@ impl App {
             lid,
             live: frame.as_deref().map(|frame| (frame, &facts)),
             idle: self.waiting.as_ref().map(|idle| (idle, qr)),
-            banner: banner.as_ref().filter(|_| frame.is_none()),
+            banner: self.notice.as_ref().map(|view| (view, wanted)),
             banner_hover: self.banner_hover,
             header: room || fullscreen && shell.live_chrome(),
             fullscreen,
@@ -2786,7 +2841,7 @@ impl App {
             cursor: self.cursor,
             activity: self.activity,
         };
-        let (moving, layout) = self.eyelid.draw(c, &stage, &now);
+        let (mut moving, layout) = self.eyelid.draw(c, &stage, &now);
         self.banner = layout;
         if let Some(live) = &live {
             if let (Some(scan), Some(frame)) = (&live.tag.learning, &frame)
@@ -2794,24 +2849,31 @@ impl App {
             {
                 scan.draw(c, &self.eyelid.picture, frame, scale);
             }
-            Chrome::draw(&mut self.chrome, c, &shell, live);
+            Chrome::sync(&mut self.chrome, &shell, live);
         }
         // A lid that is on its way needs the picture behind it, even from shut to shut.
         self.shared
             .set_lid_moving(frame.is_some() && (moving || self.eyelid.pull.is_some()));
-        moving
+        if let Some(chrome) = self.chrome.as_mut().filter(|_| out > 0.0) {
+            moving |= chrome.draw(c, stage.w as usize, self.eyelid.soon());
+        }
+        moving || out != f32::from(u8::from(panel))
     }
 
     // Preview locally during capture, enqueue just one command on release.
     fn slider_drag(&self) -> Option<(&'static str, u16)> {
         let pressed = self.camera_pressed.as_ref()?;
-        let &CameraAction::Slide(_, key, left, width) = pressed else {
+        let key = pressed.slides()?;
+        // The slider may have moved with the panel since it was pressed.
+        let (dx, now) = self
+            .buttons()
+            .find(|(_, _, a)| *a == pressed)
+            .or_else(|| self.buttons().find(|(_, _, a)| a.slides() == Some(key)))
+            .map(|(_, dx, a)| (dx, a))?;
+        let &CameraAction::Slide(_, _, left, width) = now else {
             return None;
         };
-        if !self.buttons().any(|(_, a)| a.slides() == Some(key)) {
-            return None;
-        }
-        let fraction = ((self.cursor?.0 - left) / width).clamp(0.0, 1.0);
+        let fraction = ((self.cursor?.0 - left - dx) / width).clamp(0.0, 1.0);
         Some((key, (fraction * 10000.0).round() as u16))
     }
 
@@ -2857,18 +2919,21 @@ impl App {
         }
     }
 
-    /// Everything of the camera one can click now, on the stage and in the panel.
-    fn buttons(&self) -> impl Iterator<Item = &(Rect, CameraAction)> {
+    /// Everything of the camera one can click now, in the panel and on the stage: where it is, and
+    /// how far to the right of its place in the open panel.
+    fn buttons(&self) -> impl Iterator<Item = (Rect, f32, &CameraAction)> {
         let panel = self.chrome.as_ref().filter(|_| self.camera_visible);
-        let panel = panel.map(|chrome| &chrome.buttons.0);
-        panel.into_iter().flatten().chain(&self.eyelid.buttons.0)
+        let dx = self.eyelid.panel_away();
+        let panel = panel.into_iter().flat_map(|chrome| &chrome.buttons.0);
+        let panel = panel.map(move |(r, a)| (Rect { x: r.x + dx, ..*r }, dx, a));
+        panel.chain(self.eyelid.buttons.0.iter().map(|(r, a)| (*r, 0.0, a)))
     }
 
     fn camera_hit(&self) -> Option<CameraAction> {
         let (x, y) = self.cursor?;
         self.buttons()
-            .find(|(rect, _)| rect.contains(x, y))
-            .map(|(_, action)| action.clone())
+            .find(|(rect, ..)| rect.contains(x, y))
+            .map(|(.., action)| action.clone())
     }
 
     fn theme_hit(&self) -> bool {
@@ -3729,6 +3794,7 @@ mod tests {
         let shot = |app: &mut App, w: usize, h: usize| -> Vec<u32> {
             let mut buf = vec![INK; w * h];
             app.eyelid = Eyelid::new();
+            app.chrome = None;
             app.lost = None;
             app.had_picture = false;
             app.activity = Instant::now();
@@ -3877,6 +3943,30 @@ mod tests {
                 );
             }
             app.panel_open = false;
+        }
+        // The names under the icons, one shot for each control under the mouse.
+        shared.set_lid(Lid::Peek);
+        for lang in ["en", "pl", "es", "ja"] {
+            app.text = LangChoice::parse(lang).resolve().text();
+            for (size, w, h) in [("half", 620, 500), ("tall", 500, 900)] {
+                shot(&mut app, w, h);
+                for (i, (r, _)) in app.eyelid.buttons.0.clone().iter().enumerate() {
+                    if r.y < 50.0 {
+                        continue;
+                    }
+                    app.cursor = Some((r.x + 9.0, r.y + 9.0));
+                    let mut buf = Vec::new();
+                    for _ in 0..40 {
+                        app.eyelid.wait(16);
+                        buf = paint(&mut app, w, h, false).0;
+                    }
+                    save(&format!("name-{lang}-{size}-{i}"), &buf, w, h);
+                }
+                app.cursor = None;
+            }
+        }
+        for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160), (720, 1280)] {
+            save(&format!("cover-{w}x{h}"), &Eyelid::still(w, h), w, h);
         }
     }
 
@@ -4034,14 +4124,119 @@ mod tests {
         app
     }
 
-    fn paint(app: &mut App, w: usize, h: usize, fullscreen: bool) {
+    /// Returns the window and whether something still moves.
+    fn paint(app: &mut App, w: usize, h: usize, fullscreen: bool) -> (Vec<u32>, bool) {
         let mut buf = vec![0; w * h];
         let mut canvas = Canvas {
             buf: &mut buf,
             w,
             h,
         };
-        app.paint(&mut canvas, 1.0, fullscreen);
+        let moving = app.paint(&mut canvas, 1.0, fullscreen);
+        (buf, moving)
+    }
+
+    #[test]
+    fn the_panel_slides_with_the_picture_and_turns_back_without_a_jump() {
+        const W: usize = 960;
+        for lid in [Lid::Shut, Lid::Peek, Lid::Open] {
+            let mut app = with_picture(lid);
+            paint(&mut app, W, 540, false);
+            let place = |app: &App| (app.eyelid.stage_width(), app.eyelid.picture.w);
+            let (home, mut last) = (place(&app), place(&app));
+            let mut edges = Vec::new();
+            // Out, back before it got there, out again and at last away.
+            for (open, frames) in [(true, 9), (false, 4), (true, 200), (false, 200)] {
+                app.panel_open = open;
+                for _ in 0..frames {
+                    app.eyelid.wait(16);
+                    let (buf, moving) = paint(&mut app, W, 540, false);
+                    let now = place(&app);
+                    let jump = (now.0 - last.0).abs().max((now.1 - last.1).abs());
+                    assert!(jump < 60.0, "{lid:?}: {jump} pixels at once");
+                    let edge = now.0 as usize;
+                    if edge < W {
+                        let panel = app.colors().sidebar;
+                        assert_eq!((buf[edge], buf[W - 1]), (panel, panel), "no gap");
+                        // A click lands on what shows there.
+                        let close = app.buttons().find(|(.., a)| **a == CameraAction::Close);
+                        let r = close.expect("the panel's own button").0;
+                        assert_eq!((r.right() - now.0).round(), 316.0);
+                        if r.right() < W as f32 {
+                            app.cursor = Some((r.x + 5.0, r.y + 5.0));
+                            assert_eq!(app.camera_hit(), Some(CameraAction::Close));
+                            app.cursor = None;
+                        }
+                    }
+                    last = now;
+                    edges.push(edge);
+                    if !moving {
+                        break;
+                    }
+                }
+            }
+            assert!(edges[8] > 620 && edges[8] < 900, "half way: {}", edges[8]);
+            assert!(edges.contains(&620), "all the way out");
+            assert_eq!(place(&app), home, "nothing is left of the panel");
+            assert!(app.buttons().all(|(.., a)| *a != CameraAction::Close));
+        }
+    }
+
+    #[test]
+    fn icons_say_their_name_beside_the_picture() {
+        for lang in ["en", "pl", "es", "ja"] {
+            for (w, h) in [(620, 500), (440, 460), (500, 900)] {
+                let mut app = with_picture(Lid::Peek);
+                app.text = LangChoice::parse(lang).resolve().text();
+                let (id, _) = app.shared.controls();
+                let shared = app.shared.clone();
+                let controls = |lens: &str| {
+                    let rest = "flip=Off;zoom=2.0×;brightness=+12;@zoom=2500;@brightness=8000";
+                    shared.set_controls(id, &format!("lens={lens};{rest}"));
+                };
+                controls("Main");
+                let plain = paint(&mut app, w, h, false).0;
+                let changed = |a: &[u32], b: &[u32]| -> Vec<(f32, f32)> {
+                    let other = a.iter().zip(b).enumerate().filter(|(_, (a, b))| a != b);
+                    other
+                        .map(|(i, _)| ((i % w) as f32, (i / w) as f32))
+                        .collect()
+                };
+                let icons: Vec<Rect> = app
+                    .buttons()
+                    .map(|(r, ..)| r)
+                    .filter(|r| r.y > 50.0)
+                    .collect();
+                assert_eq!(icons.len(), 5, "{lang} {w}x{h}");
+                for (i, r) in icons.iter().enumerate() {
+                    app.cursor = Some((r.x + 9.0, r.y + 9.0));
+                    let mut buf = Vec::new();
+                    for _ in 0..60 {
+                        app.eyelid.wait(16);
+                        buf = paint(&mut app, w, h, false).0;
+                    }
+                    let name = changed(&plain, &buf);
+                    // The first two always say theirs: nobody guesses them.
+                    assert_eq!(name.is_empty(), i < 2, "{lang} {w}x{h}: icon {i}");
+                    let picture = app.eyelid.picture;
+                    for (x, y) in name {
+                        assert!(!picture.contains(x, y), "{lang} {w}x{h}: over the picture");
+                        assert!(y > r.bottom() && y < h as f32 - 1.0, "under its icon");
+                    }
+                }
+                app.cursor = None;
+                for _ in 0..60 {
+                    app.eyelid.wait(16);
+                    paint(&mut app, w, h, false);
+                }
+                controls("Telephoto");
+                let other = paint(&mut app, w, h, false).0;
+                let name = changed(&plain, &other);
+                assert!(!name.is_empty(), "another lens has another name");
+                let r = icons[0];
+                assert!(name.iter().all(|&(_, y)| y > r.bottom()));
+            }
+        }
     }
 
     #[test]
@@ -4078,7 +4273,7 @@ mod tests {
                     app.eyelid.theme.is_some(),
                     "the theme button stays in reach"
                 );
-                let closes = app.buttons().any(|(_, a)| *a == CameraAction::Close);
+                let closes = app.buttons().any(|(.., a)| *a == CameraAction::Close);
                 assert_eq!(closes, open, "the open panel closes with its own button");
             }
         }

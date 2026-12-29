@@ -17,7 +17,7 @@ use ab_glyph::Font as _;
 use super::idle::{Idle, Mood};
 use super::{
     BannerHit, BannerLayout, Buttons, CameraAction, Glyph, INK, PUPIL, Palette, Qr, RED, Rect,
-    ThemeButton, WHITE,
+    Shell, ThemeButton, WHITE,
 };
 use crate::draw::{self, Canvas};
 use crate::i18n::Text;
@@ -59,7 +59,7 @@ impl Lid {
     }
 }
 
-fn mix(a: f32, b: f32, t: f32) -> f32 {
+pub(super) fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
@@ -69,9 +69,25 @@ fn ramp(v: f32, from: f32, to: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// One step of a spring from `at` toward `to`. Returns whether it still moves.
+fn spring(
+    (at, v): (&mut f32, &mut f32),
+    to: f32,
+    (stiff, damp, rest): (f32, f32, f32),
+    dt: f32,
+) -> bool {
+    *v += ((to - *at) * stiff - *v * damp * 2.0 * stiff.sqrt()) * dt;
+    *at += *v * dt;
+    if (to - *at).abs() < rest && v.abs() < rest * 20.0 {
+        (*at, *v) = (to, 0.0);
+        return false;
+    }
+    true
+}
+
 /// Blends two pixels, two channels at a time; `f` is 0 to 256.
 #[inline(always)]
-fn lerp(a: u32, b: u32, f: u32) -> u32 {
+pub(super) fn lerp(a: u32, b: u32, f: u32) -> u32 {
     let part = |mask: u32| {
         let (a, b) = (a & mask, b & mask);
         ((a << 8).wrapping_add(b.wrapping_sub(a).wrapping_mul(f)) >> 8) & mask
@@ -142,10 +158,13 @@ enum Tools {
     Wide,
 }
 
-/// The window without the camera panel, and the shape of the picture in it.
+/// The window left of the camera panel, and the shape of the picture in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Stage {
     pub(super) w: f32,
+    /// The width of the whole window, and how much of the camera panel is out, 0 to 1.
+    full: f32,
+    panel: f32,
     pub(super) h: f32,
     pub(super) scale: f32,
     /// The picture's width by its height.
@@ -154,25 +173,52 @@ pub(super) struct Stage {
 }
 
 impl Stage {
-    pub(super) fn new(w: f32, h: f32, scale: f32, aspect: f32, tools: bool) -> Stage {
-        let tools = if !tools || h < 330.0 * scale || w < 340.0 * scale {
+    pub(super) fn new(full: f32, h: f32, scale: f32, aspect: f32, panel: f32) -> Stage {
+        let tools = if h < 330.0 * scale || full < 340.0 * scale {
             Tools::None
-        } else if h > w * 0.95 {
+        } else if h > full * 0.95 {
             Tools::Row
-        } else if w < 420.0 * scale {
+        } else if full < 420.0 * scale {
             Tools::None
-        } else if w < 700.0 * scale {
+        } else if full < 700.0 * scale {
             Tools::Narrow
         } else {
             Tools::Wide
         };
         Stage {
-            w,
+            w: Self::beside(full, scale, panel),
+            full,
+            panel,
             h,
             scale,
             aspect,
             tools,
         }
+    }
+
+    fn beside(full: f32, scale: f32, panel: f32) -> f32 {
+        full - (Shell::sidebar_width(scale) * panel).round()
+    }
+
+    /// The same window once the panel is out or away.
+    fn resting(&self, out: bool) -> Stage {
+        let panel = f32::from(u8::from(out));
+        Stage {
+            w: Self::beside(self.full, self.scale, panel),
+            panel,
+            tools: if out { Tools::None } else { self.tools },
+            ..*self
+        }
+    }
+
+    /// Something that shows only in some widths, 0 to 1, so it fades as the panel moves.
+    fn fades(&self, shows: impl Fn(f32) -> bool) -> f32 {
+        let at = |out| f32::from(u8::from(shows(self.resting(out).w)));
+        mix(at(false), at(true), self.panel)
+    }
+
+    fn same_window(&self, (w, h, scale): (f32, f32, f32)) -> bool {
+        (self.full, self.h, self.scale) == (w, h, scale)
     }
 
     /// How much lower the middle of the lid hangs than its ends.
@@ -227,8 +273,8 @@ impl Pose {
         let lid = (0.235 * s.h).min(190.0 * s.scale);
         let (side, foot) = match s.tools {
             Tools::None => (12.0, 0.0),
-            Tools::Row => (16.0, 84.0),
-            Tools::Narrow => (60.0, 0.0),
+            Tools::Row => (16.0, 106.0),
+            Tools::Narrow => (76.0, 0.0),
             Tools::Wide => (119.0, 0.0),
         };
         let top = lid + Self::shadow(s);
@@ -258,19 +304,37 @@ impl Pose {
         }
     }
 
-    fn at(pull: f32, s: &Stage) -> Pose {
-        let (a, b, t) = if pull < 0.5 {
-            (Self::shut(s), Self::peek(s), pull * 2.0)
-        } else {
-            (Self::peek(s), Self::open(s), pull * 2.0 - 1.0)
-        };
+    fn mix(&self, to: &Pose, t: f32) -> Pose {
         Pose {
-            lid: mix(a.lid, b.lid, t),
-            cy: mix(a.cy, b.cy, t),
-            size: mix(a.size, b.size, t),
-            r: mix(a.r, b.r, t),
-            iris: if pull > 0.06 { 1.0 } else { 0.0 },
+            lid: mix(self.lid, to.lid, t),
+            cy: mix(self.cy, to.cy, t),
+            size: mix(self.size, to.size, t),
+            r: mix(self.r, to.r, t),
+            iris: mix(self.iris, to.iris, t),
         }
+    }
+
+    fn at(pull: f32, s: &Stage) -> Pose {
+        let rest = |out| {
+            let s = &s.resting(out);
+            let mut pose = if pull < 0.5 {
+                Self::shut(s).mix(&Self::peek(s), pull * 2.0)
+            } else {
+                Self::peek(s).mix(&Self::open(s), pull * 2.0 - 1.0)
+            };
+            pose.iris = if pull > 0.06 { 1.0 } else { 0.0 };
+            pose
+        };
+        // Between its two places the panel takes the picture along.
+        rest(false).mix(&rest(true), s.panel)
+    }
+
+    /// Goes along when the place it belongs in moves, and stays as far from it as it was.
+    fn follow(&mut self, from: &Pose, to: &Pose) {
+        self.lid += to.lid - from.lid;
+        self.cy += to.cy - from.cy;
+        self.size += to.size - from.size;
+        self.r += to.r - from.r;
     }
 
     /// Without a picture: a shut lid to read, over a small eye that looks around.
@@ -321,13 +385,7 @@ impl Pose {
             (&mut self.iris, &mut speed.iris, to.iris, 120.0, 1.0, 0.002),
         ] {
             let stiff: f32 = if held && rest > 0.1 { 900.0 } else { stiff };
-            *v += ((to - *at) * stiff - *v * damp * 2.0 * stiff.sqrt()) * dt;
-            *at += *v * dt;
-            if (to - *at).abs() < rest && v.abs() < rest * 20.0 {
-                (*at, *v) = (to, 0.0);
-            } else {
-                moving = true;
-            }
+            moving |= spring((at, v), to, (stiff, damp, rest), dt);
         }
         moving
     }
@@ -343,9 +401,10 @@ pub(super) enum Shape {
 
 impl Shape {
     pub(super) fn of(s: &Stage) -> Shape {
-        if s.w < s.h * 1.15 {
+        // The whole window counts, so the screen does not rearrange while the panel leaves.
+        if s.full < s.h * 1.15 {
             Shape::Tall
-        } else if s.w < 760.0 * s.scale {
+        } else if s.full < 760.0 * s.scale {
             Shape::Side
         } else {
             Shape::Wide
@@ -869,14 +928,22 @@ pub(super) enum Tool {
 }
 
 impl Tool {
+    /// The distance from the line between two points.
+    fn stroke(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        (x - ax - t * dx).hypot(y - ay - t * dy)
+    }
+
+    /// Whether its name always shows, because the icon alone does not say enough.
+    fn needs_name(self) -> bool {
+        matches!(self, Tool::Lens | Tool::Framing)
+    }
+
     /// The glyph in a 24-unit box, as the distance from its strokes.
     fn icon(self, muted: bool, x: f32, y: f32) -> f32 {
         let ring = |cx: f32, cy: f32, r: f32| ((x - cx).hypot(y - cy) - r).abs();
-        let seg = |ax: f32, ay: f32, bx: f32, by: f32| {
-            let (dx, dy) = (bx - ax, by - ay);
-            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-            (x - ax - t * dx).hypot(y - ay - t * dy)
-        };
+        let seg = |ax: f32, ay: f32, bx: f32, by: f32| Self::stroke(x, y, ax, ay, bx, by);
         let line = |points: &[(f32, f32)]| {
             points
                 .windows(2)
@@ -884,17 +951,36 @@ impl Tool {
                 .fold(f32::MAX, f32::min)
         };
         let d = match self {
-            Tool::Lens => ring(12.0, 12.0, 9.0).min(ring(12.0, 12.0, 3.5)),
+            // A camera between two arrows: the next one, please.
+            Tool::Lens => {
+                // The other half of the drawing is the same one upside down.
+                let half = |x: f32, y: f32| {
+                    let seg =
+                        |ax: f32, ay: f32, bx: f32, by: f32| Self::stroke(x, y, ax, ay, bx, by);
+                    seg(12.5, 5.0, 20.5, 5.0)
+                        .min(seg(23.0, 7.5, 23.0, 16.0))
+                        .min(seg(20.5, 5.0, 23.0, 7.5))
+                        .min(seg(8.5, 5.0, 5.5, 2.0))
+                        .min(seg(8.5, 5.0, 5.5, 8.0))
+                        .min(seg(8.5, 5.0, 1.0, 5.0))
+                };
+                half(x, y)
+                    .min(half(24.0 - x, 24.0 - y))
+                    .min(ring(12.0, 12.0, 2.8))
+            }
+            // A face in a frame.
             Tool::Framing => {
                 let (u, v) = ((x - 12.0).abs(), (y - 12.0).abs());
-                let corner = |ax: f32, ay: f32, bx: f32, by: f32| {
-                    let t = ((u - ax) * (bx - ax) + (v - ay) * (by - ay)) / 16.0;
-                    let t = t.clamp(0.0, 1.0);
-                    (u - ax - t * (bx - ax)).hypot(v - ay - t * (by - ay))
+                let corner = Self::stroke(u, v, 5.5, 9.5, 8.0, 9.5)
+                    .min(Self::stroke(u, v, 9.5, 5.5, 9.5, 8.0))
+                    .min(Self::stroke(u, v, 8.0, 9.5, 9.5, 8.0));
+                let eye = (u - 3.0).hypot(y - 9.5) - 0.4;
+                let smile = if y > 13.5 {
+                    ring(12.0, 11.6, 4.4)
+                } else {
+                    (u - 3.97).hypot(y - 13.5)
                 };
-                corner(8.0, 4.0, 8.0, 8.0)
-                    .min(corner(4.0, 8.0, 8.0, 8.0))
-                    .min(ring(12.0, 12.0, 3.0))
+                corner.min(eye).min(smile)
             }
             Tool::Mirror => line(&[(12.0, 3.0), (12.0, 21.0)])
                 .min(line(&[(8.0, 7.0), (3.0, 17.0), (8.0, 17.0), (8.0, 7.0)]))
@@ -974,7 +1060,8 @@ pub(super) struct Now<'a> {
     pub(super) live: Option<(&'a Frame, &'a Facts)>,
     /// What waits without a picture, or what waited until just now, and the code it shows.
     pub(super) idle: Option<(&'a Idle, Option<&'a Qr>)>,
-    pub(super) banner: Option<&'a BannerView>,
+    /// The update notice, also while it leaves, and whether it is still wanted.
+    pub(super) banner: Option<(&'a BannerView, bool)>,
     pub(super) banner_hover: Option<BannerHit>,
     /// The buttons at the top, if the window has room for them.
     pub(super) header: bool,
@@ -1059,7 +1146,7 @@ enum Face {
     Mono,
 }
 
-pub(super) struct Eyelid {
+pub(crate) struct Eyelid {
     pub(super) pull: Option<Pull>,
     pose: Option<Pose>,
     speed: Pose,
@@ -1073,6 +1160,14 @@ pub(super) struct Eyelid {
     tab_width: f32,
     /// How much of the controls shows.
     tools: f32,
+    /// How much of the camera panel is out and how fast it moves, and how much of the update notice.
+    /// The first drawing of a window starts where they belong.
+    panel: Option<f32>,
+    panel_speed: f32,
+    notice: Option<f32>,
+    /// The control under the mouse, and how much of its name shows.
+    named: Option<Tool>,
+    name: f32,
     /// How much of the waiting screen shows, and since when it waits for the phone.
     idle: f32,
     waits: Option<Instant>,
@@ -1088,6 +1183,8 @@ impl Eyelid {
     /// How long the eye looks around for the phone, so a forgotten window does not draw all day.
     const SEARCH: Duration = Duration::from_secs(20);
     const PILL: f32 = 46.0;
+    /// The word on the lid that others see.
+    const WORD: &str = "A…";
 
     pub(super) fn on_pill(&self, at: Option<(f32, f32)>) -> bool {
         at.is_some_and(|(x, y)| self.tab.contains(x, y))
@@ -1106,6 +1203,11 @@ impl Eyelid {
             tab: nowhere,
             tab_width: 0.0,
             tools: 0.0,
+            panel: None,
+            panel_speed: 0.0,
+            notice: None,
+            named: None,
+            name: 0.0,
             idle: 1.0,
             waits: None,
             look: (0.0, 0.0),
@@ -1115,11 +1217,59 @@ impl Eyelid {
         }
     }
 
+    /// The shut lid as a still picture, for others to see instead of the phone. It is the same
+    /// everywhere: Akuku's own colors, whatever theme, language or phone this computer has.
+    pub(crate) fn still(w: usize, h: usize) -> Vec<u32> {
+        let mut buf = vec![0; w * h];
+        let mut c = Canvas {
+            buf: &mut buf,
+            w,
+            h,
+        };
+        let skin = Skin::new(&Palette::akuku(false));
+        let (width, height) = (w as f32, h as f32);
+        let side = width.min(height);
+        let stage = Stage::new(width, height, side / 540.0, 1.0, 0.0);
+        // No pill hangs in front of the eye here, so a little more of it shows.
+        let mut pose = Pose::shut(&stage);
+        pose.cy = pose.lid - pose.r + 0.09 * side;
+        Scene::new(&pose, &stage, (0.0, 0.0), None, &skin).draw(&mut c);
+        let size = 0.3 * side;
+        let word = Mask::text(Self::font(Face::Display, Self::WORD), size, Self::WORD);
+        let y = 0.44 * height - Mask::base(size);
+        word.paint(&mut c, (width - word.w as f32) / 2.0, y, 1.0, |_| skin.text);
+        buf
+    }
+
     /// Starts from a window where nothing moves.
     #[cfg(test)]
     pub(super) fn rest(&mut self, idle: bool) {
         self.idle = f32::from(u8::from(idle));
         self.tools = 1.0;
+    }
+
+    /// Moves the camera panel out or away with the spring of the lid, from wherever it is now.
+    /// Returns how much of it is out, 0 to 1.
+    pub(super) fn slide(&mut self, out: bool, window: (f32, f32, f32)) -> f32 {
+        let to = f32::from(u8::from(out));
+        if !self.stage.is_some_and(|s| s.same_window(window)) {
+            // A new size is not a move of the panel.
+            (self.panel, self.panel_speed) = (None, 0.0);
+        }
+        let mut at = self.panel.unwrap_or(to);
+        let dt = self.last.elapsed().as_secs_f32().min(0.034);
+        let steps = (dt * 480.0).ceil().max(1.0);
+        for _ in 0..steps as usize {
+            let speed = &mut self.panel_speed;
+            spring((&mut at, speed), to, (150.0, 0.86, 0.001), dt / steps);
+            // It has nowhere further to go.
+            if !(0.0..=1.0).contains(&at) {
+                at = at.clamp(0.0, 1.0);
+                self.panel_speed = 0.0;
+            }
+        }
+        self.panel = Some(at);
+        at
     }
 
     pub(super) fn since_drawn(&self) -> Duration {
@@ -1129,6 +1279,19 @@ impl Eyelid {
     /// How far right the lid reaches, which is where the camera panel begins.
     pub(super) fn stage_width(&self) -> f32 {
         self.stage.map_or(0.0, |s| s.w)
+    }
+
+    /// Pretends that the last drawing was `ms` ago.
+    #[cfg(test)]
+    pub(super) fn wait(&mut self, ms: u64) {
+        self.last = Instant::now()
+            .checked_sub(Duration::from_millis(ms))
+            .unwrap();
+    }
+
+    /// How far right of its open place the camera panel is now.
+    pub(super) fn panel_away(&self) -> f32 {
+        self.stage.map_or(0.0, |s| s.w - s.resting(true).w)
     }
 
     /// Whether the last screen without a picture is still sliding away.
@@ -1168,7 +1331,7 @@ impl Eyelid {
     }
 
     /// Takes the time from now on. The still pictures in the tests do not move at all.
-    fn ease(at: &mut f32, to: f32, amount: f32) -> bool {
+    pub(super) fn ease(at: &mut f32, to: f32, amount: f32) -> bool {
         *at += (to - *at) * amount;
         if (to - *at).abs() < 0.01 {
             *at = to;
@@ -1176,8 +1339,14 @@ impl Eyelid {
         *at != to
     }
 
-    /// Moves everything to now. Returns whether anything still moves.
-    fn step(&mut self, stage: &Stage, now: &Now) -> bool {
+    /// How much of the way something quick goes in the time of this drawing.
+    pub(super) fn soon(&self) -> f32 {
+        1.0 - (-self.dt * 12.0).exp()
+    }
+
+    /// Moves everything to now. `before` is the stage of the last drawing, if the camera panel has
+    /// moved since then. Returns whether anything still moves.
+    fn step(&mut self, stage: &Stage, before: Option<Stage>, now: &Now) -> bool {
         let at = Instant::now();
         let dt = at.duration_since(self.last).as_secs_f32().min(0.034);
         (self.last, self.dt) = (at, dt);
@@ -1187,11 +1356,15 @@ impl Eyelid {
             _ => now.lid.pull(),
         };
         let mood = now.idle.map_or(Mood::Scan, |(idle, _)| idle.mood);
-        let to = match now.live {
-            Some(_) => Pose::at(pull, stage),
-            None => Pose::idle(stage, mood),
+        let place = |s: &Stage| match now.live {
+            Some(_) => Pose::at(pull, s),
+            None => Pose::idle(s, mood),
         };
+        let to = place(stage);
         let mut pose = self.pose.unwrap_or(to);
+        if let Some(before) = before {
+            pose.follow(&place(&before), &to);
+        }
         let mut moving = false;
         let steps = (dt * 480.0).ceil().max(1.0);
         for _ in 0..steps as usize {
@@ -1199,13 +1372,15 @@ impl Eyelid {
         }
         self.pose = Some(pose);
 
-        let soon = 1.0 - (-dt * 12.0).exp();
+        let soon = self.soon();
         let resting = now.lid == Lid::Open && !held && now.activity.elapsed() > Self::REST;
         let shown = pull >= 0.25 && !resting;
         let want = f32::from(u8::from(shown || now.drag.is_some()));
         moving |= Self::ease(&mut self.tools, want, soon);
         let idle = f32::from(u8::from(now.live.is_none()));
         moving |= Self::ease(&mut self.idle, idle, 1.0 - (-dt * 9.0).exp());
+        let notice = f32::from(u8::from(now.banner.is_some_and(|(_, wanted)| wanted)));
+        moving |= Self::ease(self.notice.get_or_insert(notice), notice, soon);
 
         // The pupil follows the mouse, and looks around while the phone is on its way.
         if now.live.is_some() || mood != Mood::Wait {
@@ -1241,17 +1416,16 @@ impl Eyelid {
         stage: &Stage,
         now: &Now,
     ) -> (bool, BannerLayout) {
-        if self.stage != Some(*stage) {
+        let window = (stage.full, stage.h, stage.scale);
+        let before = self.stage.replace(*stage);
+        if !before.is_some_and(|s| s.same_window(window)) {
             // A new size is not a move of the lid. The shape of the waiting eye's picture is moot.
-            let same = |s: Stage| (s.w, s.h, s.scale) == (stage.w, stage.h, stage.scale);
-            if !self.stage.is_some_and(same) {
-                self.masks.clear();
-                self.speed = Pose::default();
-                self.pose = None;
-            }
-            self.stage = Some(*stage);
+            self.masks.clear();
+            self.speed = Pose::default();
+            self.pose = None;
         }
-        let mut moving = self.step(stage, now);
+        let before = before.filter(|s| s.panel != stage.panel && s.aspect == stage.aspect);
+        let mut moving = self.step(stage, before, now);
         let pose = self.pose.unwrap_or_default();
         let frame = now.live.map(|(frame, _)| frame);
         Scene::new(&pose, stage, self.look, frame, &now.skin).draw(c);
@@ -1266,8 +1440,20 @@ impl Eyelid {
         {
             // The whole screen is painted on the lid, so it leaves and comes back with it.
             let lift = (self.idle - 1.0) * stage.h;
-            let notice = now.banner.map(|view| (view, now.banner_hover));
-            banner = idle.draw(c, stage, &now.skin, lift, qr, notice);
+            let shows = self.notice.unwrap_or(0.0);
+            let notice = now.banner.filter(|_| shows > 0.0);
+            banner = idle.draw(
+                c,
+                stage,
+                &now.skin,
+                lift,
+                qr,
+                notice.map(|(view, _)| (view, now.banner_hover, shows)),
+            );
+            if !notice.is_some_and(|(_, wanted)| wanted) {
+                // Nobody answers a notice that is already leaving.
+                banner = BannerLayout::default();
+            }
         }
         let pulled = pose.pulled(stage);
         // The pill shrinks with a very small window, so it never covers the whole eye.
@@ -1280,7 +1466,7 @@ impl Eyelid {
             if pulled > 0.0 {
                 self.corners(c, stage, pulled, now.skin.socket_text);
             }
-            self.knobs(c, stage, &pose, pulled, facts, now);
+            moving |= self.knobs(c, stage, &pose, pulled, facts, now);
             moving |= self.handle(c, stage, u, &pose, pulled, facts, now);
         }
         self.header(c, stage, pulled, now);
@@ -1324,7 +1510,7 @@ impl Eyelid {
             if alpha <= 0.0 || text.is_empty() || bottom < size * 0.9 {
                 continue;
             }
-            let arc = self.mask(format!("a{text}"), || {
+            let arc = self.mask(format!("a{w} {text}"), || {
                 let font = Self::font(Face::Display, text);
                 let long = draw::measure(font, Mask::px(font, size), text);
                 let size = size * (w * 0.86 / long).min(1.0);
@@ -1451,13 +1637,13 @@ impl Eyelid {
         let y = (pose.lid - lift).clamp(4.0 * u, (h - 54.0 * u).max(4.0 * u));
         self.tab = Rect::new(x, y, tw, th);
         let blur = 14.0 * u;
-        let shadow = self.mask(format!("s{tw}"), || Mask::pill_shadow(tw, th, blur));
+        let shadow = self.mask(format!("s{tw} {th}"), || Mask::pill_shadow(tw, th, blur));
         shadow.paint(c, x - blur, y - blur + 5.0 * u, 0.42, |_| 0);
-        let pill = self.mask(format!("p{tw}"), || Mask::pill(tw, th));
+        let pill = self.mask(format!("p{tw} {th}"), || Mask::pill(tw, th));
         pill.paint(c, x, y, 1.0, |_| INK);
         let mid = y + th / 2.0;
         let mut at = x + (tw - content) / 2.0 - 2.0 * u;
-        let spot = self.mask(format!("d{live}"), || {
+        let spot = self.mask(format!("d{live}{dot}"), || {
             Mask::shape(dot + 2.0, dot + 2.0, |px, py| {
                 let r = dot / 2.0;
                 let d = (px - r - 1.0).hypot(py - r - 1.0) - r;
@@ -1500,7 +1686,8 @@ impl Eyelid {
     }
 
     /// The controls: small ones beside the whole picture, with their names under them, and wider
-    /// ones with the name inside over the picture that fills the window.
+    /// ones with the name inside over the picture that fills the window. Without room for names, the
+    /// clear icons say theirs only under the mouse. Returns whether a name still comes or goes.
     fn knobs(
         &mut self,
         c: &mut Canvas,
@@ -1509,12 +1696,14 @@ impl Eyelid {
         pulled: f32,
         facts: &Facts,
         now: &Now,
-    ) {
-        if self.tools <= 0.0 || stage.tools == Tools::None {
-            return;
+    ) -> bool {
+        // The camera panel holds them all, so they make way for it before the picture moves over.
+        let away = ramp(stage.panel, 0.0, 0.3);
+        if self.tools <= 0.0 || stage.tools == Tools::None || away >= 1.0 {
+            return false;
         }
         let s = stage.scale;
-        let alpha = self.tools * ramp(pulled, 0.1, 0.4) * (1.0 - self.idle);
+        let alpha = self.tools * ramp(pulled, 0.1, 0.4) * (1.0 - self.idle) * (1.0 - away);
         let full = ((pulled - 0.5) * 2.0).clamp(0.0, 1.0);
         let kh = Self::PILL * s;
         let slides = |k: &Knob| matches!(k.action, Some(Action::Slide(..)));
@@ -1522,23 +1711,38 @@ impl Eyelid {
         if stage.tools == Tools::Row {
             let room = stage.w - 24.0 * s;
             let gap = 8.0 * s;
-            let wide = |k: &&Knob| if slides(k) { 92.0 * s } else { kh };
             let mut shown: Vec<&Knob> = facts.knobs.iter().collect();
-            let long = |shown: &[&Knob]| shown.iter().map(|k| wide(k) + gap).sum::<f32>() - gap;
-            if long(&shown) > room {
+            let long = |shown: &[&Knob], slider: f32| {
+                let wide = |k: &&Knob| match k {
+                    k if slides(k) => slider,
+                    k if k.tool.needs_name() => 64.0 * s,
+                    _ => kh,
+                };
+                let widths: Vec<f32> = shown.iter().map(wide).collect();
+                (widths.iter().map(|w| w + gap).sum::<f32>() - gap, widths)
+            };
+            // The sliders give way first.
+            let sliders = shown.iter().filter(|k| slides(k)).count().max(1) as f32;
+            let spare = (room - long(&shown, 0.0).0) / sliders;
+            if spare < 74.0 * s {
                 shown.retain(|k| !slides(k));
             }
-            let mut x = (stage.w - long(&shown)) / 2.0;
-            let y = (pose.cy + pose.size / 2.0 + 18.0 * s).min(stage.h - kh - 10.0 * s);
-            for knob in shown {
-                places.push((knob, Rect::new(x.round(), y.round(), wide(&knob), kh)));
-                x += wide(&knob) + gap;
+            let (length, widths) = long(&shown, spare.min(92.0 * s).floor());
+            let mut x = (stage.w - length) / 2.0;
+            // Under them their names, and in the corner the picture size.
+            let foot = kh + 54.0 * s;
+            let y = (pose.cy + pose.size / 2.0 + 18.0 * s).min(stage.h - foot);
+            for (knob, wide) in shown.into_iter().zip(widths) {
+                places.push((knob, Rect::new(x.round(), y.round(), wide, kh)));
+                x += wide + gap;
             }
         } else {
             let wide = stage.tools == Tools::Wide;
-            let column = (stage.w - Pose::peek(stage).picture(stage).w) / 2.0;
-            let gap = if wide { mix(78.0, 64.0, full) } else { 58.0 } * s;
-            let middle = mix(Pose::peek(stage).cy, 0.55 * stage.h, full);
+            let rest = stage.resting(false);
+            let peek = Pose::peek(&rest);
+            let column = (rest.w - peek.picture(&rest).w) / 2.0;
+            let gap = if wide { mix(78.0, 64.0, full) } else { 64.0 } * s;
+            let middle = mix(peek.cy, 0.55 * stage.h, full);
             for left in [true, false] {
                 let side: Vec<&Knob> = facts
                     .knobs
@@ -1566,9 +1770,76 @@ impl Eyelid {
                 }
             }
         }
+        let mut moving = false;
+        if stage.tools != Tools::Wide {
+            let under = |(_, r): &&(&Knob, Rect)| now.cursor.is_some_and(|(x, y)| r.contains(x, y));
+            let over = places.iter().find(under).map(|(k, _)| k.tool);
+            if over.is_some() && over != self.named {
+                (self.named, self.name) = (over, 0.0);
+            }
+            let to = f32::from(u8::from(over.is_some()));
+            let soon = self.soon();
+            moving = Self::ease(&mut self.name, to, soon);
+        }
         for (knob, r) in places {
             self.knob(c, stage, r, knob, alpha, full, now);
+            if stage.tools != Tools::Wide {
+                self.name(c, stage, &r, knob, alpha, full, now);
+            }
         }
+        moving
+    }
+
+    /// The name under a control that has no room for it inside.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the place, the knob and the state it is in"
+    )]
+    fn name(
+        &mut self,
+        c: &mut Canvas,
+        stage: &Stage,
+        r: &Rect,
+        knob: &Knob,
+        alpha: f32,
+        full: f32,
+        now: &Now,
+    ) {
+        let s = stage.scale;
+        let shows = if knob.tool.needs_name() {
+            alpha
+        } else if self.named == Some(knob.tool) {
+            alpha * self.name
+        } else {
+            return;
+        };
+        // Its neighbor's name may stand right beside it.
+        let room = match (stage.tools, knob.tool) {
+            (Tools::Narrow, _) => 64.0,
+            (_, Tool::Lens | Tool::Framing) => 68.0,
+            (_, Tool::Mirror) => 54.0,
+            _ => 92.0,
+        } * s;
+        let font = Self::font(Face::Bold, &knob.label);
+        let long = draw::measure(font, Mask::px(font, 11.5 * s), &knob.label);
+        let size = 11.5 * s * (room / long.max(1.0)).clamp(0.78, 1.0);
+        let text = Self::fitted(Face::Bold, size, &knob.label, room + 1.0);
+        let text = self.text(Face::Bold, size, &text);
+        let w = text.w as f32;
+        let x = (r.x + (r.w - w) / 2.0).clamp(4.0 * s, stage.w - w - 4.0 * s);
+        let y = r.bottom() + 2.0 * s;
+        // An open picture may reach under the name.
+        let open = Pose::open(stage).picture(stage);
+        let covered = open.bottom() > y && open.x < x + w && open.right() > x;
+        let dark = if covered { full } else { 0.0 };
+        if dark > 0.0 {
+            let h = 18.0 * s;
+            let ground = (INK, 0.72 * dark * shows);
+            c.round_rect(x - 4.0 * s, y, w + 8.0 * s, h, h / 2.0, ground);
+        }
+        let ink = lerp(now.skin.socket_text, WHITE, (dark * 256.0) as u32);
+        let y = y + 13.0 * s - Mask::base(size);
+        text.paint(c, x, y, shows, |_| ink);
     }
 
     #[allow(
@@ -1608,7 +1879,7 @@ impl Eyelid {
         });
         let lit = matches!(knob.tool, Tool::Framing | Tool::Mirror) && knob.on;
         let color = if lit { now.skin.word } else { WHITE };
-        let side = 20.0 * s;
+        let side = if knob.tool.needs_name() { 23.0 } else { 20.0 } * s;
         let inside = if wide { full } else { 0.0 };
         let icon = self.icon(knob.tool, !knob.on, side);
         let x = r.x + mix((r.w - side) / 2.0, 13.0 * s, inside) - 1.0;
@@ -1691,22 +1962,18 @@ impl Eyelid {
         let size = 13.0 * s;
         let icon = 15.0 * s;
         // Beside the open camera panel only the symbol fits.
-        let named = live.is_none() || stage.w >= 740.0 * s;
-        let name = if named { now.theme.name.as_str() } else { "" };
-        let name = self.text(Face::Bold, size, name);
-        let width = if named {
-            name.w as f32 + icon + 28.0 * s
-        } else {
-            side
-        };
+        let named = stage.fades(|w| live.is_none() || w >= 740.0 * s);
+        let name = self.text(Face::Bold, size, &now.theme.name);
+        let width = mix(side, name.w as f32 + icon + 28.0 * s, named);
         if live.is_some() || width < stage.w * 0.42 {
             let r = Rect::new(right - width, 9.0 * s, width, side);
             c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.3, ground(now.theme.hover));
-            let inset = if named { 11.0 * s } else { (side - icon) / 2.0 };
+            let inset = mix((side - icon) / 2.0, 11.0 * s, named);
             let (cx, cy) = (r.x + inset + icon / 2.0, r.y + r.h / 2.0);
             c.contrast(cx, cy, icon / 2.0, 1.6 * s, (ink, alpha));
             let y = cy + size * 0.36 - Mask::base(size);
-            name.paint(c, r.x + 17.0 * s + icon, y, alpha, |_| ink);
+            let shows = alpha * ramp(named, 0.7, 1.0);
+            name.paint(c, r.x + 17.0 * s + icon, y, shows, |_| ink);
             if alpha > 0.5 {
                 self.theme = Some(r);
             }
@@ -1762,8 +2029,11 @@ impl Eyelid {
         // The middle belongs to the pill and the words above it.
         let middle = if now.live.is_some() { 150.0 } else { 0.0 };
         let left = if dark { 24.0 } else { 18.0 } * s;
-        let room = right.min(stage.w / 2.0 - middle * s) - left;
-        if room < 200.0 * s && now.live.is_some() || room < 90.0 * s {
+        let room = |w: f32| (w - (stage.w - right)).min(w / 2.0 - middle * s) - left;
+        let least = if now.live.is_some() { 200.0 } else { 90.0 } * s;
+        let alpha = alpha * ramp(stage.fades(|w| room(w) >= least), 0.5, 1.0);
+        let room = room(stage.w);
+        if alpha <= 0.0 || room < 40.0 * s {
             return;
         }
         let size = 13.0 * s;
@@ -1807,7 +2077,7 @@ mod tests {
     /// Draws one resting state over a picture.
     fn scene(pull: f32, w: usize, h: usize, frame: &Frame) -> (Stage, Vec<u32>) {
         let aspect = frame.width as f32 / frame.height as f32;
-        let stage = Stage::new(w as f32, h as f32, 1.0, aspect, true);
+        let stage = Stage::new(w as f32, h as f32, 1.0, aspect, 0.0);
         let mut buf = vec![0; w * h];
         let mut c = Canvas {
             buf: &mut buf,
@@ -1874,7 +2144,7 @@ mod tests {
             // Around the eye the picture has two colors, so look for the tone of its edge.
             let tone = {
                 let p = Photo::new(
-                    &Stage::new(9.0, 9.0, 1.0, 1.0, true),
+                    &Stage::new(9.0, 9.0, 1.0, 1.0, 0.0),
                     Rect::new(0.0, 0.0, 9.0, 9.0),
                     &frame,
                     1.0,

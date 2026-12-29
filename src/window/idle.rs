@@ -1,7 +1,7 @@
 //! The window without a picture: the lid is shut, and what to do next is written on it. Under it the
 //! eye looks for the phone.
 
-use super::eyelid::{Pose, Shape, Skin, Stage};
+use super::eyelid::{Pose, Shape, Skin, Stage, mix};
 use super::{
     Align, BannerHit, BannerLayout, Board, Font, INK, Mark, Op, Qr, RED, SOFT, TextColors, WHITE,
     draw_banner,
@@ -276,7 +276,8 @@ impl Idle {
         })
     }
 
-    /// Draws the screen, moved up by `lift`, which is negative while the lid leaves.
+    /// Draws the screen, moved up by `lift`, which is negative while the lid leaves. The notice comes
+    /// with how much of it is there, 0 to 1.
     pub(super) fn draw(
         &self,
         c: &mut Canvas,
@@ -284,22 +285,26 @@ impl Idle {
         skin: &Skin,
         lift: f32,
         qr: Option<&Qr>,
-        notice: Option<(&BannerView, Option<BannerHit>)>,
+        notice: Option<(&BannerView, Option<BannerHit>, f32)>,
     ) -> BannerLayout {
         let (w, h, s) = (stage.w, stage.h, stage.scale);
         let shape = Shape::of(stage);
+        let there = notice.map_or(0.0, |(.., there)| there);
         let mut top = 46.0 * s;
         let mut layout = BannerLayout::default();
-        if let Some((view, hovered)) = notice {
+        if let Some((view, hovered, _)) = notice {
             // Beside the code there is no room for it but over the eye.
             let (side, y) = match shape {
                 Shape::Side => (12.0 * s, h - 42.0 * s - lift),
                 _ if w >= 900.0 * s => (220.0 * s, 8.0 * s + lift),
                 _ => (12.0 * s, 50.0 * s + lift),
             };
-            layout = draw_banner(c, y, side, w - side, s, view, hovered);
+            // It comes from the nearest edge of the window, and the rest makes room as it does.
+            let edge = if shape == Shape::Side { h } else { -44.0 * s };
+            let at = mix(edge, y, there);
+            layout = draw_banner(c, at, side, w - side, s, view, hovered);
             if shape != Shape::Side {
-                top = y - lift + 44.0 * s;
+                top = mix(top, y - lift + 44.0 * s, there);
             }
         }
         let lid = Pose::idle(stage, self.mood).lid();
@@ -313,7 +318,7 @@ impl Idle {
         match shape {
             Shape::Wide => {
                 let u = (w / 960.0).min(h / 540.0).clamp(0.75 * s, 1.6 * s);
-                let high = if notice.is_some() { top } else { 34.0 * u };
+                let high = mix(34.0 * u, top, there);
                 let room = lid - 2.0 * line - high;
                 let side = qr.map_or(0.0, |qr| qr.fitted(room.min(0.36 * w)) as f32);
                 if let Some(qr) = qr {

@@ -279,9 +279,13 @@ pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(dat
 cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');
 live-before-told ;; contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (true) status(paused || stalled ? en('covered') : text, 'ok');
 pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.set_paused(on == "1"); ==> let _ = on;
-cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if let Err(e) = cover.stamp() { ==> if let Err(e) = Err::<(), &str>("") {
-cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV); ==> let _ = &cover;
-cover-odd-origin ;; cargo:cover_fits_every_size_without_panicking ;; src/output.rs: let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1); ==> let (ox, oy) = ((w - side) / 2, (h - side) / 2);
+cover-plain ;; cargo:cover_draws_the_shut_lid ;; src/output.rs: if let Err(e) = cover.paint() { ==> if let Err(e) = Err::<(), &str>("") {
+cover-black ;; cargo:cover_that_cannot_be_drawn_is_the_idle_slate ;; src/output.rs: crate::sink::fill_yuyv(&mut slate, crate::sink::IDLE_YUYV); ==> let _ = &mut slate;
+cover-skewed ;; cargo:cover_draws_the_shut_lid ;; src/output.rs: line.copy_from_slice(&data[y * stride..][..w * 2]); ==> line.copy_from_slice(&data[y * w * 2..][..w * 2]);
+panel-jumps ;; cargo:the_panel_slides_with_the_picture_and_turns_back_without_a_jump ;; src/window/eyelid.rs: let mut at = self.panel.unwrap_or(to); ==> let mut at = to;
+panel-clicks-stay ;; cargo:the_panel_slides_with_the_picture_and_turns_back_without_a_jump ;; src/window.rs: let dx = self.eyelid.panel_away(); ==> let dx = 0.0;
+name-over-picture ;; cargo:icons_say_their_name_beside_the_picture ;; src/window/eyelid.rs: Tools::Narrow => (76.0, 0.0), ==> Tools::Narrow => (60.0, 0.0),
+icons-say-nothing ;; cargo:icons_say_their_name_beside_the_picture ;; src/window/eyelid.rs: matches!(self, Tool::Lens | Tool::Framing) ==> false
 starts-on-air ;; cargo:no_session_starts_on_air ;; src/shared.rs: s.lid = Lid::Peek; ==> s.lid = Lid::Open;
 comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if false {
 restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if true {
@@ -306,7 +310,7 @@ unlocked-too-soon ;; cargo:a_locked_phone_comes_back_covered_however_short_the_l
 change-excuses-lock ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: && left.is_none_or(|left| t > left) ==> && (left.is_none() || true)
 stray-picture-uncovers ;; cargo:pictures_that_slip_through_a_long_break_do_not_end_it ;; src/output.rs: const STEADY: Duration = Duration::from_millis(300); ==> const STEADY: Duration = Duration::ZERO;
 long-break-on-air ;; cargo:a_long_break_shuts_the_lid_even_if_nobody_said_why ;; src/output.rs: (self.stall.lasts(now) || shared.is_away()) ==> shared.is_away()
-shut-lid-shows-picture ;; cargo:only_a_raised_lid_shows_the_picture ;; src/window/eyelid.rs: iris: if pull > 0.06 { 1.0 } else { 0.0 }, ==> iris: 1.0,
+shut-lid-shows-picture ;; cargo:only_a_raised_lid_shows_the_picture ;; src/window/eyelid.rs: pose.iris = if pull > 0.06 { 1.0 } else { 0.0 }; ==> pose.iris = 1.0;
 space-skips-peek ;; cargo:space_peeks_first_and_covers_at_once ;; src/window/eyelid.rs: lid => lid.step(true), ==> _ => Lid::Open,
 loss-not-said ;; cargo:a_lost_picture_says_so_before_the_code_comes_back ;; src/window.rs: self.lost = Some(Instant::now()); ==> self.lost = None;
 eyelid-hides-edges ;; cargo:peeking_shows_the_picture_to_its_very_edges ;; src/window/eyelid.rs: let size = room.min((s.w - 2.0 * side * s.scale).max(1.0) / s.aspect); ==> let size = room * 1.2;

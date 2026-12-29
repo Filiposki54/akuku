@@ -203,11 +203,13 @@ async function runWindows() {
       await sleep(3000);
       // Edge's fake camera pulses, so one frame can be almost flat. Keep the most varied of 2 seconds.
       const first = capture(160, 90).data;
-      let { mean, sd } = lumaStats(first, false), dark = 0, tile = 0;
-      // The cover is dark but for the yellow tile in the middle, and Edge's fake camera is bright all over.
+      let { mean, sd } = lumaStats(first, false), dark = 0, lid = 0;
+      // The cover is a yellow lid nearly all over, and blank is the dark slate. Edge's fake camera is
+      // bright and never this yellow.
       for (let i = 0; i < first.length; i += 4) {
-        if ((first[i] + first[i + 1] + first[i + 2]) / 3 < 60) dark += 4;
-        else if (first[i] > 150) tile += 4;
+        const [r, g, b] = first.subarray(i, i + 3);
+        if ((r + g + b) / 3 < 60) dark += 4;
+        else if (r > 190 && g > 140 && r > g && b < 90) lid += 4;
       }
       for (let i = 0; i < 10; i++) {
         await sleep(200); // sleep-ok: samples the pulse over time
@@ -215,7 +217,7 @@ async function runWindows() {
         if (next.sd > sd) ({ mean, sd } = next);
       }
       const s = stream.getVideoTracks()[0].getSettings();
-      text += `\n${cam.label}: ${s.width}x${s.height} ${Math.round(s.frameRate)} fps mean=${mean.toFixed(1)} sd=${sd.toFixed(1)} cover=${dark < first.length * 0.7 ? 'no' : tile > first.length * 0.01 ? 'yes' : 'blank'}`;
+      text += `\n${cam.label}: ${s.width}x${s.height} ${Math.round(s.frameRate)} fps mean=${mean.toFixed(1)} sd=${sd.toFixed(1)} cover=${lid > first.length * 0.7 ? 'yes' : dark > first.length * 0.7 ? 'blank' : 'no'}`;
       // The DirectShow camera is "Akuku". Windows adds a translated suffix to the Media Foundation
       // camera, such as "Akuku (Windows Virtual Camera)" or "Akuku (Wirtualny aparat fotograficzny
       // systemu Windows)", so any other Akuku label is that one.

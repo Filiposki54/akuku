@@ -464,84 +464,57 @@ fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<Vide
     }
 }
 
-/// What others see under the lid instead of the phone: the idle slate with the Akuku app tile
-/// centred on it, built once per frame size and copied into the virtual camera.
+/// What others see instead of the phone: the shut lid of the window as a still picture, built once
+/// per frame size and copied into the virtual camera.
 struct Cover {
     width: u32,
     height: u32,
-    /// Where the tile's top-left corner went, even in both axes so YUYV macropixels stay aligned.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "only the cover tests read the origin")
-    )]
-    at: (u32, u32),
     yuyv: Vec<u8>,
-    scale_yuyv: Scaler,
 }
 
 impl Cover {
     fn new(width: u32, height: u32) -> Self {
-        let mut cover = Cover {
-            width,
-            height,
-            at: (0, 0),
-            yuyv: vec![0; (width as usize) * (height as usize) * 2],
-            scale_yuyv: Scaler::default(),
-        };
-        crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV);
-        if let Err(e) = cover.stamp() {
+        let mut cover = Self::blank(width, height);
+        if let Err(e) = cover.paint() {
             // The plain slate still covers the picture.
             eprintln!("Could not draw the cover: {e}");
         }
         cover
     }
 
-    /// Renders the vector brand mark directly at `side x side` over the idle slate, so the cover
-    /// stays crisp at 720p, 1080p and 4K instead of upscaling a 64x64 bitmap.
-    fn tile(side: usize) -> Video {
-        let mut pixels = vec![IDLE_COLOR; side * side];
-        let mut canvas = crate::draw::Canvas {
-            buf: &mut pixels,
-            w: side,
-            h: side,
-        };
-        canvas.brand_icon(0.0, 0.0, side as f32);
-        let mut rgba = Video::new(Pixel::RGBA, side as u32, side as u32);
-        let stride = rgba.stride(0);
-        let data = rgba.data_mut(0);
-        for y in 0..side {
-            let row = &pixels[y * side..][..side];
-            let dst = &mut data[y * stride..][..side * 4];
-            for (&rgb, px) in row.iter().zip(dst.as_chunks_mut::<4>().0) {
-                px[0] = (rgb >> 16) as u8;
-                px[1] = (rgb >> 8) as u8;
-                px[2] = rgb as u8;
-                px[3] = 255;
-            }
+    /// The idle slate, which is a cover too.
+    fn blank(width: u32, height: u32) -> Self {
+        let mut slate = vec![0; (width as usize) * (height as usize) * 2];
+        crate::sink::fill_yuyv(&mut slate, crate::sink::IDLE_YUYV);
+        Cover {
+            width,
+            height,
+            yuyv: slate,
         }
-        rgba
     }
 
-    /// Stamps the tile centred over the idle slate. Any ffmpeg error leaves the plain idle fill in
-    /// place: a cover without the tile is still a cover.
-    fn stamp(&mut self) -> Result<(), ffmpeg::Error> {
+    /// Draws the lid at the size of the frame itself, so it is sharp at 720p, 1080p and 4K. An error
+    /// leaves the slate as it is.
+    fn paint(&mut self) -> Result<(), ffmpeg::Error> {
         let (w, h) = (self.width as usize, self.height as usize);
-        let side = ((w.min(h) / 3) & !1).max(2);
-        if side > w || side > h {
-            return Ok(());
+        let pixels = crate::window::eyelid::Eyelid::still(w, h);
+        let mut rgba = Video::new(Pixel::RGBA, self.width, self.height);
+        let stride = rgba.stride(0);
+        for (row, line) in pixels
+            .chunks_exact(w)
+            .zip(rgba.data_mut(0).chunks_mut(stride))
+        {
+            for (&rgb, px) in row.iter().zip(line.as_chunks_mut::<4>().0) {
+                let [_, r, g, b] = rgb.to_be_bytes();
+                *px = [r, g, b, 255];
+            }
         }
-        let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1);
-        let (scaled, _) =
-            self.scale_yuyv
-                .run(&Self::tile(side), Pixel::YUYV422, side as u32, side as u32)?;
-        let stride = scaled.stride(0);
-        let data = scaled.data(0);
-        for y in 0..side {
-            let src = &data[y * stride..][..side * 2];
-            let dst = &mut self.yuyv[((oy + y) * w + ox) * 2..][..side * 2];
-            dst.copy_from_slice(src);
+        let mut scaler = Scaler::default();
+        let (yuyv, _) = scaler.run(&rgba, Pixel::YUYV422, self.width, self.height)?;
+        let (stride, data) = (yuyv.stride(0), yuyv.data(0));
+        for (y, line) in self.yuyv.chunks_exact_mut(w * 2).enumerate() {
+            line.copy_from_slice(&data[y * stride..][..w * 2]);
         }
-        self.at = (ox as u32, oy as u32);
         Ok(())
     }
 }
@@ -1530,67 +1503,43 @@ mod tests {
         }
     }
 
+    /// A yellow lid over a darker socket, with the eye between them, and nothing else that moves,
+    /// at every shape and size a camera has.
     #[test]
-    fn cover_keeps_the_idle_slate_in_the_corners() {
-        for (width, height) in [(320u32, 240u32), (641, 361)] {
+    fn cover_draws_the_shut_lid() {
+        for (width, height) in [(320u32, 240u32), (641, 361), (720, 1280), (3840, 2160)] {
             let cover = Cover::new(width, height);
             let (w, h) = (width as usize, height as usize);
-            assert_eq!(cover.yuyv.len(), w * h * 2, "{width}x{height} yuyv length");
-            // A macropixel starts on an even pixel of its row, so the corners are the first and the
-            // last whole one.
-            let last = (w - 2) & !1;
-            for (x, y) in [(0, 0), (last, 0), (0, h - 1), (last, h - 1)] {
-                let at = (y * w + x) * 2;
-                assert_eq!(
-                    &cover.yuyv[at..at + 4],
-                    &crate::sink::IDLE_YUYV,
-                    "{width}x{height}: macropixel {x},{y} is not the idle slate"
-                );
+            let at = |x: f32, y: f32| {
+                let (x, y) = ((x * w as f32) as usize, (y * h as f32) as usize);
+                cover.yuyv[(y * w + x) * 2]
+            };
+            let lid = at(0.02, 0.02);
+            assert!(lid > 160, "{width}x{height}: the lid is {lid}");
+            for (x, y) in [(0.98, 0.02), (0.02, 0.5), (0.98, 0.5), (0.5, 0.6)] {
+                let there = at(x, y);
+                assert_eq!(there, lid, "{width}x{height}: the lid at {x},{y}");
             }
+            let socket = at(0.02, 0.98);
+            assert_eq!(at(0.98, 0.98), socket, "{width}x{height}: both ends");
+            assert!((100..lid - 8).contains(&socket), "the socket is {socket}");
+            assert!(at(0.5, 0.815) < 60, "{width}x{height}: no eye");
+            let ink = (0..w).any(|x| cover.yuyv[(h * 2 / 5 * w + x) * 2] < 60);
+            assert!(ink, "{width}x{height}: no word on the lid");
+        }
+        for (width, height) in [(2, 2), (3, 5), (5, 3), (7, 2), (2, 720)] {
+            let cover = Cover::new(width, height);
+            let slate = cover.yuyv.starts_with(&crate::sink::IDLE_YUYV);
+            assert!(!slate, "{width}x{height}: the lid is not drawn");
         }
     }
 
     #[test]
-    fn cover_draws_the_tile_in_the_middle() {
-        for (width, height) in [(320u32, 240u32), (641, 361)] {
-            let cover = Cover::new(width, height);
-            let (w, h) = (width as usize, height as usize);
-            // The brightness alone tells them apart, and it does not depend on where a pair starts.
-            let slate =
-                |x: usize, y: usize| cover.yuyv[(y * w + x) * 2] == crate::sink::IDLE_YUYV[0];
-            let middle = (h / 3..h * 2 / 3).any(|y| (w / 3..w * 2 / 3).any(|x| !slate(x, y)));
-            assert!(middle, "{width}x{height}: the middle third holds no tile");
-            let last = (w & !1) - 1;
-            let ring = (0..=last)
-                .flat_map(|x| [(x, 0), (x, h - 1)])
-                .chain((0..h).flat_map(|y| [(0, y), (last, y)]))
-                .all(|(x, y)| slate(x, y));
-            assert!(ring, "{width}x{height}: the tile touches the border");
-        }
-    }
-
-    #[test]
-    fn cover_fits_every_size_without_panicking() {
-        for (width, height) in [
-            (2u32, 2u32),
-            (3, 5),
-            (5, 3),
-            (7, 2),
-            (641, 361),
-            (1280, 720),
-        ] {
-            let cover = Cover::new(width, height);
-            let (w, h) = (width as usize, height as usize);
-            assert_eq!(cover.yuyv.len(), w * h * 2, "{width}x{height} yuyv length");
-            let (x, y) = cover.at;
-            assert!(
-                x.is_multiple_of(2) && y.is_multiple_of(2),
-                "{width}x{height}: the tile starts at the odd corner {x},{y}"
-            );
-            assert!(
-                (x as usize) < w && (y as usize) < h,
-                "{width}x{height}: the tile starts at {x},{y}, outside the frame"
-            );
+    fn cover_that_cannot_be_drawn_is_the_idle_slate() {
+        let blank = Cover::blank(641, 361);
+        assert_eq!(blank.yuyv.len(), 641 * 361 * 2);
+        for pair in blank.yuyv.as_chunks::<4>().0 {
+            assert_eq!(pair, &crate::sink::IDLE_YUYV);
         }
     }
 
