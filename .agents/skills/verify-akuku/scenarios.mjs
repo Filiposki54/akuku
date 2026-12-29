@@ -369,19 +369,21 @@ await check('layout/small', async () => {
   const bad = [];
   for (const [w, h] of [[360, 600], [667, 331], [780, 360]]) {
     await main.tab.viewport(w, h);
-    for (const [name, open, close] of [['live', '', ''], ['settings', '#settingsBtn', '#done'], ['lens', '#lensBtn', '#done'], ['covered', '#pause', '#pause']]) {
+    for (const [name, open, close] of [['live', '', ''], ['settings', '#settingsBtn', '#done'], ['details', '#settingsBtn', '#done'], ['lens', '#lensBtn', '#done'], ['covered', '#pause', '#pause']]) {
       if (open) await main.click(open);
+      if (name === 'details') await main.tab.eval(`selectTab('stream'); $('#more').click()`);
       if (name === 'covered') await main.until((x) => x.covered, 4_000);
       await main.tab.eval('new Promise((r) => { let still = 0; (function rest() { still = Lid.frame ? 0 : still + 1; still > 5 ? r() : requestAnimationFrame(rest); })(); })');
       const l = await main.layout();
       if (l.W !== w || l.bad.length || l.scrollWidth > w) bad.push(`${name} ${w}x${h}: ${l.bad.join(', ') || l.W}`);
       await main.tab.shot(`${run}/shots/small-${name}-${w}x${h}.png`);
+      if (name === 'details') await main.click('#more');
       if (close) await main.click(close);
       if (name === 'covered') await main.until((x) => x.live, 6_000);
     }
   }
   await main.tab.viewport(...WIDTHS[1]);
-  return [!bad.length, bad.join('; ') || '360x600, 667x331 and 780x360: live, settings, lens and covered fit'];
+  return [!bad.length, bad.join('; ') || '360x600, 667x331 and 780x360: live, settings, settings with the details, lens and covered fit'];
 });
 await check('contract/lid-hand-keeps-lock', async () => {
   // Somebody covered the picture at the computer, or locked the phone, while the finger held the lid.
@@ -430,15 +432,18 @@ await check('contract/lock-covers-any-computer', async () => {
     const again = () => { fast = 'unknown'; told = false; ws.onmessage({data: 'fast:off'}); return asks(); };
     try {
       see(false); const locked = asks();
-      Away.disconnected(); see(true); const after = again(), later = again();
-      told = true; fast = 'on'; see(false); const usb = asks();
+      see(true); const after = again();
+      // Resume was tapped just before the lock, and the computer has not answered yet.
+      told = paused = true; Lid.ask(Lid.OPEN); asks(); see(false); const raced = asks();
+      see(true); Lid.ask(Lid.OPEN); asks(); const later = again();
+      paused = false; told = true; fast = 'on'; see(false); const usb = asks();
       see(true); fast = 'off'; Away.cover = false;
-      return [locked, after, later, usb];
+      return [locked, after, raced, later, usb];
     } finally { delete document.hidden; ws.send = send; }
   })()`);
   await main.tab.eval('ws.close()');
   await main.goLive(20_000);
-  return [asked.join('|') === 'pause:1|pause:1||', `locked: "${asked[0]}", next connection: "${asked[1]}", the one after: "${asked[2]}", USB camera: "${asked[3]}"`];
+  return [asked.join('|') === 'pause:1|pause:1|pause:1||', `locked: "${asked[0]}", next connection: "${asked[1]}", locked right after Resume: "${asked[2]}", connection after a hand uncovered: "${asked[3]}", USB camera: "${asked[4]}"`];
 });
 
 // --- A locked phone, or another app over the page: the page says so at once, because its camera may

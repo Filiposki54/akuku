@@ -957,26 +957,17 @@ impl Shared {
         self.state.lock().unwrap().mic
     }
 
-    /// The phone's Pause and Resume, which shut and open the lid. Nothing restarts: the phone goes on
-    /// sending and the computer goes on decoding.
-    /// Pause or Resume on the phone. Only the page that is still connected may ask, so the last word
-    /// of the one before does not uncover the next.
-    pub fn set_paused(&self, id: u64, on: bool) {
+    /// The phone moves the lid, which showed `seen` there. Nothing restarts: the phone goes on sending
+    /// and the computer goes on decoding. Only the page that is still connected may ask, so the last
+    /// word of the one before does not uncover the next.
+    pub fn phone_lid(&self, id: u64, to: Lid, seen: Lid) {
         let mut s = self.state.lock().unwrap();
-        if !s.active.is_active(id) {
+        // Somebody covered the picture and the phone had not heard of it yet: it may not undo that.
+        if !s.active.is_active(id) || (to > s.lid && s.lid < seen) {
             return;
         }
-        s.covers += u32::from(on);
-        s.move_lid(if on { Lid::Shut } else { Lid::Open });
-    }
-
-    /// The phone asks for "A ku…": the person sees the picture and others see the cover.
-    pub fn peek(&self, id: u64) {
-        let mut s = self.state.lock().unwrap();
-        if s.active.is_active(id) {
-            s.covers += 1;
-            s.move_lid(Lid::Peek);
-        }
+        s.covers += u32::from(to != Lid::Open);
+        s.move_lid(to);
     }
 
     /// Whether the lid gives others the cover instead of the picture.
@@ -1159,12 +1150,12 @@ mod tests {
             shared.paused(),
             "the phone must hear that others see the cover"
         );
-        shared.set_paused(first, false);
+        shared.phone_lid(first, Lid::Open, Lid::Shut);
         assert_eq!(shared.lid(), Lid::Open, "Resume on the phone is a choice");
 
         // The phone comes back before its old session is dropped.
         let second = shared.connect(Link::Wifi);
-        shared.set_paused(first, false);
+        shared.phone_lid(first, Lid::Open, Lid::Shut);
         assert_eq!(shared.lid(), Lid::Shut);
         shared.set_lid(Lid::Open);
         shared.disconnect(first);
@@ -1304,7 +1295,7 @@ mod tests {
         assert_eq!(let_go(&|| {}, Lid::Open), Lid::Open);
         assert_eq!(let_go(&locked, Lid::Open), Lid::Peek);
         assert_eq!(let_go(&locked, Lid::Shut), Lid::Shut);
-        let paused = || shared.set_paused(page, true);
+        let paused = || shared.phone_lid(page, Lid::Shut, Lid::Shut);
         assert_eq!(let_go(&paused, Lid::Open), Lid::Shut, "paused on the phone");
     }
 
@@ -1316,7 +1307,7 @@ mod tests {
         shared.disconnect(first);
         assert!(!shared.paused(), "nobody at the computer could open it");
         let second = shared.connect(Link::Wifi);
-        shared.set_paused(second, true);
+        shared.phone_lid(second, Lid::Shut, Lid::Shut);
         shared.disconnect(second);
         shared.connect(Link::Wifi);
         assert!(shared.paused(), "a paused phone does not come back on air");

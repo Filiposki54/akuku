@@ -294,16 +294,19 @@ dead-lid ;; lid-gesture ;; p.moved = Lid.dragged = true; ==> return;
 lid-covers-late ;; lid-gesture ;; if ((p.asked ?? p.from) === Lid.OPEN && ==> if (false &&
 lid-uncovers-early ;; lid-gesture ;; p.over = Lid.nearest(p.at); ==> p.over = Lid.nearest(p.at); if (p.over > Lid.state()) Lid.ask(p.over);
 lid-skips-peek ;; lid-peek ;; peekKnown ? at + 1 : Lid.OPEN ==> Lid.OPEN
-peek-ignored ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: shared.peek(self.id); ==> ;
-peek-undone-by-hand ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: s.covers += 1; ==> ;
+peek-ignored ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: shared.phone_lid(self.id, Lid::Peek, Lid::Shut); ==> ;
+peek-undone-by-hand ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: s.covers += u32::from(to != Lid::Open); ==> ;
+phone-undoes-unseen-cover ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: (to > s.lid && s.lid < seen) ==> { let _ = seen; false }
+opening-reads-shut ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: lids.reverse(); ==> ;
+resume-then-lock-on-air ;; contract/lock-covers-any-computer ;; (!paused || Lid.wish === Lid.OPEN) ==> !paused
 hand-undoes-lock-on-phone ;; contract/lid-hand-keeps-lock ;; if (p.lost) to = Math.min(to, Lid.state()); ==> ;
 old-computer-gets-peek ;; contract/lid-hand-keeps-lock ;; peekKnown ? at + 1 : Lid.OPEN ==> at + 1
-old-computer-on-air-after-lock ;; contract/lock-covers-any-computer ;; else if (!paused && fast !== 'on' && fast !== 'starting') sendText('pause:1'); ==> ;
+old-computer-on-air-after-lock ;; contract/lock-covers-any-computer ;; if (fast !== 'unknown' && ==> if (false &&
 old-computer-back-on-air ;; contract/lock-covers-any-computer ;; if ((Away.cover || document.hidden) && fast === 'off') sendText('pause:1'); ==> ;
 pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return onPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
 cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');
 live-before-told ;; contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (true) status(paused || stalled ? en('covered') : text, 'ok');
-pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.set_paused(self.id, on == "1"); ==> let _ = on;
+pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.phone_lid(self.id, to, seen); ==> let _ = (to, seen);
 cover-plain ;; cargo:cover_draws_the_shut_lid ;; src/output.rs: if let Err(e) = cover.paint() { ==> if let Err(e) = Err::<(), &str>("") {
 cover-black ;; cargo:cover_that_cannot_be_drawn_is_the_idle_slate ;; src/output.rs: crate::sink::fill_yuyv(&mut slate, crate::sink::IDLE_YUYV); ==> let _ = &mut slate;
 cover-skewed ;; cargo:cover_draws_the_shut_lid ;; src/output.rs: line.copy_from_slice(&data[y * stride..][..w * 2]); ==> line.copy_from_slice(&data[y * w * 2..][..w * 2]);

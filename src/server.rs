@@ -561,9 +561,15 @@ impl Session {
         } else if let Some(on) = text.strip_prefix("mic:") {
             shared.set_mic(on == "1");
         } else if let Some(on) = text.strip_prefix("pause:") {
-            shared.set_paused(self.id, on == "1");
+            // An uncovering says which cover the person saw. A page that says nothing saw the shut lid.
+            let (to, seen) = match on {
+                "1" => (Lid::Shut, Lid::Shut),
+                "0:peek" => (Lid::Open, Lid::Peek),
+                _ => (Lid::Open, Lid::Shut),
+            };
+            shared.phone_lid(self.id, to, seen);
         } else if text == "peek" {
-            shared.peek(self.id);
+            shared.phone_lid(self.id, Lid::Peek, Lid::Shut);
         } else if let Some(on) = text.strip_prefix("away:") {
             shared.set_away(self.id, on == "1");
         } else if text == "restart" {
@@ -614,20 +620,26 @@ impl Session {
             out.push(format!("usb:{}", usb as u8));
             self.usb = Some(usb);
         }
-        // Before `paused:`, which is 1 for both states of the cover. A page learns from this message that
-        // the computer knows "only you see this", and an older page ignores it.
+        // `paused:` is 1 for both states of the cover. A page learns from `peek:` that the computer knows
+        // "only you see this", and an older page ignores it. The one that keeps the page from calling an
+        // open lid shut goes first. Both go before `fps:`, which tells the page that this computer has
+        // said all it knows.
         let lid = shared.lid();
         let peek = lid == Lid::Peek;
+        let paused = lid != Lid::Open;
+        let mut lids = Vec::new();
         if self.peek != Some(peek) {
-            out.push(format!("peek:{}", peek as u8));
+            lids.push(format!("peek:{}", peek as u8));
             self.peek = Some(peek);
         }
-        // Before `fps:`, which tells the phone page that this computer has said all it knows.
-        let paused = lid != Lid::Open;
         if self.paused != Some(paused) {
-            out.push(format!("paused:{}", paused as u8));
+            lids.push(format!("paused:{}", paused as u8));
             self.paused = Some(paused);
         }
+        if !paused {
+            lids.reverse();
+        }
+        out.extend(lids);
         let stalled = shared.stalled();
         if self.stalled != stalled {
             out.push(format!("stalled:{}", stalled as u8));
@@ -1078,6 +1090,20 @@ mod tests {
         sess.text("pause:1");
         assert_eq!(shared.lid(), Lid::Shut);
         assert_eq!(sess.updates(), ["peek:0"]);
+        // The computer shuts the lid while the finger still holds the A ku… it saw.
+        sess.text("peek");
+        sess.updates();
+        shared.set_lid(Lid::Shut);
+        sess.text("pause:0:peek");
+        assert_eq!(shared.lid(), Lid::Shut, "nobody saw that cover yet");
+        sess.updates();
+        sess.text("peek");
+        sess.updates();
+        sess.text("pause:0:peek");
+        assert_eq!(shared.lid(), Lid::Open);
+        // Never `peek:0` first: with the old `paused:1` it would read as shut.
+        assert_eq!(sess.updates(), ["paused:0", "peek:0"]);
+        sess.text("pause:1");
         shared.connect(Link::Wifi);
         sess.text("peek");
         assert_eq!(shared.lid(), Lid::Shut, "a replaced phone moves nothing");
