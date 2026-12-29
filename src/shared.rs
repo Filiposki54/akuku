@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::cameras::{Direct, Lens};
 use crate::update::{UpdateState, Version};
@@ -263,6 +263,7 @@ struct State {
     fast_wanted: bool,
     fast: Fast,
     fps: u32,
+    picture_at: Option<Instant>,
     mic: bool,
     paused: bool,
     size: (u32, u32),
@@ -298,6 +299,7 @@ impl Default for State {
             fast_wanted: false,
             fast: Fast::Off,
             fps: 0,
+            picture_at: None,
             mic: false,
             paused: false,
             size: (1280, 720),
@@ -687,6 +689,15 @@ impl Shared {
 
     pub fn fps(&self) -> u32 {
         self.state.lock().unwrap().fps
+    }
+
+    /// When the last picture went out to the window and the virtual camera.
+    pub fn set_picture_at(&self, at: Instant) {
+        self.state.lock().unwrap().picture_at = Some(at);
+    }
+
+    pub fn picture_at(&self) -> Option<Instant> {
+        self.state.lock().unwrap().picture_at
     }
 
     pub fn set_mic(&self, on: bool) {

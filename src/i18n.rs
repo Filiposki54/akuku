@@ -228,7 +228,7 @@ pub struct Text {
     idle_phone_connected_path: &'static str,
     idle_usb_unavailable_err: &'static str,
     /// The USB camera errors Akuku words itself, in the same order in every language.
-    usb_errors: [&'static str; 10],
+    usb_errors: [&'static str; 11],
 
     // Live sidebar & camera controls
     pub camera_button: &'static str,
@@ -799,6 +799,7 @@ pub static EN: Text = Text {
         "This camera does not support 60 fps",
         "4K works only over a USB cable",
         "This phone does not offer 4K",
+        "No picture came from the phone",
     ],
 
     camera_button: "Camera",
@@ -1003,6 +1004,7 @@ pub static PL: Text = Text {
         "Ta kamera nie obsługuje 60 fps",
         "4K działa tylko przez kabel USB",
         "Ten telefon nie obsługuje 4K",
+        "Z telefonu nie dociera obraz",
     ],
 
     camera_button: "Kamera",
@@ -1207,6 +1209,7 @@ pub static ES: Text = Text {
         "Esta cámara no admite 60 fps",
         "4K solo funciona por cable USB",
         "Este teléfono no ofrece 4K",
+        "No llega imagen del teléfono",
     ],
 
     camera_button: "Cámara",
@@ -1411,6 +1414,7 @@ pub static JA: Text = Text {
         "このカメラは60 fpsを利用できません",
         "4KはUSBケーブル接続でのみ利用できます",
         "このスマホは4Kを利用できません",
+        "スマホの映像がありません",
     ],
 
     camera_button: "カメラ",

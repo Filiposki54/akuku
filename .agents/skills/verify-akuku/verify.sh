@@ -257,6 +257,11 @@ hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10
 version-order ;; cargo:compares_release_versions ;; src/update.rs: Version(number()?, number()?, number()?) ==> { let (a, b, c) = (number()?, number()?, number()?); Version(a, c, b) }
 tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
 pace-drops-60-fps ;; cargo:pace_keeps_60_fps_and_halves_120_fps ;; src/output.rs: let taken = taken.unwrap_or_else(|| self.started ==> let taken = taken.and(None).unwrap_or_else(|| self.started
+usb-key-old-bits ;; cargo:usb_picture_returns_after_a_stall ;; src/fast.rs: Some("1" | "2" | "3") ==> Some(_)
+usb-config-forgotten ;; cargo:usb_picture_returns_after_a_stall ;; src/fast.rs: self.config.iter().copied() ==> std::mem::take(&mut self.config)
+usb-stall-called-live ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: if gone >= Self::STALE { ==> if gone >= Self::LOST * 2 {
+usb-restarts-forever ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: std::mem::replace(&mut self.restarted, true) ==> std::mem::replace(&mut self.restarted, false)
+usb-burst-is-recovery ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: at - self.started >= Self::LOST ==> at > self.started
 picture-time-lost ;; cargo:decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: packet.set_pts(taken); ==> let _ = taken;
 yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: scaler.run(source, Pixel::YUYV422, ==> scaler.run(source, Pixel::UYVY422,
 orient-turn-broken ;; cargo:orientation_maps_every_pixel_of_planar_frames ;; src/output.rs: 1 => (dy, dw - 1 - dx), ==> 1 => (dy, dx),
