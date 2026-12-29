@@ -382,6 +382,8 @@ rate-limit-ignored ;; cargo:rate_limiter_per_ip ;; src/rtc.rs: if q.len() >= RAT
 token-accepts-empty ;; cargo:token_verify_constant_time ;; src/server.rs: if expected.is_empty() || provided.is_empty() { ==> if false && (expected.is_empty() || provided.is_empty()) {
 per-ip-limit-ignored ;; cargo:http_headers_ws_auth_and_limits ;; src/server.rs: if *entry >= self.per_ip_limit { ==> if false && *entry >= self.per_ip_limit {
 cert-renewal-margin-ignored ;; cargo:cert_validity_window_and_auto_renewal ;; src/setup.rs: && now_secs.saturating_add(RENEW_MARGIN_SECS) < not_after ==> && now_secs < not_after
+second-start-ignores-lock ;; cargo:second_start_leaves_the_first_ones_microphone_and_camera_alone ;; src/owner.rs: Err(TryLockError::WouldBlock) => return Ok(None), ==> Err(TryLockError::WouldBlock) => return Ok(Some(file)),
+second-start-opens-camera ;; cargo:second_start_leaves_the_first_ones_microphone_and_camera_alone ;; src/sink/v4l2.rs: if !Owner::is_me() { ==> if false && !Owner::is_me() {
 mic-dir-not-0700 ;; cargo:create_private_dir_uses_0700_and_unique_paths ;; src/audio.rs: fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)) ==> fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
 unsafe-camera-id-accepted ;; cargo:rejects_unsafe_camera_ids_without_corrupting_previous_camera ;; src/cameras.rs: if !crate::tools::is_safe_token(id) { ==> if false && !crate::tools::is_safe_token(id) {
 safe-token-allows-long ;; cargo:safe_token_whitelist ;; src/tools.rs: && value.len() <= 64 ==> && value.len() <= 128

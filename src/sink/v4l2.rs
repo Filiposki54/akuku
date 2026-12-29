@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::{IDLE_YUYV, fill_yuyv};
+use crate::owner::Owner;
 use crate::shared::{NoCamera, Shared};
 
 const LABEL: &str = "Akuku";
@@ -383,6 +384,16 @@ impl Sink {
             return;
         }
         self.next_open = Instant::now() + Duration::from_secs(3);
+        if !Owner::is_me() {
+            if shared.set_no_camera(NoCamera::Busy) {
+                notify();
+            }
+            if !self.warned {
+                eprintln!("No virtual camera: the Akuku that is already running has it");
+                self.warned = true;
+            }
+            return;
+        }
         let paths = match &self.device {
             Some(path) => vec![path.clone()],
             None => Loopback::candidates(),

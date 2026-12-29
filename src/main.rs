@@ -18,6 +18,8 @@ mod iphone;
 mod nametag;
 mod network;
 mod output;
+#[cfg(target_os = "linux")]
+mod owner;
 mod rtc;
 mod segment;
 mod server;
@@ -207,6 +209,10 @@ fn main() {
         std::process::exit(code)
     }
     let cfg = parse_args();
+    #[cfg(target_os = "linux")]
+    let usb = owner::Owner::claim() && cfg.usb;
+    #[cfg(not(target_os = "linux"))]
+    let usb = cfg.usb;
     let setup = setup::prepare(cfg.ip).unwrap_or_else(|e| {
         eprintln!("Could not start: {e}");
         std::process::exit(1)
@@ -270,14 +276,14 @@ fn main() {
             .spawn(move || server::run(shared, tls))
             .unwrap();
     }
-    if cfg.usb {
+    if usb {
         let shared = shared.clone();
         thread::Builder::new()
             .name("usb".into())
             .spawn(move || adb::watch(shared))
             .unwrap();
     }
-    if cfg.usb {
+    if usb {
         let shared = shared.clone();
         thread::Builder::new()
             .name("60fps".into())
