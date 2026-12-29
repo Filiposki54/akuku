@@ -442,13 +442,17 @@ await check('contract/lock-covers-any-computer', async () => {
       told = paused = true; Lid.ask(Lid.OPEN); Lid.wish = null; asks(); see(false); const raced = asks();
       see(true); Lid.ask(Lid.OPEN); asks(); const later = again();
       paused = false; told = true; fast = 'on'; see(false); const usb = asks();
-      see(true); fast = 'off'; Away.cover = false;
-      return [locked, after, raced, later, usb];
+      see(true); fast = 'off';
+      // A new Akuku starts at "only you", and the cover that this page asked for comes a moment later.
+      Away.cover = true; again(); peekKnown = true; peek = true; onPaused(true);
+      Lid.ask(Lid.OPEN); Lid.ask(Lid.OPEN); const own = asks();
+      Away.cover = false; Away.asked = true; ws.onopen(); const kept = Away.asked;
+      return [locked, after, raced, later, usb, own, String(kept)];
     } finally { delete document.hidden; ws.send = send; }
   })()`);
   await main.tab.eval('ws.close()');
   await main.goLive(20_000);
-  return [asked.join('|') === 'pause:1|pause:1|pause:1||', `locked: "${asked[0]}", next connection: "${asked[1]}", locked right after Resume: "${asked[2]}", connection after a hand uncovered: "${asked[3]}", USB camera: "${asked[4]}"`];
+  return [asked.join('|') === 'pause:1|pause:1|pause:1|||pause:0,pause:0:peek|false', `locked: "${asked[0]}", next connection: "${asked[1]}", locked right after Resume: "${asked[2]}", connection after a hand uncovered: "${asked[3]}", USB camera: "${asked[4]}", Resume right after the page asked for the cover, twice: "${asked[5]}", remembered on the next connection: ${asked[6]}`];
 });
 
 // --- A locked phone, or another app over the page: the page says so at once, because its camera may

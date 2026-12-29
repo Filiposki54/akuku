@@ -504,7 +504,8 @@ class Lid {
 
   static ask(to) {
     // The computer does not raise a lid that it shut meanwhile, unless this page already shows it shut.
-    const saw = Lid.state();
+    const saw = Away.asked ? Lid.SHUT : Lid.state();
+    Away.asked = false;
     sendText(to === Lid.SHUT ? 'pause:1' : to === Lid.PEEK ? saw === Lid.OPEN ? 'peek:open' : 'peek'
       : saw === Lid.SHUT ? 'pause:0' : 'pause:0:peek');
     if (to === Lid.OPEN) Away.cover = false;
@@ -527,6 +528,7 @@ class Lid {
     // Somebody else covered the picture while the hand held the lid: the hand may not undo that.
     if (pull && at < Math.min(pull.from, pull.asked ?? Lid.OPEN)) pull.lost = true;
     if (Lid.wish === at) Lid.wish = null;
+    if (told && at !== Lid.PEEK) Away.asked = false;
     Lid.words();
   }
 
@@ -1342,19 +1344,22 @@ function stopMic() {
 class Away {
   // Until a hand uncovers the picture, every new connection hears of the cover.
   static cover = false;
+  // This page asked for the cover itself and has not seen it yet, so the next Resume knows of it.
+  static asked = false;
+  static ask() { sendText('pause:1'); Away.asked = true; }
 
   static left() {
     if (fast === 'on' || fast === 'starting') return;
     Away.cover = true;
     // Also under a cover: a Resume may still be on its way.
-    if (fast !== 'unknown') sendText('pause:1');
+    if (fast !== 'unknown') Away.ask();
   }
 
   static disconnected() { Away.cover ||= document.hidden || told && paused && !peekKnown; }
 
   // The first word of a new connection about its camera comes before any picture.
   static connected() {
-    if ((Away.cover || document.hidden) && fast === 'off') sendText('pause:1');
+    if ((Away.cover || document.hidden) && fast === 'off') Away.ask();
     if (fast === 'on') Away.cover = false;
   }
 }
@@ -1681,7 +1686,7 @@ function connect() {
   sock.onopen = () => {
     if (ws !== sock) return;
     opened = true; needKey = true; sock.heard = performance.now();
-    told = stalled = peek = peekKnown = false; liveText = '';
+    told = stalled = peek = peekKnown = false; Away.asked = false; liveText = '';
     if (stream) showLive(en('live'));
     if (document.hidden) sendText('away:1');
     updateControls();
