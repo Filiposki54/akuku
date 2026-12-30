@@ -132,7 +132,8 @@ checksum, and runs the installer on Windows or updates `~/.local/share/akuku` an
 on Linux (other installs open the GitHub release page). `--no-update-check`, or
 `AKUKU_NO_UPDATE_CHECK=1`, turns the startup check off.
 
-`F` or `F11` toggles full screen. On Linux and Windows Akuku also adds a tray icon: click it, or
+`F` or `F11` toggles full screen. On the start screen `H` or `F1` shows the help: the steps, the USB and
+iPhone hints and the camera's name. On Linux and Windows Akuku also adds a tray icon: click it, or
 choose *Show / Hide Window*, to hide the preview during a call while the camera keeps running, and
 choose *Quit* to stop. On Linux the tray needs a panel with StatusNotifierItem support (KDE, waybar,
 GNOME with the AppIndicator extension); without one Akuku runs as before. The pairing code and certificates are stored in

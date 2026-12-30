@@ -180,6 +180,7 @@ pub struct Text {
     pub label_get_connected: &'static str,
     pub label_status: &'static str,
     pub no_wifi_plug_in_usb: &'static str,
+    pub help: &'static str,
 
     // The eyelid. The words up to `lid_search` are painted in Dela Gothic One, so every letter in
     // them must be in that font: Polish ones go without diacritics.
@@ -578,6 +579,7 @@ impl Text {
             self.label_get_connected,
             self.label_status,
             self.no_wifi_plug_in_usb,
+            self.help,
             self.lid_shut_word,
             self.lid_peek_word,
             self.lid_open_word,
@@ -778,6 +780,7 @@ pub static EN: Text = Text {
     label_get_connected: "GET CONNECTED",
     label_status: "STATUS",
     no_wifi_plug_in_usb: "No Wi-Fi? Plug in USB",
+    help: "Help",
 
     lid_shut_word: "A…",
     lid_peek_word: "A ku…",
@@ -992,6 +995,7 @@ pub static PL: Text = Text {
     label_get_connected: "POŁĄCZENIE",
     label_status: "STATUS",
     no_wifi_plug_in_usb: "Brak Wi-Fi? Podłącz USB",
+    help: "Pomoc",
 
     lid_shut_word: "A…",
     lid_peek_word: "A ku…",
@@ -1206,6 +1210,7 @@ pub static ES: Text = Text {
     label_get_connected: "CONECTAR",
     label_status: "ESTADO",
     no_wifi_plug_in_usb: "¿Sin Wi-Fi? Conecta USB",
+    help: "Ayuda",
 
     lid_shut_word: "A…",
     lid_peek_word: "A ku…",
@@ -1420,6 +1425,7 @@ pub static JA: Text = Text {
     label_get_connected: "接続手順",
     label_status: "ステータス",
     no_wifi_plug_in_usb: "Wi-Fiなし？USB接続",
+    help: "使い方",
 
     lid_shut_word: "ア…",
     lid_peek_word: "アク…",

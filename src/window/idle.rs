@@ -1,10 +1,10 @@
-//! The window without a picture: the lid is shut, and what to do next is written on it. Under it the
-//! eye looks for the phone.
+//! The window without a picture: the lid is shut, and the one thing to do next is on it: the code to
+//! scan. Everything else waits behind Help. Under the lid the eye looks for the phone.
 
 use super::eyelid::{Pose, Shape, Skin, Stage, mix};
 use super::{
-    Align, BannerHit, BannerLayout, Board, Font, INK, Mark, Op, Qr, RED, SOFT, TextColors, WHITE,
-    draw_banner,
+    Align, BannerHit, BannerLayout, Board, Font, INK, Mark, Op, Qr, RED, Rect, SOFT, TextColors,
+    WHITE, draw_banner,
 };
 use crate::draw::{self, Canvas};
 use crate::i18n::Text;
@@ -115,12 +115,27 @@ impl Fault {
     }
 }
 
-/// How much a small window still has room for.
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
-enum Detail {
-    Least,
-    Foot,
-    Full,
+/// Where everything on the lid goes, before any of it is drawn.
+#[derive(Default)]
+pub(super) struct Places {
+    /// The code with its quiet zone.
+    pub(super) code: Option<Rect>,
+    pub(super) boards: Vec<(f32, f32, Board)>,
+}
+
+impl Places {
+    fn put(&mut self, x: f32, y: f32, board: Board) {
+        self.boards.push((x, y, board));
+    }
+
+    fn draw(&self, c: &mut Canvas, qr: Option<&Qr>, skin: &Skin, dx: f32, dy: f32) {
+        if let (Some(qr), Some(r)) = (qr, &self.code) {
+            qr.draw(c, r.x + dx, r.y + dy, r.w, skin);
+        }
+        for (x, y, board) in &self.boards {
+            board.draw(c, x + dx, y + dy);
+        }
+    }
 }
 
 /// What the window shows while there is no picture yet.
@@ -135,10 +150,12 @@ pub(super) struct Idle {
     pub(super) notes: Vec<String>,
     /// The notes ask for something the phone needs first.
     pub(super) warn: bool,
-    /// Draw the three numbered steps instead of the title.
-    pub(super) steps: bool,
-    /// Offer USB and iPhone next to the Wi-Fi code.
+    /// The code says it all, so there is no message beside it.
+    pub(super) plain: bool,
+    /// No phone is plugged in, so the cable is another way in.
     pub(super) other: bool,
+    /// Somebody asked for the steps, the other ways in and the camera's name.
+    pub(super) help: bool,
     /// What still works and what broke, instead of the title.
     pub(super) statuses: Vec<Status>,
     pub(super) fault: Option<Fault>,
@@ -158,8 +175,9 @@ impl Idle {
             title: String::new(),
             notes: Vec::new(),
             warn: false,
-            steps: false,
+            plain: false,
             other: false,
+            help: false,
             statuses: Vec::new(),
             fault: None,
             device: None,
@@ -176,28 +194,18 @@ impl Idle {
         }
     }
 
-    /// What to do, or what the app sees.
+    /// Nothing stands beside the code.
+    pub(super) fn alone(&self) -> bool {
+        self.plain && self.fault.is_none()
+    }
+
+    /// What to do, or what the app sees, unless the code alone says it.
     fn message(&self, scale: f32, width: f32, colors: TextColors) -> Board {
         let mut board = Board::new(scale, width, colors);
-        let t = self.text;
-        if !self.statuses.is_empty() {
-            // A failure the app really sees: what still works, and what broke.
-            board.label(t.label_status);
-            for status in &self.statuses {
-                board.gap(12.0 * scale);
-                board.status(status.mark, &status.text);
-            }
-            board.gap(6.0 * scale);
-        } else if self.steps {
-            board.label(t.label_get_connected);
-            board.gap(10.0 * scale);
-            for (i, (title, note)) in t.steps().iter().enumerate() {
-                if i > 0 {
-                    board.gap(12.0 * scale);
-                }
-                board.step(i, title, note);
-            }
-        } else {
+        if self.plain {
+            return board;
+        }
+        if self.statuses.is_empty() {
             let color = board.title();
             board.text(
                 Font::Bold,
@@ -207,6 +215,14 @@ impl Idle {
                 0.0,
                 &self.title,
             );
+        } else {
+            // A failure the app really sees: what still works, and what broke.
+            board.label(self.text.label_status);
+            for status in &self.statuses {
+                board.gap(12.0 * scale);
+                board.status(status.mark, &status.text);
+            }
+            board.gap(6.0 * scale);
         }
         for note in &self.notes {
             board.gap(8.0 * scale);
@@ -216,6 +232,19 @@ impl Idle {
                 let color = board.muted();
                 board.text(Font::Regular, 13.5 * scale, color, Align::Left, 0.0, note);
             }
+        }
+        board
+    }
+
+    fn steps(&self, scale: f32, width: f32, colors: TextColors) -> Board {
+        let mut board = Board::new(scale, width, colors);
+        board.label(self.text.label_get_connected);
+        board.gap(10.0 * scale);
+        for (i, (title, note)) in self.text.steps().iter().enumerate() {
+            if i > 0 {
+                board.gap(12.0 * scale);
+            }
+            board.step(i, title, note);
         }
         board
     }
@@ -230,6 +259,7 @@ impl Idle {
         board
     }
 
+    /// The camera the picture goes to, for the bottom of the help.
     fn foot(&self, scale: f32, width: f32, colors: TextColors) -> Board {
         let mut board = Board::new(scale, width, colors);
         if let Some(device) = &self.device {
@@ -239,24 +269,21 @@ impl Idle {
         board
     }
 
-    /// Everything in one column, for a window too small for two.
-    fn column(&self, scale: f32, width: f32, colors: TextColors, detail: Detail) -> Board {
-        let mut parts = Vec::new();
-        if let Some(fault) = &self.fault {
-            parts.push(fault.board(scale, width));
+    /// The one line about the other way in.
+    fn hint(&self, scale: f32, width: f32, (color, alpha): (u32, f32)) -> Board {
+        let mut board = Board::new(scale, width, TextColors::DARK);
+        if self.other {
+            let text = self.text.no_wifi_plug_in_usb;
+            let paint = (color, alpha);
+            board.text(Font::Bold, 14.0 * scale, paint, Align::Center, 0.0, text);
         }
-        if self.fault.is_none() || detail > Detail::Least {
-            parts.push(self.message(scale, width, colors));
-        }
-        if self.other && detail == Detail::Full {
-            parts.push(self.others(scale, width, colors));
-        }
-        if detail >= Detail::Foot {
-            parts.push(self.foot(scale, width, colors));
-        }
+        board
+    }
+
+    fn stack(scale: f32, width: f32, colors: TextColors, parts: Vec<Board>) -> Board {
         let mut column = Board::new(scale, width, colors);
-        for (i, part) in parts.into_iter().enumerate() {
-            if i > 0 {
+        for part in parts.into_iter().filter(|p| p.height() > 0.0) {
+            if column.height() > 0.0 {
                 column.gap(16.0 * scale);
             }
             column.append(part);
@@ -264,20 +291,176 @@ impl Idle {
         column
     }
 
-    /// The richest column that stays readable in `room`.
-    fn fitted_column(&self, scale: f32, width: f32, room: f32, colors: TextColors) -> Board {
-        for detail in [Detail::Full, Detail::Foot] {
-            if self.column(scale * 0.75, width, colors, detail).height() <= room {
-                return Board::fitted(scale, room, |k| self.column(k, width, colors, detail));
+    /// What broke and what to do about it, in one column. A window too small for both keeps what broke.
+    fn column(&self, scale: f32, width: f32, room: f32, colors: TextColors) -> Board {
+        let make = |k: f32, all: bool| {
+            let mut parts: Vec<Board> = self.fault.iter().map(|f| f.board(k, width)).collect();
+            if all || self.fault.is_none() {
+                parts.push(self.message(k, width, colors));
+            }
+            Self::stack(k, width, colors, parts)
+        };
+        let all = make(scale * 0.75, true).height() <= room;
+        Board::fitted(scale, room, |k| make(k, all))
+    }
+
+    /// The help in place of the code, for a window too small to show both.
+    pub(super) fn page(&self, stage: &Stage, skin: &Skin, top: f32) -> Places {
+        let (w, s) = (stage.w, stage.scale);
+        let colors = TextColors::on(skin.lid, skin.text);
+        let lid = Pose::idle(stage, self.mood, true).lid();
+        let mut places = Places::default();
+        let margin = 16.0 * s;
+        let y = top + 6.0 * s;
+        let room = stage.edge(lid, margin) - 8.0 * s - y;
+        let rest = |k: f32, width: f32| {
+            let mut foot = self.foot(k, width, colors);
+            let color = foot.muted();
+            let line = self.text.encrypted_connection;
+            foot.text(Font::Regular, 11.5 * k, color, Align::Left, 0.0, line);
+            Self::stack(k, width, colors, vec![self.others(k, width, colors), foot])
+        };
+        if Shape::of(stage) == Shape::Side {
+            let width = (w - 3.0 * margin) / 2.0;
+            let left = Board::fitted(s, room, |k| self.steps(k, width, colors));
+            places.put(margin, y, left);
+            let right = Board::fitted(s, room, |k| rest(k, width));
+            places.put(2.0 * margin + width, y, right);
+        } else {
+            let width = (w - 2.0 * margin).min(420.0 * s);
+            let column = Board::fitted(1.2 * s, room, |k| {
+                Self::stack(
+                    k,
+                    width,
+                    colors,
+                    vec![self.steps(k, width, colors), rest(k, width)],
+                )
+            });
+            let y = y + ((room - column.height()) / 3.0).max(0.0);
+            places.put((w - width) / 2.0, y, column);
+        }
+        places
+    }
+
+    /// The code, the line under it, and what broke if something did. `help` is how much of the help
+    /// is there, which in a wide window stands on both sides of the code.
+    pub(super) fn start(
+        &self,
+        stage: &Stage,
+        skin: &Skin,
+        qr: Option<&Qr>,
+        top: f32,
+        notice: f32,
+        help: f32,
+    ) -> Places {
+        let (w, h, s) = (stage.w, stage.h, stage.scale);
+        let lid = Pose::idle(stage, self.mood, false).lid();
+        let line = (h * 0.062).clamp(15.0 * s, 28.0 * s);
+        let colors = TextColors::on(skin.lid, skin.text);
+        let mut places = Places::default();
+        let fitted = |side: f32| qr.map_or(0.0, |qr| qr.fitted(side) as f32);
+        let code = |x: f32, y: f32, side: f32| qr.map(|_| Rect::new(x, y, side, side));
+        match Shape::of(stage) {
+            Shape::Wide => {
+                let u = (w / 960.0).min(h / 540.0).clamp(0.75 * s, 1.6 * s);
+                let high = mix(22.0 * u, top, notice);
+                let hint = self.hint(u, 300.0 * u, (skin.text, 1.0 - help));
+                let end = lid - 2.0 * line;
+                // The quiet zone of the code is the gap above the line.
+                let room = end - high - hint.height();
+                let side = fitted(room.min(0.36 * w));
+                let y = high + (room - side) / 2.0;
+                places.code = code((w - side) / 2.0, y, side);
+                places.put((w - 300.0 * u) / 2.0, y + side, hint);
+                let margin = 24.0 * u;
+                let width = (w / 2.0 - side / 2.0 - margin - 12.0 * u).min(330.0 * u);
+                let y = top.max(high) + 12.0 * s;
+                let room = stage.edge(lid, margin) - 12.0 * s - y;
+                // Both columns come from the edge of the window that they stand at.
+                let away = (1.0 - help) * (width + margin);
+                let more = help > 0.0;
+                let left = Board::fitted(u, room, |k| {
+                    let mut parts = vec![self.message(k, width, colors)];
+                    if more {
+                        parts.push(self.steps(k, width, colors));
+                    }
+                    Self::stack(k, width, colors, parts)
+                });
+                let still = !self.plain;
+                places.put(margin - if still { 0.0 } else { away }, y, left);
+                // Without a code the cable is the only way in, so it does not wait for the help.
+                let others = more || self.other && qr.is_none();
+                let still = self.fault.is_some() || !more || self.other && qr.is_none();
+                let right = Board::fitted(u, room, |k| {
+                    let mut parts: Vec<Board> =
+                        self.fault.iter().map(|f| f.board(k, width)).collect();
+                    if others {
+                        parts.push(self.others(k, width, colors));
+                    }
+                    Self::stack(k, width, colors, parts)
+                });
+                let x = w - margin - width + if still { 0.0 } else { away };
+                places.put(x, y, right);
+            }
+            Shape::Side => {
+                let alone = self.alone() && qr.is_some();
+                if alone {
+                    let paint = (skin.socket_text, 1.0 - help - notice);
+                    let room = h - stage.edge(lid, 0.3 * w + 8.0 * s) - 14.0 * s;
+                    let hint = Board::fitted(s, room, |k| self.hint(k, 0.3 * w, paint));
+                    let side = fitted((lid - 2.0 * line - 6.0 * s).min(0.6 * w));
+                    places.code = code((w - side) / 2.0, 6.0 * s, side);
+                    // Under the code there is no room to spare, but there is beside the eye.
+                    let y = h - hint.height() - 12.0 * s;
+                    if notice < 1.0 {
+                        places.put(8.0 * s, y, hint);
+                    }
+                    return places;
+                }
+                let x = 0.27 * w;
+                let room = (stage.edge(lid, 0.06 * w) - 16.0 * s).min(0.48 * w);
+                let side = fitted(room);
+                places.code = code(x - side / 2.0, 8.0 * s, side);
+                let left = if qr.is_some() { 0.525 * w } else { 14.0 * s };
+                let width = w - left - 14.0 * s;
+                let room = stage.edge(lid, 0.93 * w) - 8.0 * s - top;
+                let column = self.column(s, width, room, colors);
+                places.put(left, top + 4.0 * s, column);
+            }
+            Shape::Tall => {
+                let alone = self.alone();
+                let (wide, high) = if alone { (0.86, 0.6) } else { (0.7, 0.4) };
+                let width = (w - 40.0 * s).min(420.0 * s);
+                let x = (w - width) / 2.0;
+                let hint = self.hint(s, width, (skin.text, 1.0));
+                // The big line bends up towards its ends.
+                let ends = stage.edge(lid, (0.5 * w - 7.0 * line).max(0.07 * w)) - 2.0 * line;
+                let most = (ends - top - hint.height() - 8.0 * s).min(high * h);
+                let side = fitted((wide * w).min(most).min(460.0 * s));
+                let below = side + hint.height();
+                let y = if alone {
+                    top + ((ends - top - below) / 2.0).max(0.0)
+                } else {
+                    top
+                };
+                places.code = code((w - side) / 2.0, y, side);
+                places.put(x, y + side, hint);
+                let y = y + below + 6.0 * s;
+                let room = ends.min(stage.edge(lid, x) - 6.0 * s) - y;
+                let column = self.column(s, width, room, colors);
+                let y = y + ((room - column.height()) / 2.0).max(0.0);
+                places.put(x, y, column);
             }
         }
-        Board::fitted(scale, room, |k| {
-            self.column(k, width, colors, Detail::Least)
-        })
+        places
     }
 
     /// Draws the screen, moved up by `lift`, which is negative while the lid leaves. The notice comes
-    /// with how much of it is there, 0 to 1.
+    /// with how much of it is there, 0 to 1, and so does the help.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the lid, the notice and the help each move on their own"
+    )]
     pub(super) fn draw(
         &self,
         c: &mut Canvas,
@@ -286,6 +469,7 @@ impl Idle {
         lift: f32,
         qr: Option<&Qr>,
         notice: Option<(&BannerView, Option<BannerHit>, f32)>,
+        help: f32,
     ) -> BannerLayout {
         let (w, h, s) = (stage.w, stage.h, stage.scale);
         let shape = Shape::of(stage);
@@ -307,85 +491,37 @@ impl Idle {
                 top = mix(top, y - lift + 44.0 * s, there);
             }
         }
-        let lid = Pose::idle(stage, self.mood).lid();
-        let line = (h * 0.062).clamp(15.0 * s, 28.0 * s);
-        let colors = TextColors::on(skin.lid, skin.text);
         let below = TextColors::on(skin.socket, skin.socket_text);
         if self.mood == Mood::Wait {
-            self.wait(c, stage, lid - 2.0 * line, colors, below, lift);
+            let lid = Pose::idle(stage, self.mood, false).lid();
+            let line = (h * 0.062).clamp(15.0 * s, 28.0 * s);
+            let colors = TextColors::on(skin.lid, skin.text);
+            self.wait(c, stage, lid - 2.0 * line, colors, lift);
             return layout;
         }
-        match shape {
-            Shape::Wide => {
+        if shape == Shape::Wide {
+            self.start(stage, skin, qr, top, there, help)
+                .draw(c, qr, skin, 0.0, lift);
+            if help > 0.0 {
                 let u = (w / 960.0).min(h / 540.0).clamp(0.75 * s, 1.6 * s);
-                let high = mix(34.0 * u, top, there);
-                let room = lid - 2.0 * line - high;
-                let side = qr.map_or(0.0, |qr| qr.fitted(room.min(0.36 * w)) as f32);
-                if let Some(qr) = qr {
-                    let y = high + (room - side) / 2.0;
-                    qr.draw(c, (w - side) / 2.0, y + lift, side, skin);
-                }
-                let margin = 24.0 * u;
-                let width = (w / 2.0 - side / 2.0 - margin - 12.0 * u).min(330.0 * u);
-                let y = top.max(high) + 12.0 * s;
-                let room = stage.edge(lid, margin) - 12.0 * s - y;
-                let left = Board::fitted(u, room, |k| self.message(k, width, colors));
-                left.draw(c, margin, y + lift);
-                let right = match &self.fault {
-                    Some(fault) => Some(Board::fitted(u, room, |k| fault.board(k, width))),
-                    None if self.other => {
-                        Some(Board::fitted(u, room, |k| self.others(k, width, colors)))
-                    }
-                    None => None,
-                };
-                if let Some(right) = right {
-                    right.draw(c, w - margin - width, y + lift);
-                }
-                self.corners(c, stage, u, 0.62 * w / 2.0, below, lift);
+                self.corners(c, stage, u, below, lift - (1.0 - help) * 60.0 * u);
             }
-            Shape::Side => {
-                let x = 0.27 * w;
-                let room = (stage.edge(lid, 0.06 * w) - 16.0 * s).min(0.48 * w);
-                if let Some(qr) = qr {
-                    let side = qr.fitted(room) as f32;
-                    qr.draw(c, x - side / 2.0, 8.0 * s + lift, side, skin);
-                }
-                let left = if qr.is_some() { 0.525 * w } else { 14.0 * s };
-                let width = w - left - 14.0 * s;
-                let room = stage.edge(lid, 0.93 * w) - 8.0 * s - top;
-                self.fitted_column(s, width, room, colors)
-                    .draw(c, left, top + 4.0 * s + lift);
-            }
-            Shape::Tall => {
-                let side = qr.map_or(0.0, |qr| {
-                    qr.fitted((0.7 * w).min(0.4 * h).min(420.0 * s)) as f32
-                });
-                if let Some(qr) = qr {
-                    qr.draw(c, (w - side) / 2.0, top + lift, side, skin);
-                }
-                let width = (w - 40.0 * s).min(420.0 * s);
-                let x = (w - width) / 2.0;
-                let y = top + side + 6.0 * s;
-                // The big line bends up towards its ends.
-                let ends = stage.edge(lid, (0.5 * w - 7.0 * line).max(0.07 * w));
-                let room = (ends - 2.0 * line).min(stage.edge(lid, x) - 6.0 * s) - y;
-                let column = self.fitted_column(s, width, room, colors);
-                column.draw(c, x, y + ((room - column.height()) / 2.0).max(0.0) + lift);
-            }
+            return layout;
+        }
+        // One of the two pages, or both on their way.
+        if help < 1.0 {
+            self.start(stage, skin, qr, top, there, 0.0)
+                .draw(c, qr, skin, -help * w, lift);
+        }
+        if help > 0.0 {
+            self.page(stage, skin, top)
+                .draw(c, None, skin, (1.0 - help) * w, lift);
         }
         layout
     }
 
     /// Under the big word: what is going on, and what broke if something did.
-    fn wait(
-        &self,
-        c: &mut Canvas,
-        stage: &Stage,
-        end: f32,
-        colors: TextColors,
-        below: TextColors,
-        lift: f32,
-    ) {
+    fn wait(&self, c: &mut Canvas, stage: &Stage, end: f32, colors: TextColors, lift: f32) {
         let (w, h, s) = (stage.w, stage.h, stage.scale);
         let u = (w / 960.0).min(h / 540.0).clamp(0.8 * s, 1.5 * s);
         let width = (w - 28.0 * s).min(520.0 * u);
@@ -402,48 +538,154 @@ impl Idle {
             board
         });
         words.draw(c, (w - width) / 2.0, y + lift);
-        if Shape::of(stage) == Shape::Wide {
-            if let Some(fault) = &self.fault {
-                let width = 290.0 * u;
-                let room = 0.2 * h;
-                Board::fitted(u, room, |k| fault.board(k, width)).draw(
-                    c,
-                    w - width - 24.0 * u,
-                    h - room - 12.0 * s,
-                );
-            }
-            self.corners(c, stage, u, 0.62 * w / 2.0, below, lift);
+        let Some(fault) = &self.fault else {
             return;
-        }
-        let room = 0.13 * h;
-        let foot = match &self.fault {
-            Some(fault) => Board::fitted(s, room, |k| fault.board(k, width)),
-            None => Board::fitted(s, room, |k| self.foot(k, width, below)),
         };
-        foot.draw(c, (w - width) / 2.0, h - foot.height() - 6.0 * s);
+        if Shape::of(stage) == Shape::Wide {
+            let (width, room) = (290.0 * u, 0.2 * h);
+            let (x, y) = (w - width - 24.0 * u, h - room - 12.0 * s);
+            Board::fitted(u, room, |k| fault.board(k, width)).draw(c, x, y);
+        } else {
+            let board = Board::fitted(s, 0.13 * h, |k| fault.board(k, width));
+            board.draw(c, (w - width) / 2.0, h - board.height() - 6.0 * s);
+        }
     }
 
-    /// The state and the camera at the bottom left, the promise of encryption at the bottom right.
-    fn corners(
-        &self,
-        c: &mut Canvas,
-        stage: &Stage,
-        u: f32,
-        width: f32,
-        colors: TextColors,
-        lift: f32,
-    ) {
+    /// The camera at the bottom left, the promise of encryption at the bottom right.
+    fn corners(&self, c: &mut Canvas, stage: &Stage, u: f32, colors: TextColors, lift: f32) {
         let (w, h) = (stage.w, stage.h);
-        let foot = self.foot(u, width, colors);
-        // The socket stays where it is, so what is written on it fades by leaving downwards.
+        let foot = self.foot(u, 0.31 * w, colors);
+        // The socket stays where it is, so what is written on it leaves downwards.
         let y = h - lift - 16.0 * u;
         foot.draw(c, 24.0 * u, y - foot.height());
-        if self.mood == Mood::Scan {
-            let font = &draw::fonts().regular;
-            let size = 11.5 * u;
-            let text = self.text.encrypted_connection;
-            let x = w - 24.0 * u - draw::measure(font, size, text);
-            c.text(font, size, x, y - 0.3 * size, colors.muted, text);
+        let font = &draw::fonts().regular;
+        let size = 11.5 * u;
+        let text = self.text.encrypted_connection;
+        let x = w - 24.0 * u - draw::measure(font, size, text);
+        c.text(font, size, x, y - 0.3 * size, colors.muted, text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n;
+    use crate::window::Palette;
+
+    impl Places {
+        /// What takes up room, and all the words without their spaces, so that wrapping changes nothing.
+        fn read(&self) -> (Vec<Rect>, String) {
+            let mut rects: Vec<Rect> = self
+                .code
+                .iter()
+                .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+                .collect();
+            let mut words = String::new();
+            for (x, y, board) in &self.boards {
+                let mut ends = Vec::new();
+                for op in &board.ops {
+                    match op {
+                        Op::Text { color, .. } if color.1 <= 0.0 => {}
+                        Op::Text {
+                            font,
+                            size,
+                            x,
+                            tracking,
+                            text,
+                            ..
+                        } => {
+                            words.extend(text.chars().filter(|c| !c.is_whitespace()));
+                            ends.push((*x, x + font.measure(*size, *tracking, text)));
+                        }
+                        Op::Rect { x, w, .. } => ends.push((*x, x + w)),
+                        Op::Disc { x, r, .. } => ends.push((x - r, x + r)),
+                    }
+                }
+                if let Some(left) = ends.iter().map(|e| e.0).min_by(f32::total_cmp) {
+                    let right = ends.iter().map(|e| e.1).fold(left, f32::max);
+                    rects.push(Rect::new(x + left, *y, right - left, board.height()));
+                }
+            }
+            (rects, words)
+        }
+    }
+
+    #[test]
+    fn the_code_stands_alone_until_somebody_asks_for_help() {
+        // As long as a real link, whose fine modules let the code grow to its full size.
+        let qr = Qr::new(&format!("https://192.0.2.20:8443/#{}", "A".repeat(150))).unwrap();
+        let skin = Skin::new(&Palette::akuku(false));
+        let sizes = [
+            (960.0, 540.0),
+            (1920.0, 1080.0),
+            (806.0, 688.0),
+            (917.0, 1032.0),
+            (700.0, 620.0),
+            (480.0, 360.0),
+            (360.0, 600.0),
+            (320.0, 240.0),
+            (760.0, 300.0),
+        ];
+        for text in [&i18n::EN, &i18n::PL, &i18n::ES, &i18n::JA] {
+            for (w, h) in sizes {
+                let stage = Stage::new(w, h, 1.0, 16.0 / 9.0, 0.0);
+                let wide = Shape::of(&stage) == Shape::Wide;
+                let bare = |s: &str| s.split_whitespace().collect::<String>();
+                let idle = Idle {
+                    plain: true,
+                    other: true,
+                    device: Some("Akuku · /dev/video10".into()),
+                    ..Idle::new(text)
+                };
+                // The header takes the first 46 pixels, except under the code in a small window.
+                let check = |places: &Places, help: bool, what: &str| {
+                    let what = format!("{what} at {w}x{h}: {}", text.help);
+                    let (rects, words) = places.read();
+                    let lid = Pose::idle(&stage, Mood::Scan, help && !wide).lid();
+                    for (i, r) in rects.iter().enumerate() {
+                        assert!(r.x >= 0.0 && r.right() <= w, "{what}: {r:?} in the window");
+                        let on_lid = [r.x, r.right()]
+                            .iter()
+                            .all(|&x| r.bottom() <= stage.edge(lid, x) + 1.0);
+                        let below = [r.x, r.right()].iter().all(|&x| r.y > stage.edge(lid, x))
+                            && r.bottom() <= h;
+                        assert!(on_lid || below, "{what}: {r:?} crosses the lid {lid}");
+                        for other in &rects[i + 1..] {
+                            let apart = r.right() <= other.x
+                                || other.right() <= r.x
+                                || r.bottom() <= other.y + 1.0
+                                || other.bottom() <= r.y + 1.0;
+                            assert!(apart, "{what}: {r:?} runs into {other:?}");
+                        }
+                    }
+                    words
+                };
+                for notice in [0.0, 1.0] {
+                    let top = 46.0 + notice * if w >= 900.0 { 6.0 } else { 48.0 };
+                    let start = idle.start(&stage, &skin, Some(&qr), top, notice, 0.0);
+                    assert!(start.code.is_some());
+                    let words = check(&start, false, "start");
+                    let hint = bare(text.no_wifi_plug_in_usb);
+                    // The notice takes the place of the line in a small window.
+                    if notice == 0.0 || Shape::of(&stage) != Shape::Side {
+                        assert_eq!(words, hint, "one short line beside the code at {w}x{h}");
+                    }
+
+                    let help = if wide {
+                        idle.start(&stage, &skin, Some(&qr), top, notice, 1.0)
+                    } else {
+                        idle.page(&stage, &skin, top)
+                    };
+                    assert_eq!(help.code.is_some(), wide, "{w}x{h}");
+                    let words = check(&help, true, "help");
+                    let steps = text.steps();
+                    let paths = text.other_paths();
+                    let all = steps.iter().chain(&paths).flat_map(|(a, b)| [*a, *b]);
+                    for hint in all {
+                        assert!(words.contains(&bare(hint)), "{hint} at {w}x{h}");
+                    }
+                }
+            }
         }
     }
 }

@@ -8,6 +8,8 @@ a fix-only release bumps PATCH.
 - New desktop window, the eyelid: "A…" hides you, "A ku…" shows the picture only to you and "A kuku!" shows
   you to others. With the window, Akuku and every new connection start covered. Space covers you at once. The
   phone page says "Others see the cover" whenever they do.
+- The start screen shows only the code to scan and one line about USB. The steps, the USB and iPhone hints and
+  the camera's name wait behind **Help** (or H, or F1). What broke still shows at once.
 - New phone page, the same eyelid upright: the picture fills the screen, the buttons lie on the lower lid and
   Settings rise from it. Pull the picture down to cover yourself, and others lose it while your finger still
   moves. Pull it up, and they see you when you let go. "A ku…" shows the picture only to you.

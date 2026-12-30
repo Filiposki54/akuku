@@ -82,8 +82,8 @@ impl TextColors {
     }
 }
 
-/// The button at the right end of the header that switches to the next theme. It names the theme
-/// in use, so a click that lands on a look the system already had still shows it did something.
+/// The button at the right end of the header that switches to the next theme. Under the mouse it names
+/// the theme in use, so a click that lands on a look the system already had still shows it did something.
 #[derive(Clone, Debug, Default)]
 struct ThemeButton {
     name: String,
@@ -504,6 +504,8 @@ struct App {
     eyelid: Eyelid,
     /// The last screen without a picture, which slides away when the picture comes.
     waiting: Option<Idle>,
+    /// Whether somebody asked for the help. The picture ends it.
+    help: bool,
     /// When the picture was lost, to say so before the code comes back.
     lost: Option<Instant>,
     had_picture: bool,
@@ -1128,6 +1130,8 @@ enum CameraAction {
     TagLearn,
     TagCancel,
     TagForget,
+    /// The help on the screen without a picture.
+    Help,
 }
 
 impl CameraAction {
@@ -2126,6 +2130,7 @@ impl App {
             modifiers: ModifiersState::empty(),
             eyelid: Eyelid::new(),
             waiting: None,
+            help: false,
             lost: None,
             had_picture: false,
             dark: false,
@@ -2516,7 +2521,8 @@ impl App {
                 idle.notes = vec![t.idle_usb_unavailable_err(e)];
             }
             _ if self.qr.is_some() => {
-                idle.steps = true;
+                idle.plain = true;
+                idle.status = "";
             }
             _ => idle.title = t.idle_connect_phone.into(),
         }
@@ -2524,6 +2530,7 @@ impl App {
             && s.link() == Link::None
             && self.iphone.is_none()
             && !matches!(fast, Fast::Starting | Fast::On);
+        idle.help = self.help && idle.mood == Mood::Scan;
         idle.device = self.device_line();
         // No system camera means the picture only lives in this window. That is a failure the app
         // can see, but a failed USB camera is the more useful thing to say, so it keeps the board.
@@ -2825,8 +2832,11 @@ impl App {
             self.panel_open = false;
             self.eyelid.pull = None;
             self.waiting = Some(self.idle());
-        } else if !self.eyelid.leaves_idle() {
-            self.waiting = None;
+        } else {
+            self.help = false;
+            if !self.eyelid.leaves_idle() {
+                self.waiting = None;
+            }
         }
         // A nick field that went out of sight keeps what was typed and lets go of the keys.
         if self.nick_edit.is_some() && !self.nick_field_shown() {
@@ -3090,6 +3100,21 @@ impl App {
         };
         self.eyelid.pull = None;
         self.shared.set_lid(to);
+        true
+    }
+
+    /// Whether a key opened or closed the help. Escape only closes it.
+    fn help_key(&mut self, key: &Key) -> bool {
+        let shows = self.shared.frame().is_none() && self.idle().mood == Mood::Scan;
+        if !shows || !Self::plain_letter(self.modifiers) {
+            return false;
+        }
+        self.help = match key {
+            Key::Named(NamedKey::F1) => !self.help,
+            Key::Character(c) if c.eq_ignore_ascii_case("h") || c == "?" => !self.help,
+            Key::Named(NamedKey::Escape) if self.help => false,
+            _ => return false,
+        };
         true
     }
 
@@ -3394,6 +3419,7 @@ impl ApplicationHandler<UserEvent> for App {
                                     eprintln!("Could not forget the face: {e}");
                                 }
                             }
+                            CameraAction::Help => self.help = !self.help,
                             CameraAction::Toggle => self.panel_open = !self.panel_open,
                             CameraAction::Close => self.panel_open = false,
                             CameraAction::Mini => self.mini(),
@@ -3464,7 +3490,7 @@ impl ApplicationHandler<UserEvent> for App {
                 ..
             } => {
                 self.activity = Instant::now();
-                if self.lid_key(&logical_key) {
+                if self.lid_key(&logical_key) || self.help_key(&logical_key) {
                     return self.refresh();
                 }
                 let mods = self.modifiers;
@@ -3876,6 +3902,29 @@ mod tests {
             save(name, &shot(&mut app, w, h), w, h);
         }
         shared.set_usb(UsbState::Absent, None);
+        for lang in ["en", "pl", "es", "ja"] {
+            app.text = LangChoice::parse(lang).resolve().text();
+            for (size, w, h) in [
+                ("wide", 960, 540),
+                ("tall", 917, 1032),
+                ("portrait", 360, 600),
+                ("small", 480, 360),
+                ("half", 700, 620),
+            ] {
+                for help in [false, true] {
+                    app.help = help;
+                    let page = if help { "help" } else { "start" };
+                    save(
+                        &format!("{page}-{lang}-{size}"),
+                        &shot(&mut app, w, h),
+                        w,
+                        h,
+                    );
+                }
+            }
+        }
+        app.help = false;
+        app.text = LangChoice::En.resolve().text();
         let v060 = Version::parse("0.6.0").unwrap();
         for (name, state, w, h) in [
             (
@@ -4384,6 +4433,75 @@ mod tests {
         assert!(has(&app, CameraAction::Fullscreen) && !has(&app, CameraAction::Toggle));
         paint(&mut app, 384, 216, false);
         assert!(app.eyelid.buttons.0.is_empty() && app.eyelid.tab.w > 0.0);
+    }
+
+    #[test]
+    fn help_opens_with_a_key_or_a_click_and_ends_with_the_picture() {
+        let help = |(_, a): &&(Rect, CameraAction)| *a == CameraAction::Help;
+        let shared = Arc::new(Shared::new(
+            "code".into(),
+            Some(PageLink::Served {
+                ip: Ipv4Addr::new(192, 0, 2, 20),
+            }),
+        ));
+        let mut app = App::new(shared, None, None);
+        for (w, h) in [(960, 540), (480, 360), (360, 600)] {
+            app.eyelid = Eyelid::new();
+            app.eyelid.rest(true);
+            paint(&mut app, w, h, false);
+            let button = app.eyelid.buttons.0.iter().find(help);
+            let (r, _) = button.expect("a way to the help");
+            let theme = app.eyelid.theme.as_ref().unwrap();
+            assert!(r.right() < theme.x && r.bottom() < 46.0, "{w}x{h}");
+            app.cursor = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+            assert_eq!(app.camera_hit(), Some(CameraAction::Help));
+        }
+        // A message moves the code over, and the button makes room for it.
+        app.sync_codes();
+        for usb in [UsbState::Absent, UsbState::Unauthorized] {
+            app.shared.set_usb(usb, None);
+            for (w, h) in [(960, 540), (480, 360), (320, 240), (360, 600)] {
+                app.eyelid = Eyelid::new();
+                app.eyelid.rest(true);
+                paint(&mut app, w, h, false);
+                let stage = Stage::new(w as f32, h as f32, 1.0, 16.0 / 9.0, 0.0);
+                let skin = Skin::new(&Palette::akuku(false));
+                let places = app.idle();
+                let qr = app.qr.as_ref().map(|(_, qr)| qr);
+                let places = places.start(&stage, &skin, qr, 46.0, 0.0, 0.0);
+                let code = places.code.expect("a code to scan");
+                let (r, _) = app.eyelid.buttons.0.iter().find(help).unwrap();
+                let theme = app.eyelid.theme.as_ref().unwrap();
+                let apart = r.right() <= code.x || r.x >= code.right() || r.bottom() <= code.y;
+                assert!(apart, "{usb:?} {w}x{h}: {r:?} on {code:?}");
+                assert!(r.right() < theme.x, "{usb:?} {w}x{h}: {r:?} on {theme:?}");
+            }
+        }
+        app.shared.set_usb(UsbState::Absent, None);
+        let escape = Key::Named(NamedKey::Escape);
+        assert!(!app.help_key(&escape), "Escape still leaves full screen");
+        for key in [
+            Key::Character("h".into()),
+            Key::Character("?".into()),
+            Key::Named(NamedKey::F1),
+        ] {
+            assert!(app.help_key(&key) && app.idle().help, "{key:?} opens it");
+            assert!(app.help_key(&key) && !app.idle().help, "{key:?} closes it");
+        }
+        let h = Key::Character("H".into());
+        app.modifiers = ModifiersState::CONTROL;
+        assert!(!app.help_key(&h) && !app.help);
+        app.modifiers = ModifiersState::empty();
+        assert!(app.help_key(&h) && app.help_key(&escape) && !app.help);
+        // The picture ends it, and then the keys belong to the picture.
+        assert!(app.help_key(&h));
+        app.shared.connect(Link::Wifi);
+        app.shared.set_frame(Some(Arc::new(photo())));
+        paint(&mut app, 960, 540, false);
+        assert!(!app.help && !app.help_key(&h));
+        app.eyelid.rest(false);
+        paint(&mut app, 960, 540, false);
+        assert!(!app.eyelid.buttons.0.iter().any(|b| help(&b)));
     }
 
     #[test]

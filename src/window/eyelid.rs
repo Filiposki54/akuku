@@ -338,10 +338,13 @@ impl Pose {
     }
 
     /// Without a picture: a shut lid to read, over a small eye that looks around.
-    pub(super) fn idle(s: &Stage, mood: Mood) -> Pose {
+    /// In a small window the help needs the whole lid, so it comes down as far as it goes.
+    pub(super) fn idle(s: &Stage, mood: Mood, help: bool) -> Pose {
         let small = |r: f32| (r * s.h).min(0.3 * s.w);
         let (lid, r, low) = match (mood, Shape::of(s)) {
             (Mood::Wait, _) => (0.57, small(0.2), 0.42),
+            (Mood::Scan, Shape::Side) if help => (0.97, small(0.13), 0.33),
+            (Mood::Scan, Shape::Tall) if help => (0.96, small(0.095), 0.33),
             (Mood::Scan, Shape::Wide) => (0.71, small(0.2), 0.33),
             (Mood::Scan, Shape::Side) => (0.82, small(0.13), 0.33),
             (Mood::Scan, Shape::Tall) => (0.87, small(0.095), 0.33),
@@ -1184,6 +1187,9 @@ pub(crate) struct Eyelid {
     panel: Option<f32>,
     panel_speed: f32,
     notice: Option<f32>,
+    /// How much of the help shows, and how much of the theme's name beside its icon.
+    help: Option<f32>,
+    theme_name: f32,
     /// The control under the mouse, and how much of its name shows.
     named: Option<Tool>,
     name: f32,
@@ -1225,6 +1231,8 @@ impl Eyelid {
             panel: None,
             panel_speed: 0.0,
             notice: None,
+            help: None,
+            theme_name: 0.0,
             named: None,
             name: 0.0,
             idle: 1.0,
@@ -1375,9 +1383,10 @@ impl Eyelid {
             _ => now.lid.pull(),
         };
         let mood = now.idle.map_or(Mood::Scan, |(idle, _)| idle.mood);
+        let help = now.idle.is_some_and(|(idle, _)| idle.help);
         let place = |s: &Stage| match now.live {
             Some(_) => Pose::at(pull, s),
-            None => Pose::idle(s, mood),
+            None => Pose::idle(s, mood, help),
         };
         let to = place(stage);
         let mut pose = self.pose.unwrap_or(to);
@@ -1400,6 +1409,10 @@ impl Eyelid {
         moving |= Self::ease(&mut self.idle, idle, 1.0 - (-dt * 9.0).exp());
         let notice = f32::from(u8::from(now.banner.is_some_and(|(_, wanted)| wanted)));
         moving |= Self::ease(self.notice.get_or_insert(notice), notice, soon);
+        let help = f32::from(u8::from(help));
+        moving |= Self::ease(self.help.get_or_insert(help), help, soon);
+        let named = f32::from(u8::from(now.theme.hover));
+        moving |= Self::ease(&mut self.theme_name, named, soon);
 
         // The pupil follows the mouse, and looks around while the phone is on its way.
         if now.live.is_some() || mood != Mood::Wait {
@@ -1468,6 +1481,7 @@ impl Eyelid {
                 lift,
                 qr,
                 notice.map(|(view, _)| (view, now.banner_hover, shows)),
+                self.help.unwrap_or(0.0),
             );
             if !notice.is_some_and(|(_, wanted)| wanted) {
                 // Nobody answers a notice that is already leaving.
@@ -1508,10 +1522,21 @@ impl Eyelid {
         let shut = on * (1.0 - ramp(pulled, 0.06, 0.26));
         let peek = on * ramp(pulled, 0.22, 0.42) * (1.0 - ramp(pulled, 0.6, 0.86));
         let mood = now.idle.map(|(idle, _)| idle.mood);
-        let slogan = match (mood, Shape::of(stage)) {
-            (Some(Mood::Wait), _) => now.idle.map_or("", |(idle, _)| idle.slogan),
-            (_, Shape::Side) => "",
-            _ => now.idle.map_or("", |(idle, _)| idle.slogan),
+        let shape = Shape::of(stage);
+        let slogan = now.idle.map_or("", |(idle, _)| {
+            // Beside a message the code stands low, and leaves no room for the line.
+            let crowded = shape == Shape::Side && !idle.alone();
+            if idle.mood == Mood::Scan && crowded {
+                ""
+            } else {
+                idle.slogan
+            }
+        });
+        // Where the help takes the place of the code, there is nothing to scan.
+        let scan = if shape == Shape::Wide {
+            1.0
+        } else {
+            1.0 - self.help.unwrap_or(0.0)
         };
         let size = (h * 0.062).clamp(15.0 * scale, 28.0 * scale);
         // In "A ku…" the pill sits on the lid, above the whole picture, and the words above the pill.
@@ -1523,7 +1548,7 @@ impl Eyelid {
         for (text, alpha, rise) in [
             (t.lid_nobody, shut, above),
             (t.lid_only_you, peek, above),
-            (slogan, self.idle, size * 0.75),
+            (slogan, self.idle * scan, size * 0.75),
         ] {
             let bottom = pose.lid - rise;
             if alpha <= 0.0 || text.is_empty() || bottom < size * 0.9 {
@@ -1993,24 +2018,30 @@ impl Eyelid {
         let mut right = stage.w - 14.0 * s;
         let size = 13.0 * s;
         let icon = 15.0 * s;
-        // Beside the open camera panel only the symbol fits.
-        let named = stage.fades(|w| live.is_none() || w >= 740.0 * s);
         let name = self.text(Face::Bold, size, &now.theme.name);
-        let width = mix(side, name.w as f32 + icon + 28.0 * s, named);
-        if live.is_some() || width < stage.w * 0.42 {
-            let r = Rect::new(right - width, 9.0 * s, width, side);
+        let long = name.w as f32 + icon + 28.0 * s;
+        // Beside the open camera panel only the symbol fits. Without a picture the name waits for the
+        // mouse, and in a small window it would run into the code.
+        let named = match live {
+            Some(_) => stage.fades(|w| w >= 740.0 * s),
+            None if Shape::of(stage) == Shape::Side && long > 0.24 * stage.w => 0.0,
+            None => self.theme_name,
+        };
+        let width = mix(side, long, named);
+        let r = Rect::new(right - width, 9.0 * s, width, side);
+        if live.is_some() || now.theme.hover {
             c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.3, ground(now.theme.hover));
-            let inset = mix((side - icon) / 2.0, 11.0 * s, named);
-            let (cx, cy) = (r.x + inset + icon / 2.0, r.y + r.h / 2.0);
-            c.contrast(cx, cy, icon / 2.0, 1.6 * s, (ink, alpha));
-            let y = cy + size * 0.36 - Mask::base(size);
-            let shows = alpha * ramp(named, 0.7, 1.0);
-            name.paint(c, r.x + 17.0 * s + icon, y, shows, |_| ink);
-            if alpha > 0.5 {
-                self.theme = Some(r);
-            }
-            right = r.x - 6.0 * s;
         }
+        let inset = mix((side - icon) / 2.0, 11.0 * s, named);
+        let (cx, cy) = (r.x + inset + icon / 2.0, r.y + r.h / 2.0);
+        c.contrast(cx, cy, icon / 2.0, 1.6 * s, (ink, alpha));
+        let y = cy + size * 0.36 - Mask::base(size);
+        let shows = alpha * ramp(named, 0.7, 1.0);
+        name.paint(c, r.x + 17.0 * s + icon, y, shows, |_| ink);
+        if alpha > 0.5 {
+            self.theme = Some(r);
+        }
+        right = r.x - 6.0 * s;
         if live.is_some() {
             for (action, glyph) in [
                 (CameraAction::Toggle, Glyph::Tune),
@@ -2038,7 +2069,33 @@ impl Eyelid {
                 right = r.x - 6.0 * s;
             }
         }
-        self.status(c, stage, right, dark, alpha, now);
+        let mut left = if dark { 24.0 } else { 18.0 } * s;
+        if live.is_none()
+            && let Some((idle, _)) = now.idle
+            && idle.mood == Mood::Scan
+        {
+            let label = self.text(Face::Bold, size, now.text.help);
+            let long = label.w as f32 + 24.0 * s;
+            // Beside a message in a small window the code stands at the left.
+            let x = if Shape::of(stage) == Shape::Side && !idle.alone() {
+                right - long
+            } else {
+                14.0 * s
+            };
+            let r = Rect::new(x, 9.0 * s, long, side);
+            let hover = now.hover == Some(&CameraAction::Help);
+            let (paint, ink) = if idle.help {
+                ((INK, 1.0), now.skin.word)
+            } else {
+                (ground(hover), ink)
+            };
+            c.round_rect(r.x, r.y, r.w, r.h, r.h * 0.3, paint);
+            let y = r.y + r.h / 2.0 + size * 0.36 - Mask::base(size);
+            label.paint(c, r.x + 12.0 * s, y, 1.0, |_| ink);
+            left = r.right() + 12.0 * s;
+            self.buttons.0.push((r, CameraAction::Help));
+        }
+        self.status(c, stage, (left, right), dark, alpha, now);
     }
 
     /// The two lines at the top left.
@@ -2046,7 +2103,7 @@ impl Eyelid {
         &mut self,
         c: &mut Canvas,
         stage: &Stage,
-        right: f32,
+        (left, right): (f32, f32),
         dark: bool,
         alpha: f32,
         now: &Now,
@@ -2058,9 +2115,11 @@ impl Eyelid {
             (None, Some((idle, _))) if Shape::of(stage) != Shape::Side => [idle.status, ""],
             (None, _) => return,
         };
+        if lines[0].is_empty() {
+            return;
+        }
         // The middle belongs to the pill and the words above it.
         let middle = if now.live.is_some() { 150.0 } else { 0.0 };
-        let left = if dark { 24.0 } else { 18.0 } * s;
         let room = |w: f32| (w - (stage.w - right)).min(w / 2.0 - middle * s) - left;
         let least = if now.live.is_some() { 200.0 } else { 90.0 } * s;
         let alpha = alpha * ramp(stage.fades(|w| room(w) >= least), 0.5, 1.0);
@@ -2084,7 +2143,9 @@ impl Eyelid {
                 (INK, 0.72 * alpha),
             );
         }
-        first.paint(c, left, 24.0 * s - Mask::base(size), alpha, |_| ink);
+        // A line on its own stands in the middle of the header, beside the buttons.
+        let y = if now.live.is_some() { 24.0 } else { 30.7 };
+        first.paint(c, left, y * s - Mask::base(size), alpha, |_| ink);
         second.paint(
             c,
             left,

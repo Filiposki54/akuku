@@ -247,6 +247,8 @@ mini-ignores-size ;; cargo:mini_mode_tracks_actual_window_size_and_async_resizes
 f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => Some(!fullscreen), ==> Key::Named(NamedKey::F11) => None,
 header-button-missing ;; cargo:header_buttons_open_mini_full_screen_and_panel ;; src/window/eyelid.rs: (CameraAction::Mini, Glyph::Mini), ==> (CameraAction::Fullscreen, Glyph::Mini),
 mods-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: if Self::plain_letter(mods) && c.eq_ignore_ascii_case("f") ==> if c.eq_ignore_ascii_case("f")
+help-stays-open ;; cargo:help_opens_with_a_key_or_a_click_and_ends_with_the_picture ;; src/window.rs: self.help = false; ==> self.help = self.help;
+steps-always-shown ;; cargo:the_code_stands_alone_until_somebody_asks_for_help ;; src/window/idle.rs: let more = help > 0.0; ==> let more = help >= 0.0;
 escape-enters ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::Escape) if fullscreen => Some(false), ==> Key::Named(NamedKey::Escape) => Some(!fullscreen),
 quality-ignores-camera-in-use ;; cargo:a_camera_in_use_keeps_its_quality_and_the_phone_camera_running ;; src/shared.rs: let refused = s.camera_in_use && s.size != size; ==> let refused = false;
 no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
