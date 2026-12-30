@@ -119,20 +119,24 @@ impl Omarchy {
         let background = color("background")?;
         let foreground = color("foreground")?;
         let accent = color("accent")?;
+        let text = TextColors::on(color("dark_background").unwrap_or(background), foreground);
+        let accent_text = Self::accent_text(accent);
         Some(Palette {
-            background,
-            foreground,
             accent,
-            accent_text: Self::accent_text(accent),
-            soft: foreground,
-            secondary: foreground,
-            dot: (background, 0.23),
-            idle_background: background,
-            preview_text: TextColors::themed(foreground),
+            accent_text,
             ready: color("green").unwrap_or(accent),
-            sidebar: color("dark_background").unwrap_or(background),
-            panel_text: TextColors::themed(foreground),
+            sidebar: text.ground,
+            panel_text: text,
+            lid: accent,
+            lid_text: accent_text,
+            socket: Self::shade(accent),
         })
+    }
+
+    /// The accent a little darker, for what lies under the lid.
+    fn shade(color: u32) -> u32 {
+        let part = |shift: u32| ((color >> shift & 0xff) * 226 / 256) << shift;
+        part(16) | part(8) | part(0)
     }
 
     /// The label and icons on an accent-filled button: the brand ink or white, whichever reads
@@ -140,28 +144,11 @@ impl Omarchy {
     /// as a deep blue. The theme's own two colors are not enough here, since a pair that suits text
     /// on the background can still leave an accent in the middle of both.
     fn accent_text(accent: u32) -> u32 {
-        if Self::contrast(accent, super::WHITE) >= Self::contrast(accent, super::INK) {
+        if Palette::contrast(accent, super::WHITE) >= Palette::contrast(accent, super::INK) {
             super::WHITE
         } else {
             super::INK
         }
-    }
-
-    /// The WCAG contrast ratio of two `0xrrggbb` colors, from 1 to 21.
-    fn contrast(a: u32, b: u32) -> f32 {
-        let luminance = |color: u32| {
-            let channel = |shift: u32| {
-                let value = ((color >> shift) & 0xff) as f32 / 255.0;
-                if value <= 0.04045 {
-                    value / 12.92
-                } else {
-                    ((value + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
-        };
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 }
 

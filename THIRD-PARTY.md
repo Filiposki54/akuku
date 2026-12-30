@@ -12,12 +12,13 @@ The program itself is under the [MIT license](LICENSE). The Windows package also
 | FFmpeg: `avformat-63.dll` (unmodified, from scrcpy 5.0.1) | LGPL 2.1 or later | [scrcpy build scripts](https://github.com/Genymobile/scrcpy/tree/v5.0.1/app/deps), [FFmpeg](https://ffmpeg.org/download.html) |
 | `SDL3.dll` 3.4.18 (unmodified, from scrcpy 5.0.1) | zlib | [scrcpy build scripts](https://github.com/Genymobile/scrcpy/tree/v5.0.1/app/deps), [SDL](https://github.com/libsdl-org/SDL) |
 | `libusb-1.0.dll` 1.0.30 (unmodified, from scrcpy 5.0.1) | LGPL 2.1 or later | [scrcpy build scripts](https://github.com/Genymobile/scrcpy/tree/v5.0.1/app/deps), [libusb](https://github.com/libusb/libusb) |
-| Inter Regular, Bold, ExtraBold (subsets, built into the program) | SIL OFL 1.1 | [Inter](https://github.com/google/fonts/tree/main/ofl/inter) |
-| Dela Gothic One (subsets, built into the program) | SIL OFL 1.1 | [Dela Gothic One](https://github.com/google/fonts/tree/main/ofl/delagothicone) |
+| Inter Regular, Bold, ExtraBold (subsets, built into the program and the phone page) | SIL OFL 1.1 | [Inter](https://github.com/google/fonts/tree/main/ofl/inter) |
+| Dela Gothic One (subsets, built into the program and the phone page) | SIL OFL 1.1 | [Dela Gothic One](https://github.com/google/fonts/tree/main/ofl/delagothicone) |
 | DM Mono Regular (subset, built into the program) | SIL OFL 1.1 | [DM Mono](https://github.com/google/fonts/tree/main/ofl/dmmono) |
 | Noto Sans JP Bold (subset, built into the program) | SIL OFL 1.1 | [Noto Sans JP](https://github.com/google/fonts/tree/main/ofl/notosansjp) |
 | MobileFaceNet face embedder, `mobile_facenet.tflite` (unmodified TFLite export of [foamliu/MobileFaceNet](https://github.com/foamliu/MobileFaceNet), built into the program) | Apache 2.0 | [Qualcomm AI Hub, MobileFaceNet v0.68.0](https://huggingface.co/qualcomm/MobileFaceNet) |
 | BlazeFace short-range face detector `blaze_face_short_range.tflite` from MediaPipe (unmodified, built into the program, used only when auto-framing or the name tag is on) | Apache 2.0, text in `licenses/LICENSE-BlazeFace.txt` | [MediaPipe face detector](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector) |
+| MediaPipe Selfie Segmentation, general model `selfie_segmenter.tflite` (unmodified, built into the program, used only when background blur is on) | Apache 2.0, text in `licenses/LICENSE-SelfieSegmentation.txt` | [MediaPipe image segmenter](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter) |
 | Rust libraries (built into the program) | MIT, Apache 2.0, BSD, ISC, MPL-2.0, Unlicense, WTFPL and similar | listed in `licenses/RUST-LIBRARIES.txt` |
 
 The Linux package (`akuku-linux-x64.tar.gz`) contains `libavcodec`, `libavutil`, `libswscale` and

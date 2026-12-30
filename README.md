@@ -41,9 +41,29 @@ Developed and tested with Chrome on Android. Other phones and browsers may work 
 Which video apps see the Akuku camera, and what to do when one does not:
 [camera compatibility](docs/camera-compatibility.md). Release notes: [CHANGELOG.md](CHANGELOG.md).
 
+## Who sees you
+
+The window is an eye under a lid. Pull the lid, click the black pill, or press **Space**:
+
+- **A…** The lid is shut and nobody sees the picture.
+- **A ku…** Only you see the picture, whole, the way others would get it.
+- **A kuku!** Others see you.
+
+Akuku starts covered, and so does every new connection. After you lock the phone, others see you again
+only when you uncover the picture. **Space** covers you at once, and from a shut lid it takes two presses
+to show you. The phone shows the same lid:
+pull the picture down to cover yourself and up to show yourself, or tap Pause and Resume.
+The lid does not mute the microphone.
+With `--no-window` the lid starts open, a lost connection comes back as you left it, and a lock covers only
+the phone browser's camera, not one that streams over USB without the browser (60 fps, 4K, more lenses).
+
+**Blur** beside the picture hides what is behind you, for others and in the preview. Everything happens on
+your computer. When Akuku is not sure where you are, it blurs the whole picture. The blur takes most of one
+processor core at 1080p and 60 fps.
+
 ## Desktop preview
 
-While streaming in a wide window, click **Camera** or press **D**. **Stream** lets you
+While streaming in a wide window, click the sliders button at the top or press **D**. **Stream** lets you
 switch lenses, change quality, pause the picture and mute the microphone. Turn the
 microphone on from the phone. **Image** has rotation, flip and the adjustments your
 phone supports, such as zoom and exposure. **Info** shows connection and camera details.
@@ -112,7 +132,8 @@ checksum, and runs the installer on Windows or updates `~/.local/share/akuku` an
 on Linux (other installs open the GitHub release page). `--no-update-check`, or
 `AKUKU_NO_UPDATE_CHECK=1`, turns the startup check off.
 
-`F` or `F11` toggles full screen. On Linux and Windows Akuku also adds a tray icon: click it, or
+`F` or `F11` toggles full screen. On the start screen `H` or `F1` shows the help: the steps, the USB and
+iPhone hints and the camera's name. On Linux and Windows Akuku also adds a tray icon: click it, or
 choose *Show / Hide Window*, to hide the preview during a call while the camera keeps running, and
 choose *Quit* to stop. On Linux the tray needs a panel with StatusNotifierItem support (KDE, waybar,
 GNOME with the AppIndicator extension); without one Akuku runs as before. The pairing code and certificates are stored in

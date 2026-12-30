@@ -139,16 +139,17 @@ scenarios() {
     node "$HERE/scenarios.mjs" $CDP "$RUN" "$0" "$BIN" "$ROOT"
 }
 
-# Auto-framing: Akuku restarts with the switch on and the name tag "Test" on, and a fresh browser
+# Auto-framing and background blur: Akuku restarts with both on and the name tag "Test" on, and a fresh browser
 # streams a face that walks from the left to the right of the picture and then leaves
 # (face-video.mjs). framing.mjs follows Akuku's log; AKUKU_TAG_TIMING=pos logs where the tag is drawn.
 framing() {
-  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY && ! auto-framing-name-tag =~ $AKUKU_VERIFY_ONLY ]] && return 0
+  [[ -n ${AKUKU_VERIFY_ONLY:-} && ! auto-framing =~ $AKUKU_VERIFY_ONLY && ! auto-framing-name-tag =~ $AKUKU_VERIFY_ONLY && ! background-blur =~ $AKUKU_VERIFY_ONLY ]] && return 0
   doctor >/dev/null || exit 1
   node "$HERE/face-video.mjs" "$HERE/face.pgm" "$RUN/face.y4m" || fail "[auto-framing] could not write the face video"
   reap chrome; rm -rf "$RUN/chrome"
   stop >/dev/null || exit 1
   printf 'on\n' > "$RUN/state/akuku/framing"
+  printf 'on\n' > "$RUN/state/akuku/blur"
   printf 'on\nTest\n' > "$RUN/state/akuku/name-tag"
   local from; from=$(wc -l < "$RUN/akuku.log")
   AKUKU_TAG_TIMING=pos start >/dev/null || exit 1
@@ -200,7 +201,7 @@ button-too-wide ;; +takeover layout/trust ;; </style> ==> #trust{min-width:420px
 stale-live ;; stale-live ;; @a9e202b
 offline-controls ;; stale-live ;; const online = ws?.readyState === 1; ==> const online = true;
 offline-dim ;; stale-live ;; stopCamera(); stopMic(); setPaused(false); $('#dim').hidden = true; ==> stopCamera(); stopMic(); setPaused(false);
-offline-chips ;; stale-live ;; .pill{display:flex}.pill,.chip{ ==> .pill,.chip{display:flex;
+offline-chips ;; stale-live ;; body[data-state=ok] #chips{display:flex} ==> #chips{display:flex}
 offline-mic ;; stale-live ;; for (const id of ['mic', 'lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online; ==> for (const id of ['lensBtn', 'pause', 'dimBtn']) $('#' + id).disabled = !online;
 no-reconnect ;; +stale-live reconnect recover ;; retry = setTimeout(connect, 1500); ==> retry = 0;
 no-takeover-button ;; takeover ;; $('#takeover').hidden = false; ==> ;
@@ -213,7 +214,7 @@ dead-mic ;; mic ;; micWanted = !micWanted; ==> ;
 slider-reset ;; desktop-sliders ;; return apply(start); ==> return apply(min);
 no-adjust ;; desktop-controls ;; return desktopControls(data); ==> return;
 no-controls ;; cargo:controls_follow_active_phone ;; src/server.rs: out.extend(shared.take_commands(self.id)); ==> let _ = shared.take_commands(self.id);
-no-grid ;; framing ;; grid.hidden = !$('#thirds').checked ==> grid.hidden = true
+no-grid ;; framing ;; $('#grid').hidden = !$('#thirds').checked ==> $('#grid').hidden = true
 dead-auto ;; profiles ;; $('#auto').onclick = () => profile(true, true); ==> $('#auto').onclick = () => {};
 dead-dim ;; dim ;; $('#dimBtn').onclick = () => { $('#dim').hidden = false; }; ==> $('#dimBtn').onclick = () => {};
 dead-orient ;; orient ;; $('#o90').onclick = () => setOrient(90, flip, true); ==> $('#o90').onclick = () => {};
@@ -222,6 +223,8 @@ mic-hides-live ;; contract/mic-warning-keeps-live ;; if (document.body.dataset.s
 usb-error-raw-on-phone ;; contract/usb-error-translated ;; /^\[server\] ERROR: Camera error(: \d+)?$/.test(error) ==> false
 cancelled-keeps-asking ;; contract/camera-comes-back ;; gen !== generation || e.name === 'NotAllowedError' ==> e.name === 'NotAllowedError'
 camera-asked-once ;; contract/camera-comes-back ;; tries < 10 ==> false
+hidden-camera-stays-off ;; contract/camera-after-hidden ;; if (cameraWaits && off()) return startCamera(); ==> ;
+refused-camera-nags ;; contract/camera-after-hidden ;; if (state === 'granted' && off() ==> if (off()
 usb-error-flashes ;; contract/usb-error-stays-readable ;; if (Status.held) setKey('#sub', Status.held); ==> if (false) setKey('#sub', Status.held);
 jpeg-forever ;; contract/h264-after-restart ;; @c26016a
 forget-keeps-trust ;; forget ;; if (print) DirectSocket.untrust(print); ==> ;
@@ -232,7 +235,7 @@ silent-4k-in-60 ;; contract/4k-in-60fps-says-30fps ;; @0cb76e8
 old-computer-4k60 ;; contract/4k-locks-30fps ;; fastMode && H !== 2160 && ==> fastMode &&
 cable-4k60 ;; contract/4k-locks-30fps ;; if (slower) cableSixty = false; ==> ;
 usb-4k60 ;; cargo:uhd_over_usb_stays_at_30_fps ;; src/cameras.rs: lens.fps.min(cap) ==> { let _ = cap; lens.fps }
-qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs:     for my in 0..qr.size { ==>     for my in 0..0 {
+qr-not-drawn ;; cargo:idle_screens_draw_the_code_at_every_size ;; src/window.rs: for my in 0..self.size { ==> for my in 0..0 {
 no-camera-reason-hidden ;; cargo:shows_only_the_failures_it_can_see ;; src/window.rs: idle.fault = Some(Fault::new(reason, step)); ==> let _ = reason; idle.fault = Some(Fault::new(t.no_system_camera_short, step));
 no-camera-restart-lost ;; cargo:missing_camera_names_the_step_that_helps ;; src/sink/v4l2.rs: (false, false, _) => NoCamera::Restart, ==> (false, false, _) => NoCamera::Missing,
 windows-theme-ignored ;; cargo:theme_choice_restores_overrides_and_falls_back_to_system ;; src/window/theme.rs: choice.id() == id ==> choice.id() != id
@@ -242,8 +245,12 @@ omarchy-theme-stuck ;; cargo:follows_changes_and_keeps_a_local_override ;; src/w
 mini-ignored ;; cargo:preview_shortcuts_leave_other_keys_alone ;; src/window.rs: c.eq_ignore_ascii_case("m") ==> c.eq_ignore_ascii_case("x")
 mini-ignores-size ;; cargo:mini_mode_tracks_actual_window_size_and_async_resizes ;; src/window.rs: if Self::accepted(before, actual, scale) { ==> if true {
 f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::F11) => Some(!fullscreen), ==> Key::Named(NamedKey::F11) => None,
-header-button-missing ;; cargo:live_header_buttons_open_mini_full_screen_and_panel ;; src/window.rs: (CameraAction::Mini, Glyph::Mini), ==> (CameraAction::Fullscreen, Glyph::Mini),
+header-button-missing ;; cargo:header_buttons_open_mini_full_screen_and_panel ;; src/window/eyelid.rs: (CameraAction::Mini, Glyph::Mini), ==> (CameraAction::Fullscreen, Glyph::Mini),
 mods-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: if Self::plain_letter(mods) && c.eq_ignore_ascii_case("f") ==> if c.eq_ignore_ascii_case("f")
+help-stays-open ;; cargo:help_opens_with_a_key_or_a_click_and_ends_with_the_picture ;; src/window.rs: self.help = false; ==> self.help = self.help;
+steps-always-shown ;; cargo:the_code_stands_alone_until_somebody_asks_for_help ;; src/window/idle.rs: let more = help > 0.0; ==> let (more, help) = (true, 1.0);
+help-hides-news ;; cargo:help_opens_with_a_key_or_a_click_and_ends_with_the_picture ;; src/window.rs: self.help &= idle.mood == Mood::Scan ==> self.help &= true || idle.mood == Mood::Scan
+no-code-no-cable ;; cargo:the_code_stands_alone_until_somebody_asks_for_help ;; src/window/idle.rs: if self.other && !code { ==> if false && !code {
 escape-enters ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::Escape) if fullscreen => Some(false), ==> Key::Named(NamedKey::Escape) => Some(!fullscreen),
 quality-ignores-camera-in-use ;; cargo:a_camera_in_use_keeps_its_quality_and_the_phone_camera_running ;; src/shared.rs: let refused = s.camera_in_use && s.size != size; ==> let refused = false;
 no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
@@ -257,6 +264,16 @@ hotspot-range ;; cargo:only_hotspot_clients_count ;; src/iphone.rs: [172, 20, 10
 version-order ;; cargo:compares_release_versions ;; src/update.rs: Version(number()?, number()?, number()?) ==> { let (a, b, c) = (number()?, number()?, number()?); Version(a, c, b) }
 tray-toggle ;; cargo:toggle_hides_a_visible_window_and_opens_a_hidden_one ;; src/tray/mod.rs: (Command::Toggle, true) => Step::Close, ==> (Command::Toggle, true) => Step::Focus,
 pace-drops-60-fps ;; cargo:pace_keeps_60_fps_and_halves_120_fps ;; src/output.rs: let taken = taken.unwrap_or_else(|| self.started ==> let taken = taken.and(None).unwrap_or_else(|| self.started
+usb-key-old-bits ;; cargo:usb_picture_returns_after_a_stall ;; src/fast.rs: Some("1" | "2" | "3") ==> Some(_)
+usb-config-forgotten ;; cargo:usb_picture_returns_after_a_stall ;; src/fast.rs: self.config.iter().copied() ==> std::mem::take(&mut self.config)
+usb-stall-called-live ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: if gone >= Self::STALE { ==> if gone >= Self::LOST * 2 {
+usb-restarts-forever ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: std::mem::replace(&mut self.restarted, true) ==> std::mem::replace(&mut self.restarted, false)
+usb-burst-is-recovery ;; cargo:a_lost_picture_is_told_then_restarted_then_given_up ;; src/fast.rs: at - self.started >= Self::LOST ==> at > self.started
+locked-usb-phone-on-air ;; cargo:a_phone_whose_screen_goes_off_shuts_the_lid ;; src/fast.rs: if on.swap(now, Ordering::Relaxed) && !now { ==> if on.swap(now, Ordering::Relaxed) && now {
+dark-phone-never-opens ;; cargo:a_phone_whose_screen_goes_off_shuts_the_lid ;; src/fast.rs: if on.swap(now, Ordering::Relaxed) && !now { ==> if !now {
+usb-recovery-uncovers ;; cargo:a_usb_camera_that_returns_by_itself_stays_covered ;; src/output.rs: if stalls && (self.stall.lasts(now) || shared.is_away()) { ==> if false {
+blur-leaves-sharp-under-lid ;; cargo:under_a_shut_lid_only_the_blur_asks_for_one_more_picture ;; src/output.rs: && (self.blurred || !self.background.on()) ==> && true
+blur-works-for-nobody ;; cargo:under_a_shut_lid_only_the_blur_asks_for_one_more_picture ;; src/output.rs: && (self.blurred || !self.background.on()) ==> && !self.background.on()
 picture-time-lost ;; cargo:decoder_keeps_frames_within_max_frame_dim ;; src/output.rs: packet.set_pts(taken); ==> let _ = taken;
 yuyv-pixel-format ;; cargo:renders_letterboxed_primary_colors_to_yuyv ;; src/output.rs: scaler.run(source, Pixel::YUYV422, ==> scaler.run(source, Pixel::UYVY422,
 orient-turn-broken ;; cargo:orientation_maps_every_pixel_of_planar_frames ;; src/output.rs: 1 => (dy, dw - 1 - dx), ==> 1 => (dy, dx),
@@ -274,14 +291,80 @@ unpaired-stays-live ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_
 stale-ice-pass ;; cargo:reset_pairing_refuses_old_stun_credentials ;; src/rtc.rs: if shared.pairing_generation() != self.generation { ==> if false {
 usb-stays-on-after-reset ;; cargo:reset_pairing_ends_the_session_and_refuses_the_old_code ;; src/shared.rs: self.want_fast(false); ==> ;
 stale-code-takes-over ;; cargo:code_checked_before_a_reset_does_not_take_over ;; src/server.rs: let id = if current { shared.connect(link) } else { 0 }; ==> let id = shared.connect(link);
-dead-pause ;; pause ;; $('#pause').onclick = () => sendText('pause:' + (paused ? '0' : '1')); ==> $('#pause').onclick = () => {};
-pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) return setPaused(data === 'paused:1'); ==> if (data.startsWith('paused:')) return;
-pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.set_paused(on == "1"); ==> let _ = on;
-cover-plain ;; cargo:cover_draws_the_tile_in_the_middle ;; src/output.rs: if cover.stamp().is_err() { ==> if true {
-cover-black ;; cargo:cover_keeps_the_idle_slate_in_the_corners ;; src/output.rs: bgrz: vec![IDLE_COLOR; (width as usize) * (height as usize)], ==> bgrz: vec![0; (width as usize) * (height as usize)],
-cover-odd-origin ;; cargo:cover_fits_every_size_without_panicking ;; src/output.rs: let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1); ==> let (ox, oy) = ((w - side) / 2, (h - side) / 2);
-pause-sticks-on-disconnect ;; cargo:disconnect_and_reset_clear_pause ;; src/shared.rs: s.paused = false; ==> let _ = &s;
-cover-sticks-after-disconnect ;; cargo:unpausing_after_disconnect_clears_cover ;; src/output.rs: if last_frame.is_none() || !Self::accepts_frame(shared) { ==> if false {
+old-stall-lingers ;; contract/cover-never-reads-live ;; told = stalled = peek = peekKnown = false; ==> told = false;
+dead-pause ;; pause ;; $('#pause').onclick = () => Lid.ask(paused ? Lid.OPEN : Lid.SHUT); ==> $('#pause').onclick = () => {};
+chips-over-buttons ;; layout/small ;; bottom:calc(var(--bar) + 8px);display:none ==> bottom:8px;display:none
+dead-lid ;; lid-gesture ;; p.moved = Lid.dragged = true; ==> return;
+lid-covers-late ;; lid-gesture ;; if ((p.asked ?? p.from) === Lid.OPEN && ==> if (false &&
+lid-uncovers-early ;; lid-gesture ;; p.over = Lid.nearest(p.at); ==> p.over = Lid.nearest(p.at); if (p.over > Lid.state()) Lid.ask(p.over);
+lid-skips-peek ;; lid-peek ;; peekKnown ? at + 1 : Lid.OPEN ==> Lid.OPEN
+peek-ignored ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: shared.phone_lid(self.id, Lid::Peek, Lid::Shut); ==> ;
+peek-undone-by-hand ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: s.covers += u32::from(to != Lid::Open); ==> ;
+phone-undoes-unseen-cover ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/shared.rs: (to > s.lid && s.lid < seen) ==> { let _ = seen; false }
+second-tap-hides-cover-seen ;; contract/lid-hand-keeps-lock ;; Away.asked ? Lid.SHUT : Lid.state(); ==> Lid.wish ?? Lid.state();
+stall-said-last ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let at = if stalled { 0 } else { lids.len() }; ==> let at = lids.len();
+stall-lifted-first ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let at = if stalled { 0 } else { lids.len() }; ==> let at = 0;
+stall-forgets-own-cover ;; contract/lock-covers-any-computer ;; if (data.startsWith('stalled:')) return onPaused( ==> if (data.startsWith('stalled:')) Away.asked = false; if (data.startsWith('stalled:')) return onPaused(
+usb-on-forgets-lock ;; contract/lock-covers-any-computer ;; if ((Away.cover || document.hidden) && fast === 'off') Away.ask(); ==> if ((Away.cover || document.hidden) && fast === 'off') Away.ask(); if (fast === 'on') Away.cover = false;
+hand-outlasts-stall ;; contract/lid-hand-keeps-lock ;; if (pull && (stalled || ==> if (pull && (false ||
+opening-reads-shut ;; cargo:only_the_phone_sees_the_picture_when_it_asks_to_peek ;; src/server.rs: lids.reverse(); ==> ;
+own-cover-outlives-connection ;; contract/lock-covers-any-computer ;; Away.asked = false; liveText = ''; ==> liveText = '';
+own-cover-stops-resume ;; contract/lock-covers-any-computer ;; Away.asked ? Lid.SHUT : Lid.state(); ==> Lid.state();
+resume-then-lock-on-air ;; contract/lock-covers-any-computer ;; if (fast === 'off') Away.ask(); ==> if (fast === 'off' && !paused) Away.ask();
+usb-start-forgets-lock ;; contract/lock-covers-any-computer ;; if (fast === 'on') return; ==> if (fast === 'on' || fast === 'starting') return;
+hand-undoes-lock-on-phone ;; contract/lid-hand-keeps-lock ;; if (p.lost) to = Math.min(to, Lid.state()); ==> ;
+old-computer-gets-peek ;; contract/lid-hand-keeps-lock ;; peekKnown ? at + 1 : Lid.OPEN ==> at + 1
+old-computer-on-air-after-lock ;; contract/lock-covers-any-computer ;; if (fast === 'off') Away.ask(); ==> ;
+old-computer-back-on-air ;; contract/lock-covers-any-computer ;; if ((Away.cover || document.hidden) && fast === 'off') Away.ask(); ==> ;
+pause-hides-echo ;; pause ;; if (data.startsWith('paused:')) { onPaused(data === 'paused:1'); return Away.answered(); } ==> if (data.startsWith('paused:')) return;
+cover-reads-live ;; pause contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (told) status(text, 'ok');
+live-before-told ;; contract/cover-never-reads-live ;; if (told) status(paused || stalled ? en('covered') : text, 'ok'); ==> if (true) status(paused || stalled ? en('covered') : text, 'ok');
+pause-ignored ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: shared.phone_lid(self.id, to, seen); ==> let _ = (to, seen);
+cover-plain ;; cargo:cover_draws_the_shut_lid ;; src/output.rs: if let Err(e) = cover.paint() { ==> if let Err(e) = Err::<(), &str>("") {
+cover-black ;; cargo:cover_that_cannot_be_drawn_is_the_idle_slate ;; src/output.rs: crate::sink::fill_yuyv(&mut slate, crate::sink::IDLE_YUYV); ==> let _ = &mut slate;
+cover-skewed ;; cargo:cover_draws_the_shut_lid ;; src/output.rs: line.copy_from_slice(&data[y * stride..][..w * 2]); ==> line.copy_from_slice(&data[y * w * 2..][..w * 2]);
+panel-jumps ;; cargo:the_panel_slides_with_the_picture_and_turns_back_without_a_jump ;; src/window/eyelid.rs: let mut at = self.panel.unwrap_or(to); ==> let mut at = to;
+panel-clicks-stay ;; cargo:the_panel_slides_with_the_picture_and_turns_back_without_a_jump ;; src/window.rs: let dx = self.eyelid.panel_away(); ==> let dx = 0.0;
+name-over-picture ;; cargo:icons_say_their_name_beside_the_picture ;; src/window/eyelid.rs: Tools::Narrow => (76.0, 0.0), ==> Tools::Narrow => (60.0, 0.0),
+icons-say-nothing ;; cargo:icons_say_their_name_beside_the_picture ;; src/window/eyelid.rs: matches!(self, Tool::Lens | Tool::Framing | Tool::Blur) ==> false
+starts-on-air ;; cargo:no_session_starts_on_air ;; src/shared.rs: s.lid = Lid::Peek; ==> s.lid = Lid::Open;
+comes-back-on-air ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if false {
+restart-shuts-lid ;; cargo:only_a_lost_picture_shuts_the_lid ;; src/shared.rs: if !restarts { ==> if true {
+late-camera-on-air ;; cargo:a_restarted_camera_comes_back_on_air_only_in_time ;; src/output.rs: if self.restarts { ==> if false {
+change-excuses-later-loss ;; cargo:a_restarted_camera_comes_back_on_air_only_in_time ;; src/output.rs: shared.camera_settled(); ==> ;
+quick-change-never-ends ;; cargo:a_quick_change_of_camera_does_not_excuse_a_later_loss ;; src/output.rs: if fresh && !stalled { ==> if fresh && !stalled && self.restarts {
+old-picture-ends-change ;; cargo:a_quick_change_of_camera_does_not_excuse_a_later_loss ;; src/shared.rs: s.camera_change = s.camera_change.filter(|t| t.elapsed() < OLD_PICTURES); ==> s.camera_change = None;
+next-phone-on-air ;; cargo:a_page_that_comes_during_the_usb_camera_starts_covered_after_it ;; src/shared.rs: self.page_changed = true; ==> ;
+live-before-picture ;; cargo:only_a_new_picture_takes_the_place_of_the_cover ;; src/output.rs: && last.is_some() && !fresh; ==> && false;
+stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let (lid, stalled) = shared.lid_and_stall(); ==> let (lid, stalled) = (shared.lid(), false);
+hand-undoes-lock ;; cargo:a_hand_on_the_lid_does_not_undo_a_lock ;; src/shared.rs: let to = if s.covers == covers { ==> let to = if s.covers >= covers {
+old-page-uncovers ;; cargo:no_session_starts_on_air ;; src/shared.rs: !s.active.is_active(id) || (to > s.lid ==> (to > s.lid
+click-undoes-lock ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: self.shared.let_go_lid(to, pull.covers); ==> self.shared.set_lid(to);
+click-from-beside-the-pill ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: } else if pull.on_pill && self ==> } else if self
+headless-shuts-lid ;; cargo:without_the_window_the_phone_alone_covers_the_picture ;; src/shared.rs: if !self.window { ==> if false {
+frozen-picture-stays ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const FROZEN: Duration = Duration::from_millis(480); ==> const FROZEN: Duration = Duration::from_millis(2000);
+cover-blinks ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: const SETTLE: Duration = Duration::from_millis(600); ==> const SETTLE: Duration = Duration::ZERO;
+phone-lock-unsaid ;; locked ;; sendText('away:' + (document.hidden ? 1 : 0)); ==> void 0;
+connects-locked ;; locked ;; if (document.hidden) sendText('away:1'); ==> void 0;
+away-ignored ;; cargo:a_phone_page_out_of_sight_is_heard ;; src/server.rs: shared.set_away(self.id, on == "1"); ==> let _ = on;
+hidden-page-on-air ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: if on && s.fast != Fast::On { ==> if false {
+hidden-page-takes-over ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: && (std::mem::take(&mut s.page_changed) || s.away.hidden) ==> && std::mem::take(&mut s.page_changed)
+short-lock-on-air ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/output.rs: (self.stall.lasts(now) || shared.is_away()) ==> self.stall.lasts(now)
+unlocked-too-soon ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: const TAIL: Duration = Duration::from_secs(3); ==> const TAIL: Duration = Duration::ZERO;
+change-excuses-lock ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: !self.hidden && self.back.is_none_or(|t| change > t) ==> { let _ = change; true }
+stray-picture-uncovers ;; cargo:pictures_that_slip_through_a_long_break_do_not_end_it ;; src/output.rs: const STEADY: Duration = Duration::from_millis(300); ==> const STEADY: Duration = Duration::ZERO;
+blink-of-a-lock-on-air ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/output.rs: const AWAY: Duration = Duration::from_millis(240); ==> const AWAY: Duration = Self::FROZEN;
+busy-computer-misses-break ;; cargo:only_a_long_stall_covers_the_picture_and_it_never_blinks ;; src/output.rs: let before = self.seen.replace(last).unwrap_or(last); ==> let before = last;
+new-page-forgets-lock ;; cargo:a_locked_phone_comes_back_covered_however_short_the_lock_was ;; src/shared.rs: s.away.hidden |= s.fast == Fast::On && s.active.link == Link::None; ==> ();
+uncovered-phone-still-away ;; cargo:a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams ;; src/shared.rs: self.away.back = None; ==> ();
+fading-tab-clicks ;; cargo:a_click_during_a_change_of_tabs_hits_only_what_shows ;; src/window.rs: let seen = chrome.before.is_none() || chrome.shows > 0.5; ==> let seen = true;
+names-on-picture ;; cargo:no_name_stands_on_an_open_picture ;; src/window/eyelid.rs: 1.0 - dark ==> 1.0
+long-break-on-air ;; cargo:a_long_break_shuts_the_lid_even_if_nobody_said_why ;; src/output.rs: (self.stall.lasts(now) || shared.is_away()) ==> shared.is_away()
+shut-lid-shows-picture ;; cargo:only_a_raised_lid_shows_the_picture ;; src/window/eyelid.rs: pose.iris = if pull > 0.06 { 1.0 } else { 0.0 }; ==> pose.iris = 1.0;
+space-skips-peek ;; cargo:space_peeks_first_and_covers_at_once ;; src/window/eyelid.rs: lid => lid.step(true), ==> _ => Lid::Open,
+loss-not-said ;; cargo:a_lost_picture_says_so_before_the_code_comes_back ;; src/window.rs: self.lost = Some(Instant::now()); ==> self.lost = None;
+eyelid-hides-edges ;; cargo:peeking_shows_the_picture_to_its_very_edges ;; src/window/eyelid.rs: let size = room.min((s.w - 2.0 * side * s.scale).max(1.0) / s.aspect); ==> let size = room * 1.2;
+lid-font-mixed ;; cargo:the_display_font_writes_every_word_on_the_lid ;; src/draw.rs: .all(|c| self.display.glyph_id(c).0 != 0); ==> .all(|_| true);
 camera-stays-on-disconnect ;; stale-live ;; stopCamera(); stopMic(); setPaused(false); ==> stopMic(); setPaused(false);
 update-any-redirect-host ;; cargo:rejects_untrusted_redirect_hosts_and_http_downgrade ;; src/update.rs: if !Self::is_allowed_host(host) { ==> if false && !Self::is_allowed_host(host) {
 update-wrong-checksum-file ;; cargo:verifies_sha256_and_rejects_mismatch_or_wrong_file ;; src/update.rs: Some(name) => name.strip_prefix('*').unwrap_or(name) == expected_file, ==> Some(_) => true,
@@ -298,6 +381,20 @@ framing-crop-origin ;; cargo:framing_view_crops_the_picture_into_the_outputs ;; 
 framing-skips-edge ;; cargo:framing_keeps_the_smaller_face_at_the_edge ;; src/framing.rs: self.detect(input, true)? ==> self.detect(input, false)?
 framing-stays-whole ;; auto-framing ;; bin:src/framing.rs: let aim = Rect::around(&faces, src, aspect); ==> let aim = Rect::full(src, aspect);
 framing-hides-name-tag ;; auto-framing-name-tag ;; bin:src/output.rs: out.name_tag(&shared, &decoded, view); ==> if view.is_none() { out.name_tag(&shared, &decoded, view); }
+blur-never-finds-anybody ;; background-blur ;; bin:src/background.rs: .filter(|job| job.key == key && ==> .filter(|job| job.key != key &&
+blur-takes-the-person ;; cargo:blur_keeps_the_person_sharp_and_hides_the_rest ;; src/background.rs: let Some(mask) = mask else { ==> let Some(mask) = mask.filter(|_| false) else {
+blur-too-weak ;; cargo:blur_keeps_the_person_sharp_and_hides_the_rest ;; src/background.rs: const BLUR: usize = 4; ==> const BLUR: usize = 0;
+blur-old-stream-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|job| job.key == key && ==> .filter(|job| job.key.1 == key.1 &&
+blur-old-lens-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: other as f32 <= 0.45 * count ==> { let _ = (other, count); true }
+blur-stale-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: now.saturating_duration_since(job.taken) < STALE) ==> true)
+blur-any-exposure ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: shift.clamp(-EXPOSURE, EXPOSURE); ==> shift.clamp(-EXPOSURE - 1.0, EXPOSURE + 1.0);
+blur-lingers-after-leaving ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: if !self.fill(&mut job.mask, w as usize, h as usize) { ==> if !self.fill(&mut job.mask, w as usize, h as usize) && false {
+blur-failed-model-mask ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: .filter(|_| !masker.failed()) ==> .filter(|_| true)
+blur-mask-from-before-a-gap ;; cargo:blur_hides_everything_without_a_mask_for_this_picture ;; src/background.rs: let steady = gap < 0.2; ==> let steady = true;
+blur-shows-what-was-uncovered ;; cargo:blur_hides_what_the_person_uncovers_before_the_next_mask ;; src/background.rs: *out *= ((CHANGED.1 - least) ==> *out *= 1.0f32.max((CHANGED.1 - least)
+blur-not-in-the-outputs ;; cargo:blur_reaches_the_window_and_the_virtual_camera ;; src/output.rs: source = background.apply(source, shot)?; ==> background.apply(source, shot)?;
+blur-blames-the-network ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let busy = self.pace.work * (shown + lost) as f32 > 0.5; ==> let busy = true;
+blur-silent-when-slow ;; cargo:blur_that_cannot_keep_up_says_so ;; src/background.rs: let slow = (busy && lost * 10 > shown + lost) || few; ==> let slow = { let _ = (busy, few); false };
 adb-never-looked-for-again ;; cargo:looks_for_adb_again_while_an_android_phone_is_plugged_in ;; src/adb.rs: if (!self.looked || phone) && runs() { ==> if !self.looked && runs() {
 installer-no-adb ;; sh:usb-pacman usb-apt usb-dnf usb-zypper usb-old-scrcpy ;; site/install.sh: has adb || set -- adb ==> :
 installer-reinstall ;; sh:usb-pacman usb-keep-adb ;; site/install.sh: --needed --noconfirm "$1" ==> --noconfirm "$1"

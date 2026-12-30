@@ -6,6 +6,7 @@ mod audio;
 #[cfg(not(target_os = "linux"))]
 #[path = "audio_none.rs"]
 mod audio;
+mod background;
 mod cameras;
 mod crypto;
 mod draw;
@@ -20,6 +21,7 @@ mod output;
 #[cfg(target_os = "linux")]
 mod owner;
 mod rtc;
+mod segment;
 mod server;
 mod setup;
 mod shared;
@@ -228,7 +230,11 @@ fn main() {
     shared.set_state_dir(setup.state_dir.clone());
     shared.set_orient(setup::read_orient(&setup.state_dir).unwrap_or_default());
     shared.set_framing(setup::read_framing(&setup.state_dir));
+    shared.set_blur(setup::read_blur(&setup.state_dir));
     shared.tag.load(&setup.state_dir);
+    if cfg.window {
+        shared.start_covered();
+    }
     handle_signals(shared.clone());
     audio::init();
 

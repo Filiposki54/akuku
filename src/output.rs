@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
+use crate::background::{Background, Shot};
 use crate::framing::{Framing, Rect};
 use crate::nametag::{self, Overlay, Placement};
 use crate::shared::{Flip, Frame, Link, Orientation, Packet, Shared};
@@ -18,6 +20,7 @@ use crate::sink::Sink;
 
 pub type Notify = Box<dyn Fn() + Send>;
 
+/// Without a new picture for this long the phone is lost.
 const STALE: Duration = Duration::from_secs(2);
 const IDLE_TICK: Duration = Duration::from_millis(100);
 const IDLE_COLOR: u32 = 0x10_12_18;
@@ -28,17 +31,22 @@ const MAX_FRAME_DIM: usize = 4096;
 struct Decoded {
     frame: Video,
     blend: Option<Video>,
+    shot: Shot,
 }
 
 #[derive(Default)]
 struct Slot {
     picture: Mutex<Option<Decoded>>,
     ready: Condvar,
+    /// Pictures that a newer one replaced before the output took them.
+    lost: AtomicU32,
 }
 
 impl Slot {
     fn put(&self, picture: Decoded) {
-        *self.picture.lock().unwrap() = Some(picture);
+        if self.picture.lock().unwrap().replace(picture).is_some() {
+            self.lost.fetch_add(1, Ordering::Relaxed);
+        }
         self.ready.notify_one();
     }
 
@@ -190,14 +198,20 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
     let mut pace = Pace::new();
     let mut skipped: Option<Video> = None;
     let mut xform = Transformer::new();
+    let mut shot = Shot::default();
     loop {
         match shared.take(Duration::from_secs(1)) {
             None => {}
             Some(Packet::Jpeg(data)) => match Jpeg::decode(&data) {
                 Ok(frame) => {
                     errors = 0;
-                    if let Some(frame) = turned(&mut xform, &shared, frame) {
-                        slot.put(Decoded { frame, blend: None });
+                    shot.orient = shared.orient();
+                    if let Some(frame) = turned(&mut xform, shot.orient, frame) {
+                        slot.put(Decoded {
+                            frame,
+                            blend: None,
+                            shot,
+                        });
                     }
                 }
                 Err(e) => {
@@ -208,6 +222,7 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                 }
             },
             Some(Packet::Reset) => {
+                shot.stream = shot.stream.wrapping_add(1);
                 h264 = None;
                 waiting_key = true;
                 skipped = None;
@@ -235,13 +250,15 @@ fn decode_loop(shared: Arc<Shared>, slot: Arc<Slot>) {
                     Ok(Some(frame)) => {
                         errors = 0;
                         let taken = frame.pts();
-                        let Some(frame) = turned(&mut xform, &shared, frame) else {
+                        shot.orient = shared.orient();
+                        let Some(frame) = turned(&mut xform, shot.orient, frame) else {
                             continue;
                         };
                         if pace.keep(taken) {
                             slot.put(Decoded {
                                 frame,
                                 blend: skipped.take(),
+                                shot,
                             });
                         } else {
                             skipped = Some(frame);
@@ -451,9 +468,9 @@ impl Transformer {
     }
 }
 
-/// Turns `frame` per the shared orientation; None means the frame could not be turned.
-fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<Video> {
-    match xform.apply(shared.orient(), &frame) {
+/// Turns `frame`; None means the frame could not be turned.
+fn turned(xform: &mut Transformer, orient: Orientation, frame: Video) -> Option<Video> {
+    match xform.apply(orient, &frame) {
         Ok(Some(turned)) => Some(turned),
         Ok(None) => Some(frame),
         Err(e) => {
@@ -463,100 +480,57 @@ fn turned(xform: &mut Transformer, shared: &Shared, frame: Video) -> Option<Vide
     }
 }
 
-/// What a paused stream shows instead of the phone: the idle slate with the Akuku app tile centred
-/// on it, built once per frame size and copied into the virtual camera and the preview window alike.
+/// What others see instead of the phone: the shut lid of the window as a still picture, built once
+/// per frame size and copied into the virtual camera.
 struct Cover {
     width: u32,
     height: u32,
-    /// Where the tile's top-left corner went, even in both axes so YUYV macropixels stay aligned.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "only the cover tests read the origin")
-    )]
-    at: (u32, u32),
-    bgrz: Vec<u32>,
     yuyv: Vec<u8>,
-    scale_yuyv: Scaler,
 }
 
 impl Cover {
     fn new(width: u32, height: u32) -> Self {
-        let mut cover = Cover {
-            width,
-            height,
-            at: (0, 0),
-            bgrz: vec![IDLE_COLOR; (width as usize) * (height as usize)],
-            yuyv: vec![0; (width as usize) * (height as usize) * 2],
-            scale_yuyv: Scaler::default(),
-        };
-        crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV);
-        if cover.stamp().is_err() {
-            // A half-stamped cover would show the tile in one output and the plain slate in the
-            // other, so a failure puts both back to the slate.
-            cover.bgrz.fill(IDLE_COLOR);
-            crate::sink::fill_yuyv(&mut cover.yuyv, crate::sink::IDLE_YUYV);
+        let mut cover = Self::blank(width, height);
+        if let Err(e) = cover.paint() {
+            // The plain slate still covers the picture.
+            eprintln!("Could not draw the cover: {e}");
         }
         cover
     }
 
-    fn frame(&self) -> Frame {
-        Frame {
-            width: self.width,
-            height: self.height,
-            pixels: self.bgrz.clone(),
+    /// The idle slate, which is a cover too.
+    fn blank(width: u32, height: u32) -> Self {
+        let mut slate = vec![0; (width as usize) * (height as usize) * 2];
+        crate::sink::fill_yuyv(&mut slate, crate::sink::IDLE_YUYV);
+        Cover {
+            width,
+            height,
+            yuyv: slate,
         }
     }
 
-    /// Renders the vector brand mark directly at `side x side` over the idle slate, so the cover
-    /// stays crisp at 720p, 1080p and 4K instead of upscaling a 64x64 bitmap.
-    fn tile(side: usize) -> (Vec<u32>, Video) {
-        let mut pixels = vec![IDLE_COLOR; side * side];
-        let mut canvas = crate::draw::Canvas {
-            buf: &mut pixels,
-            w: side,
-            h: side,
-        };
-        canvas.brand_icon(0.0, 0.0, side as f32);
-        let mut rgba = Video::new(Pixel::RGBA, side as u32, side as u32);
+    /// Draws the lid at the size of the frame itself, so it is sharp at 720p, 1080p and 4K. An error
+    /// leaves the slate as it is.
+    fn paint(&mut self) -> Result<(), ffmpeg::Error> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let pixels = crate::window::eyelid::Eyelid::still(w, h);
+        let mut rgba = Video::new(Pixel::RGBA, self.width, self.height);
         let stride = rgba.stride(0);
-        let data = rgba.data_mut(0);
-        for y in 0..side {
-            let row = &pixels[y * side..][..side];
-            let dst = &mut data[y * stride..][..side * 4];
-            for (&rgb, px) in row.iter().zip(dst.as_chunks_mut::<4>().0) {
-                px[0] = (rgb >> 16) as u8;
-                px[1] = (rgb >> 8) as u8;
-                px[2] = rgb as u8;
-                px[3] = 255;
+        for (row, line) in pixels
+            .chunks_exact(w)
+            .zip(rgba.data_mut(0).chunks_mut(stride))
+        {
+            for (&rgb, px) in row.iter().zip(line.as_chunks_mut::<4>().0) {
+                let [_, r, g, b] = rgb.to_be_bytes();
+                *px = [r, g, b, 255];
             }
         }
-        (pixels, rgba)
-    }
-
-    /// Stamps the tile centred over the idle slate. Any ffmpeg error leaves the plain idle fill in
-    /// place: a cover without the tile is still a cover.
-    fn stamp(&mut self) -> Result<(), ffmpeg::Error> {
-        let (w, h) = (self.width as usize, self.height as usize);
-        let side = ((w.min(h) / 3) & !1).max(2);
-        if side > w || side > h {
-            return Ok(());
+        let mut scaler = Scaler::default();
+        let (yuyv, _) = scaler.run(&rgba, Pixel::YUYV422, self.width, self.height)?;
+        let (stride, data) = (yuyv.stride(0), yuyv.data(0));
+        for (y, line) in self.yuyv.chunks_exact_mut(w * 2).enumerate() {
+            line.copy_from_slice(&data[y * stride..][..w * 2]);
         }
-        let (ox, oy) = (((w - side) / 2) & !1, ((h - side) / 2) & !1);
-        let (pixels, tile) = Self::tile(side);
-        let (scaled, _) = self
-            .scale_yuyv
-            .run(&tile, Pixel::YUYV422, side as u32, side as u32)?;
-        for y in 0..side {
-            self.bgrz[(oy + y) * w + ox..][..side].copy_from_slice(&pixels[y * side..][..side]);
-        }
-        let stride = scaled.stride(0);
-        let data = scaled.data(0);
-        for y in 0..side {
-            let src = &data[y * stride..][..side * 2];
-            let dst = &mut self.yuyv[((oy + y) * w + ox) * 2..][..side * 2];
-            dst.copy_from_slice(src);
-        }
-        self.at = (ox as u32, oy as u32);
         Ok(())
     }
 }
@@ -618,12 +592,13 @@ impl Renderer {
         true
     }
 
-    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs. Both
-    /// outputs have the same size.
+    /// Draws the picture, or the `view` of it that auto-framing chose, into both outputs, with its
+    /// background blurred if that is on. Both outputs have the same size.
     fn render(
         &mut self,
         frame: &Video,
         blend: Option<&Video>,
+        (background, shot): (&mut Background, Shot),
         view: Option<Rect>,
         bgrz: Option<&mut Frame>,
         yuyv: Option<YuyvOut<'_>>,
@@ -633,6 +608,10 @@ impl Renderer {
             .map(|f| (f.width as usize, f.height as usize))
             .or(yuyv.as_ref().map(|y| (y.width as usize, y.height as usize)))
         else {
+            // Nobody sees the picture. A check without a window or a camera follows the blur's log.
+            if nametag::Timing::start().is_some() {
+                background.apply(frame, shot)?;
+            }
             return Ok(());
         };
         let mixed = blend.is_some_and(|prev| self.mix(frame, prev));
@@ -641,6 +620,7 @@ impl Renderer {
         } else {
             frame
         };
+        source = background.apply(source, shot)?;
         let (part, at, _) = Self::layout(source, view, dw, dh);
         if let Some(part) = part {
             source = Self::crop(source, part, &mut self.cropped);
@@ -820,6 +800,77 @@ impl Renderer {
     }
 }
 
+/// Others never look at a frozen picture: one that stands still gives way to the cover.
+#[derive(Default)]
+struct Stall {
+    since: Option<Instant>,
+    /// The last picture before the cover.
+    broke: Option<Instant>,
+    /// The first of the pictures that keep coming since.
+    flows: Option<Instant>,
+    /// The last picture so far, so a gap counts even if nobody looked during it.
+    seen: Option<Instant>,
+}
+
+impl Stall {
+    /// Longer than the usual gaps of a busy Wi-Fi, so they pass without the cover.
+    const FROZEN: Duration = Duration::from_millis(480);
+    /// Enough while the phone page is out of sight, when a pause is no hiccup.
+    const AWAY: Duration = Duration::from_millis(240);
+    /// The cover stays at least this long, so a stream that comes and goes does not blink.
+    const SETTLE: Duration = Duration::from_millis(600);
+    /// The pictures must keep coming for this long before others see them again.
+    const STEADY: Duration = Duration::from_millis(300);
+
+    /// The longest gap between pictures that is not a break.
+    fn limit(shared: &Shared) -> Duration {
+        if shared.is_away() {
+            Self::AWAY
+        } else {
+            Self::FROZEN
+        }
+    }
+
+    /// How long to wait for the next picture, so the cover is not late when none comes.
+    fn wait(last: Option<Instant>, now: Instant, limit: Duration) -> Duration {
+        let left = last.map(|t| (t + limit).saturating_duration_since(now));
+        left.filter(|left| !left.is_zero())
+            .map_or(IDLE_TICK, |left| left.min(IDLE_TICK))
+    }
+
+    /// Whether the cover hides the picture now, when the last one came at `last`.
+    fn covers(&mut self, last: Option<Instant>, now: Instant, limit: Duration) -> bool {
+        let Some(last) = last else {
+            *self = Self::default();
+            return false;
+        };
+        let before = self.seen.replace(last).unwrap_or(last);
+        if now.duration_since(before) >= limit {
+            self.since.get_or_insert(now);
+            self.broke.get_or_insert(before);
+            self.flows = None;
+        }
+        if let Some(since) = self.since
+            && now.duration_since(last) < limit
+        {
+            let flows = *self.flows.get_or_insert(last);
+            if last.duration_since(flows) >= Self::STEADY
+                && now.duration_since(since) >= Self::SETTLE
+            {
+                (self.since, self.broke, self.flows) = (None, None, None);
+            }
+        }
+        self.since.is_some()
+    }
+
+    /// Whether the pictures have been away too long for a hiccup. A few that slip through meanwhile,
+    /// as from a locked phone, do not count.
+    fn lasts(&self, now: Instant) -> bool {
+        self.broke
+            .is_some_and(|t| self.flows.unwrap_or(now).duration_since(t) > STALE)
+    }
+}
+
 struct VideoOut {
     width: u32,
     height: u32,
@@ -827,9 +878,17 @@ struct VideoOut {
     renderer: Renderer,
     sink: Sink,
     cover: Cover,
-    paused: bool,
-    cover_at: Instant,
+    stall: Stall,
+    /// The picture is away because somebody changed the camera, so an open lid waits for it.
+    restarts: bool,
+    /// Others get the cover, while the window may go on showing the picture.
+    veiled: bool,
+    /// When the cover last went into the camera's buffer.
+    cover_at: Option<Instant>,
     framing: Framing,
+    background: Background,
+    /// Whether the picture in the outputs has its background blurred.
+    blurred: bool,
     tag: Overlay,
 }
 
@@ -851,9 +910,13 @@ impl VideoOut {
             renderer: Renderer::default(),
             sink: Sink::new(width, height, device),
             cover: Cover::new(width, height),
-            paused: false,
-            cover_at: Instant::now(),
+            stall: Stall::default(),
+            restarts: false,
+            veiled: false,
+            cover_at: None,
             framing: Framing::new(),
+            background: Background::new(),
+            blurred: false,
             tag: Overlay::default(),
         }
     }
@@ -876,22 +939,75 @@ impl VideoOut {
             if let Some(out) = &mut self.frame {
                 self.tag.draw_bgrz(&mut out.pixels, w, corner);
             }
-            if let Some(buf) = self.sink.yuyv_mut() {
+            if !self.veiled
+                && let Some(buf) = self.sink.yuyv_mut()
+            {
                 self.tag.draw_yuyv(buf, w, corner);
             }
         }
         nametag::Timing::add(nametag::Timing::OVERLAY, timed, 1);
     }
 
-    /// Puts the cover on the virtual camera and, while the preview window is up, in the window too,
-    /// the way the idle slate is shown.
-    fn show_cover(&mut self, shared: &Shared) {
-        if let Some(buf) = self.sink.yuyv_mut() {
+    /// Puts the cover on the virtual camera, again on every tick, while the lid is not open or the
+    /// picture stands still, and the picture never touches that buffer. `last` is when the last
+    /// picture came, and `fresh` says that it is about to go out. Returns whether the cover was drawn.
+    fn sync_veil(
+        &mut self,
+        shared: &Shared,
+        last: Option<Instant>,
+        fresh: bool,
+        notify: &dyn Fn(),
+    ) -> bool {
+        if self.restarts {
+            // Asked before a picture that comes too late could go out.
+            self.restarts = shared.lose_picture() && last.is_none();
+        }
+        // Only a picture takes the place of the cover, so nobody is told too early that it is gone.
+        let waits = shared.stalled() && last.is_some() && !fresh;
+        let now = Instant::now();
+        let stalls = self.stall.covers(last, now, Stall::limit(shared));
+        if stalls && (self.stall.lasts(now) || shared.is_away()) {
+            shared.lose_picture();
+        }
+        let stalled = stalls || self.restarts || waits;
+        if stalled != shared.stalled() {
+            shared.set_stalled(stalled);
+            notify();
+        }
+        if fresh && !stalled {
+            shared.camera_settled();
+        }
+        let veiled = shared.covered();
+        let was = std::mem::replace(&mut self.veiled, veiled);
+        if !veiled {
+            if was {
+                // The cover is in the buffer, so the bars around the picture need clearing again.
+                self.renderer = Renderer::default();
+                if last.is_none() {
+                    self.sink.fill_idle();
+                }
+            }
+            return false;
+        }
+        if was && self.cover_at.is_some_and(|t| t.elapsed() < IDLE_TICK) {
+            return false;
+        }
+        let buf = self.sink.yuyv_mut();
+        // A camera that opens later still has the old picture in its buffer, so it needs the cover first.
+        self.cover_at = buf.is_some().then(Instant::now);
+        if let Some(buf) = buf {
             buf.copy_from_slice(&self.cover.yuyv);
         }
-        if self.frame.is_some() {
-            shared.set_frame(Some(Arc::new(self.cover.frame())));
-        }
+        self.cover_at.is_some()
+    }
+
+    /// Whether nobody would see this picture, so it is not even scaled, and no mask is made of it.
+    /// One more goes to the window when its last one is from before the background was blurred.
+    fn unseen(&self, shared: &Shared) -> bool {
+        self.veiled
+            && !shared.lid_shows_picture()
+            && shared.frame().is_some()
+            && (self.blurred || !self.background.on())
     }
 
     /// Blanks both outputs back to the idle slate so the window leaves the live view.
@@ -901,46 +1017,16 @@ impl VideoOut {
             shared.set_frame(None);
         }
         self.sink.fill_idle();
+        // The cover, if it is still due, is drawn again.
+        self.veiled = false;
         self.renderer = Renderer::default();
         shared.tag.stop_learning();
         self.framing.restart();
     }
 
-    /// Whether a video source is currently active (a connected phone or an unpaused USB camera).
+    /// Whether a video source is currently active (a connected phone or a USB camera).
     fn accepts_frame(shared: &Shared) -> bool {
         shared.link() != Link::None || shared.fast_wanted()
-    }
-
-    /// Applies the phone's pause flag: draws the cover while paused on an active session, and
-    /// clears back to idle when unpaused after the stream stopped or the phone disconnected.
-    fn sync_pause(
-        &mut self,
-        shared: &Shared,
-        last_frame: &mut Option<Instant>,
-        notify: &dyn Fn(),
-    ) -> bool {
-        let paused = shared.paused() && shared.link() != Link::None;
-        if paused && (paused != self.paused || self.cover_at.elapsed() >= IDLE_TICK) {
-            shared.tag.stop_learning();
-            self.paused = true;
-            self.cover_at = Instant::now();
-            self.show_cover(shared);
-            notify();
-            return true;
-        }
-        if !paused && self.paused {
-            self.paused = false;
-            if last_frame.is_none() || !Self::accepts_frame(shared) {
-                *last_frame = None;
-                self.clear_idle(shared);
-                shared.set_camera(None);
-                notify();
-            } else {
-                // A picture resized while it was hidden must not blend into the one from before.
-                self.renderer = Renderer::default();
-            }
-        }
-        false
     }
 
     fn sync_size(&mut self, shared: &Shared) {
@@ -955,9 +1041,8 @@ impl VideoOut {
             }
             self.renderer = Renderer::default();
             self.cover = Cover::new(self.width, self.height);
-            if self.paused {
-                self.show_cover(shared);
-            }
+            // Draws the cover again at the new size.
+            self.veiled = false;
         }
     }
 }
@@ -1000,25 +1085,48 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
 
         out.framing.sync(shared.framing());
 
-        // The phone only asks: the brake is here, and the cover goes out instead of the picture.
-        let covered = out.sync_pause(&shared, &mut last_frame, notify_ref);
+        // A phone that left, or stopped sending, leaves the live view.
+        if last_frame.is_some_and(|t| t.elapsed() > STALE || !VideoOut::accepts_frame(&shared)) {
+            last_frame = None;
+            out.restarts = shared.lose_picture();
+            out.clear_idle(&shared);
+            shared.set_camera(None);
+            notify_ref();
+        }
+        // The window and the phone only ask: the brake is here, and the cover goes out instead of
+        // the picture.
+        let mut covered = out.sync_veil(&shared, last_frame, false, notify_ref);
 
-        let changed = match slot.take(IDLE_TICK) {
+        // A cover that was just drawn goes out at once.
+        let wait = if covered {
+            Duration::ZERO
+        } else {
+            Stall::wait(last_frame, Instant::now(), Stall::limit(&shared))
+        };
+        let picture = slot.take(wait);
+        // Read after the wait, so the first picture after the switch is blurred already.
+        out.background.sync(shared.blur());
+        let changed = match picture {
             Some(Decoded {
                 frame: decoded,
                 blend,
+                shot,
             }) => {
-                if out.paused {
-                    // The phone is still sending, so the stream is not stale and the frame rate the
-                    // page shows stays true even though nothing of the picture is shown.
-                    last_frame = Some(Instant::now());
-                    fps_count += 1;
-                    false
-                } else if !VideoOut::accepts_frame(&shared) {
+                let accepts = VideoOut::accepts_frame(&shared);
+                // The lid may have moved while this frame was awaited.
+                let last = accepts.then(Instant::now).or(last_frame);
+                covered |= out.sync_veil(&shared, last, accepts, notify_ref);
+                if !accepts {
                     // Drop any frame left in the decoder or a shutting-down USB stream after disconnect.
                     false
+                } else if out.unseen(&shared) {
+                    last_frame = Some(Instant::now());
+                    fps_count += 1;
+                    shared.set_picture_at(Instant::now());
+                    false
                 } else {
-                    let yuyv = out.sink.yuyv_mut().map(|buf| YuyvOut {
+                    let yuyv = out.sink.yuyv_mut().filter(|_| !out.veiled);
+                    let yuyv = yuyv.map(|buf| YuyvOut {
                         width: out.width,
                         height: out.height,
                         buf,
@@ -1027,11 +1135,13 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                     match out.renderer.render(
                         &decoded,
                         blend.as_ref(),
+                        (&mut out.background, shot),
                         view,
                         out.frame.as_mut(),
                         yuyv,
                     ) {
                         Ok(()) => {
+                            out.blurred = out.background.on();
                             out.name_tag(&shared, &decoded, view);
                             true
                         }
@@ -1042,24 +1152,13 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
                     }
                 }
             }
-            None => {
-                if last_frame.is_some_and(|t| t.elapsed() > STALE) {
-                    last_frame = None;
-                    // While paused the cover owns both outputs, so a phone that stops sending
-                    // must not blank it between two cover refreshes.
-                    if !out.paused {
-                        out.clear_idle(&shared);
-                    }
-                    shared.set_camera(None);
-                    notify_ref();
-                }
-                false
-            }
+            None => false,
         };
 
         if changed {
             last_frame = Some(Instant::now());
             fps_count += 1;
+            shared.set_picture_at(Instant::now());
             if let (Some(notify), Some(frame)) = (&notify, &out.frame) {
                 shared.set_frame(Some(Arc::new(Frame {
                     width: out.width,
@@ -1071,6 +1170,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
         }
         if fps_since.elapsed() >= Duration::from_secs(1) {
             shared.set_fps(fps_count);
+            let lost = slot.lost.swap(0, Ordering::Relaxed);
+            shared.set_blur_trouble(out.background.second(lost));
             fps_count = 0;
             fps_since = Instant::now();
         }
@@ -1078,6 +1179,8 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
             continue;
         }
         if shared.size() == (out.width, out.height) && out.sink.size() == (out.width, out.height) {
+            // The lid may have shut while the picture was being scaled.
+            out.sync_veil(&shared, last_frame, false, notify_ref);
             out.sink.write(&shared, notify_ref);
         }
     }
@@ -1086,6 +1189,7 @@ fn run_inner(shared: Arc<Shared>, device: Option<String>, notify: Option<Notify>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::{Fast, Lid};
 
     fn plane_set(f: &mut Video, p: usize, x: usize, y: usize, v: u8) {
         let s = f.stride(p);
@@ -1264,6 +1368,7 @@ mod tests {
                 .render(
                     &src,
                     None,
+                    (&mut Background::new(), Shot::default()),
                     None,
                     None,
                     Some(YuyvOut {
@@ -1293,6 +1398,7 @@ mod tests {
             .render(
                 &src,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {
@@ -1323,6 +1429,7 @@ mod tests {
             .render(
                 &yuv,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {
@@ -1339,6 +1446,45 @@ mod tests {
                 "yuv420p lane {i}: got {}, want {want}",
                 yuyv[mid + i]
             );
+        }
+    }
+
+    #[test]
+    fn blur_reaches_the_window_and_the_virtual_camera() {
+        let (w, h) = (640usize, 360usize);
+        let mut src = Video::new(Pixel::YUV420P, w as u32, h as u32);
+        src.data_mut(1).fill(128);
+        src.data_mut(2).fill(128);
+        for (i, pixel) in src.data_mut(0).iter_mut().enumerate() {
+            *pixel = [60, 180][i / 2 % 2];
+        }
+        let mut background = Background::new();
+        for on in [false, true] {
+            background.sync(on);
+            let mut frame = VideoOut::idle_frame(w as u32, h as u32);
+            let mut yuyv = vec![0u8; w * h * 2];
+            let out = YuyvOut {
+                width: w as u32,
+                height: h as u32,
+                buf: &mut yuyv,
+            };
+            // Nobody is there, so not one stripe may be left.
+            Renderer::default()
+                .render(
+                    &src,
+                    None,
+                    (&mut background, Shot::default()),
+                    None,
+                    Some(&mut frame),
+                    Some(out),
+                )
+                .unwrap();
+            let luma: Vec<u8> = yuyv.iter().step_by(2).copied().collect();
+            let camera = luma.windows(2).map(|p| p[0].abs_diff(p[1])).max();
+            let window = frame.pixels.windows(2);
+            let window = window.map(|p| (p[0] as u8).abs_diff(p[1] as u8)).max();
+            // The stripes are 120 apart.
+            assert_eq!((camera > Some(30), window > Some(30)), (!on, !on));
         }
     }
 
@@ -1362,7 +1508,14 @@ mod tests {
                 buf: &mut yuyv,
             };
             Renderer::default()
-                .render(&src, None, Some(view), None, Some(out))
+                .render(
+                    &src,
+                    None,
+                    (&mut Background::new(), Shot::default()),
+                    Some(view),
+                    None,
+                    Some(out),
+                )
                 .unwrap();
             yuyv.iter().step_by(2).copied().collect::<Vec<u8>>()
         };
@@ -1443,6 +1596,7 @@ mod tests {
             .render(
                 &src,
                 None,
+                (&mut Background::new(), Shot::default()),
                 None,
                 None,
                 Some(YuyvOut {
@@ -1461,74 +1615,43 @@ mod tests {
         }
     }
 
+    /// A yellow lid over a darker socket, with the eye between them, and nothing else that moves,
+    /// at every shape and size a camera has.
     #[test]
-    fn cover_keeps_the_idle_slate_in_the_corners() {
-        for (width, height) in [(320u32, 240u32), (641, 361)] {
+    fn cover_draws_the_shut_lid() {
+        for (width, height) in [(320u32, 240u32), (641, 361), (720, 1280), (3840, 2160)] {
             let cover = Cover::new(width, height);
             let (w, h) = (width as usize, height as usize);
-            assert_eq!(cover.bgrz.len(), w * h, "{width}x{height} bgrz length");
-            assert_eq!(cover.yuyv.len(), w * h * 2, "{width}x{height} yuyv length");
-            for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
-                assert_eq!(
-                    cover.bgrz[y * w + x],
-                    IDLE_COLOR,
-                    "{width}x{height}: pixel {x},{y} is not the idle slate"
-                );
+            let at = |x: f32, y: f32| {
+                let (x, y) = ((x * w as f32) as usize, (y * h as f32) as usize);
+                cover.yuyv[(y * w + x) * 2]
+            };
+            let lid = at(0.02, 0.02);
+            assert!(lid > 160, "{width}x{height}: the lid is {lid}");
+            for (x, y) in [(0.98, 0.02), (0.02, 0.5), (0.98, 0.5), (0.5, 0.6)] {
+                let there = at(x, y);
+                assert_eq!(there, lid, "{width}x{height}: the lid at {x},{y}");
             }
-            // A macropixel starts on an even pixel of its row, so the corners are the first and the
-            // last whole one.
-            let last = (w - 2) & !1;
-            for (x, y) in [(0, 0), (last, 0), (0, h - 1), (last, h - 1)] {
-                let at = (y * w + x) * 2;
-                assert_eq!(
-                    &cover.yuyv[at..at + 4],
-                    &crate::sink::IDLE_YUYV,
-                    "{width}x{height}: macropixel {x},{y} is not the idle slate"
-                );
-            }
+            let socket = at(0.02, 0.98);
+            assert_eq!(at(0.98, 0.98), socket, "{width}x{height}: both ends");
+            assert!((100..lid - 8).contains(&socket), "the socket is {socket}");
+            assert!(at(0.5, 0.815) < 60, "{width}x{height}: no eye");
+            let ink = (0..w).any(|x| cover.yuyv[(h * 2 / 5 * w + x) * 2] < 60);
+            assert!(ink, "{width}x{height}: no word on the lid");
+        }
+        for (width, height) in [(2, 2), (3, 5), (5, 3), (7, 2), (2, 720)] {
+            let cover = Cover::new(width, height);
+            let slate = cover.yuyv.starts_with(&crate::sink::IDLE_YUYV);
+            assert!(!slate, "{width}x{height}: the lid is not drawn");
         }
     }
 
     #[test]
-    fn cover_draws_the_tile_in_the_middle() {
-        for (width, height) in [(320u32, 240u32), (641, 361)] {
-            let cover = Cover::new(width, height);
-            let (w, h) = (width as usize, height as usize);
-            let middle = (h / 3..h * 2 / 3)
-                .flat_map(|y| cover.bgrz[y * w + w / 3..][..w / 3].iter())
-                .any(|&px| px != IDLE_COLOR);
-            assert!(middle, "{width}x{height}: the middle third holds no tile");
-            let ring = (0..w)
-                .flat_map(|x| [(x, 0), (x, h - 1)])
-                .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]))
-                .all(|(x, y)| cover.bgrz[y * w + x] == IDLE_COLOR);
-            assert!(ring, "{width}x{height}: the tile touches the border");
-        }
-    }
-
-    #[test]
-    fn cover_fits_every_size_without_panicking() {
-        for (width, height) in [
-            (2u32, 2u32),
-            (3, 5),
-            (5, 3),
-            (7, 2),
-            (641, 361),
-            (1280, 720),
-        ] {
-            let cover = Cover::new(width, height);
-            let (w, h) = (width as usize, height as usize);
-            assert_eq!(cover.bgrz.len(), w * h, "{width}x{height} bgrz length");
-            assert_eq!(cover.yuyv.len(), w * h * 2, "{width}x{height} yuyv length");
-            let (x, y) = cover.at;
-            assert!(
-                x.is_multiple_of(2) && y.is_multiple_of(2),
-                "{width}x{height}: the tile starts at the odd corner {x},{y}"
-            );
-            assert!(
-                (x as usize) < w && (y as usize) < h,
-                "{width}x{height}: the tile starts at {x},{y}, outside the frame"
-            );
+    fn cover_that_cannot_be_drawn_is_the_idle_slate() {
+        let blank = Cover::blank(640, 360);
+        assert_eq!(blank.yuyv.len(), 640 * 360 * 2);
+        for pair in blank.yuyv.as_chunks::<4>().0 {
+            assert_eq!(pair, &crate::sink::IDLE_YUYV);
         }
     }
 
@@ -1625,38 +1748,296 @@ mod tests {
         );
     }
 
+    // The picture is a grey 16x16 one from x264, because not every FFmpeg can encode H.264.
     #[test]
-    fn unpausing_after_disconnect_clears_cover() {
+    fn usb_picture_returns_after_a_stall() {
+        const CONFIG: &[u8] = b"\0\0\0\x01\x67\x42\xc0\x0a\xda\x7b\x01\x10\x00\x00\x03\x00\x10\x00\x00\x07\x80\xf1\x22\x6a\0\0\0\x01\x68\xce\x0f\xc8";
+        const KEY: &[u8] = b"\0\0\0\x01\x65\x88\x84\x3a\x26\x28\x0e";
+        const NEXT: &[u8] = b"\0\0\0\x01\x41\x9a\x20\x6a\x50";
+        for (version, config, key) in [("3.3.4", 1 << 63, 1 << 62), ("5.0.1", 1 << 62, 1 << 61)] {
+            let shared = Arc::new(Shared::new("tok".into(), None));
+            let mut video = crate::fast::Video::new(version);
+            let mut send = |head: u64, data: &[u8]| {
+                if let Some(packet) = video.packet(head, data.to_vec()) {
+                    shared.push(packet);
+                }
+            };
+            // Nobody takes the packets, so the queue overflows and the stream's start is lost.
+            send(config, CONFIG);
+            send(key, KEY);
+            for at in 1..60 {
+                send(at, NEXT);
+            }
+            send(60 | key, KEY);
+            let slot = Arc::new(Slot::default());
+            {
+                let (shared, slot) = (shared.clone(), slot.clone());
+                thread::spawn(move || decode_loop(shared, slot));
+            }
+            let picture = slot.take(Duration::from_secs(5));
+            let picture = picture.unwrap_or_else(|| panic!("scrcpy {version}: no picture"));
+            assert_eq!(picture.frame.pts(), Some(60), "scrcpy {version}");
+        }
+    }
+
+    #[test]
+    fn only_a_long_stall_covers_the_picture_and_it_never_blinks() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut stall = Stall::default();
+        assert!(!stall.covers(None, at(0), Stall::FROZEN), "no picture yet");
+        for gap in [33, 200, 450] {
+            assert!(
+                !stall.covers(Some(at(1000)), at(1000 + gap), Stall::FROZEN),
+                "{gap} ms"
+            );
+        }
+        assert_eq!(
+            Stall::wait(Some(at(1000)), at(1450), Stall::FROZEN).as_millis(),
+            30
+        );
+        assert!(stall.covers(Some(at(1000)), at(1480), Stall::FROZEN));
+        assert!(
+            stall.covers(Some(at(1500)), at(1500), Stall::FROZEN),
+            "one picture does not uncover at once"
+        );
+        assert!(
+            stall.covers(Some(at(1900)), at(1900), Stall::FROZEN),
+            "it steadies at once"
+        );
+        assert!(stall.covers(Some(at(2060)), at(2070), Stall::FROZEN));
+        assert!(!stall.covers(Some(at(2090)), at(2090), Stall::FROZEN));
+        assert!(
+            !stall.covers(Some(at(2100)), at(2130), Stall::FROZEN),
+            "and it stays away"
+        );
+        assert!(stall.covers(Some(at(2100)), at(3000), Stall::FROZEN));
+        assert!(
+            !stall.covers(None, at(3010), Stall::FROZEN),
+            "a lost phone ends the stall"
+        );
+        // The computer was busy, and the next picture was already there when it looked again.
+        assert!(!stall.covers(Some(at(4000)), at(4000), Stall::FROZEN));
+        assert!(stall.covers(Some(at(4500)), at(4500), Stall::FROZEN));
+        assert!(!stall.lasts(at(4500)));
+    }
+
+    #[test]
+    fn pictures_that_slip_through_a_long_break_do_not_end_it() {
+        let start = Instant::now();
+        // The camera stops after a second, `gap` ms lie between the pictures that still come, and
+        // from `back` ms on it runs again. Whether the cover ever went away, and whether it lasted.
+        let play = |gap: u64, back: u64, end: u64| {
+            let mut stall = Stall::default();
+            let (mut last, mut covered, mut lifted, mut lasted) = (0, false, false, false);
+            for ms in (0..end).step_by(20) {
+                let step = if (1000..back).contains(&ms) { gap } else { 20 };
+                if ms - last >= step {
+                    last = ms;
+                }
+                let at = |ms: u64| start + Duration::from_millis(ms);
+                let covers = stall.covers(Some(at(last)), at(ms), Stall::FROZEN);
+                lifted |= covered && !covers;
+                covered |= covers;
+                lasted |= covers && stall.lasts(at(ms));
+            }
+            (covered, lifted, lasted)
+        };
+        for gap in [500, 900, 1300, 1900, 5000] {
+            assert_eq!(play(gap, 6000, 6000), (true, false, true), "every {gap} ms");
+        }
+        for back in [1500, 1900, 2900] {
+            let hiccup = play(5000, back, back + 1000);
+            assert_eq!(hiccup, (true, true, false), "a hiccup until {back} ms");
+        }
+    }
+
+    /// Whether an open lid stays open through a pause of the picture this long, `during` which things
+    /// happen on the phone.
+    fn stays_open(
+        fast: Fast,
+        pause: Duration,
+        before: impl Fn(&Shared, u64),
+        during: impl Fn(&Shared, u64),
+    ) -> bool {
         let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        let page = shared.connect(Link::Usb);
+        shared.set_fast(fast);
+        let mut out = VideoOut::new(&shared, None, false);
+        shared.set_lid(Lid::Open);
+        before(&shared, page);
+        out.sync_veil(&shared, Instant::now().checked_sub(pause), true, &|| {});
+        during(&shared, page);
+        // Nobody looked during the pause, so all there is to see is that the last picture is old.
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        out.stall = Stall::default();
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        assert_eq!(shared.covered(), shared.lid() != Lid::Open);
+        !shared.covered()
+    }
+
+    #[test]
+    fn a_locked_phone_comes_back_covered_however_short_the_lock_was() {
+        let lock = |shared: &Shared, page| shared.set_away(page, true);
+        let look = |shared: &Shared, page| {
+            shared.set_away(page, true);
+            shared.set_away(page, false);
+        };
+        let change = |shared: &Shared, _| shared.change_camera();
+        let nothing = |_: &Shared, _| {};
+        let short = Duration::from_millis(250);
+        let hiccup = Duration::from_millis(380);
+        for fast in [Fast::Off, Fast::On] {
+            assert!(stays_open(fast.clone(), hiccup, nothing, nothing));
+            assert!(stays_open(fast.clone(), hiccup, change, nothing));
+            assert!(!stays_open(fast.clone(), short, nothing, lock), "{fast:?}");
+            assert!(!stays_open(fast.clone(), short, nothing, look), "{fast:?}");
+            // 60 fps, 30 fps or another lens right before the lock is no excuse, and neither is one
+            // that the locked phone tells of only now.
+            let late = |shared: &Shared, page| {
+                lock(shared, page);
+                change(shared, page);
+            };
+            assert!(!stays_open(fast.clone(), short, change, look), "{fast:?}");
+            assert!(!stays_open(fast.clone(), short, nothing, late), "{fast:?}");
+        }
+        let gone = |shared: &Shared, page| shared.disconnect(page);
+        assert!(!stays_open(Fast::On, short, nothing, gone), "no page");
+        let again = |shared: &Shared, page| {
+            shared.disconnect(page);
+            shared.connect(Link::Usb);
+        };
+        assert!(!stays_open(Fast::On, short, nothing, again), "a new page");
+        // Another lens for the USB camera, from the phone that is back.
+        let back = |shared: &Shared, page| {
+            look(shared, page);
+            change(shared, page);
+        };
+        assert!(stays_open(Fast::On, short, back, nothing));
+    }
+
+    #[test]
+    fn a_long_break_shuts_the_lid_even_if_nobody_said_why() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.connect(Link::Wifi);
+        shared.set_lid(Lid::Open);
+        let mut out = VideoOut::new(&shared, None, false);
+        let ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms));
+        out.sync_veil(&shared, ago(1500), false, &|| {});
+        assert_eq!(shared.lid(), Lid::Open, "a hiccup so far");
+        out.stall.broke = ago(2100);
+        // One picture came in between, so the last one is not old.
+        out.sync_veil(&shared, ago(600), false, &|| {});
+        assert_eq!(shared.lid(), Lid::Shut);
+    }
+
+    #[test]
+    fn a_usb_camera_that_returns_by_itself_stays_covered() {
+        for restarts in [false, true] {
+            let shared = Shared::new("tok".into(), None);
+            shared.start_covered();
+            shared.connect(Link::Usb);
+            shared.want_fast(true);
+            shared.set_fast(Fast::On);
+            shared.set_lid(Lid::Open);
+            let mut out = VideoOut::new(&shared, None, false);
+            out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+            assert!(!out.veiled);
+            let old = Instant::now().checked_sub(Duration::from_millis(2100));
+            out.sync_veil(&shared, old, false, &|| {});
+            shared.set_fast(Fast::Starting);
+            if restarts {
+                out.restarts = shared.lose_picture();
+                out.clear_idle(&shared);
+                out.sync_veil(&shared, None, false, &|| {});
+            }
+            shared.set_fast(Fast::On);
+            for _ in 0..3 {
+                out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+                assert!(out.veiled && shared.covered(), "restarts: {restarts}");
+                assert_eq!(shared.lid(), Lid::Shut);
+            }
+        }
+    }
+
+    #[test]
+    fn under_a_shut_lid_only_the_blur_asks_for_one_more_picture() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.connect(Link::Wifi);
+        shared.set_lid(Lid::Shut);
         let mut out = VideoOut::new(&shared, None, true);
-        let mut last_frame = None;
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        assert!(!out.unseen(&shared), "the window has no picture yet");
+        shared.set_frame(Some(Arc::new(VideoOut::idle_frame(4, 4))));
+        assert!(out.unseen(&shared));
+        out.background.sync(true);
+        assert!(!out.unseen(&shared), "the last one is sharp");
+        out.blurred = true;
+        assert!(out.unseen(&shared));
+        shared.set_lid(Lid::Peek);
+        assert!(!out.unseen(&shared), "somebody looks");
+    }
 
-        // Without a connected phone, pause must never show the cover.
-        shared.set_paused(true);
-        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
-        assert!(shared.frame().is_none());
+    #[test]
+    fn only_a_new_picture_takes_the_place_of_the_cover() {
+        let shared = Shared::new("tok".into(), None);
+        shared.connect(Link::Wifi);
+        let mut out = VideoOut::new(&shared, None, false);
+        let frozen = Instant::now().checked_sub(Stall::FROZEN);
+        out.sync_veil(&shared, frozen, false, &|| {});
+        assert!(shared.covered());
+        // The time the cover stays at least is over, and the only picture since then came during it.
+        out.stall = Stall::default();
+        let last = Some(Instant::now());
+        out.sync_veil(&shared, last, false, &|| {});
+        assert!(shared.covered(), "the cover is still in the camera");
+        out.sync_veil(&shared, last, true, &|| {});
+        assert!(!shared.covered());
+    }
 
-        // Connected and paused shows the cover; after frames go stale and the phone disconnects,
-        // the cover clears back to idle so the window returns to the pairing screen.
-        let id = shared.connect(Link::Wifi);
-        assert!(out.sync_pause(&shared, &mut last_frame, &|| {}));
-        assert!(shared.frame().is_some());
-        shared.disconnect(id);
-        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
-        assert!(shared.frame().is_none());
+    #[test]
+    fn a_restarted_camera_comes_back_on_air_only_in_time() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.connect(Link::Wifi);
+        let mut out = VideoOut::new(&shared, None, false);
+        for (ago, lid) in [(2, Lid::Open), (9, Lid::Shut)] {
+            shared.set_lid(Lid::Open);
+            shared.change_camera();
+            out.restarts = shared.lose_picture();
+            out.sync_veil(&shared, None, false, &|| {});
+            assert!(shared.covered(), "others see the cover meanwhile");
+            assert_eq!(shared.lid(), Lid::Open);
+            shared.camera_changed_ago(Duration::from_secs(ago));
+            out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+            assert_eq!(shared.lid(), lid, "after {ago} s");
+            assert!(!shared.lose_picture(), "the next pause is a loss");
+            shared.set_lid(lid);
+            assert_eq!(out.veiled, lid != Lid::Open);
+        }
+    }
 
-        // Disconnecting while paused with a still-fresh last_frame also clears immediately and
-        // refuses any queued decoded frame left in the pipeline.
-        let id = shared.connect(Link::Wifi);
-        shared.set_paused(true);
-        last_frame = Some(Instant::now());
-        assert!(VideoOut::accepts_frame(&shared));
-        assert!(out.sync_pause(&shared, &mut last_frame, &|| {}));
-        assert!(shared.frame().is_some());
-        shared.disconnect(id);
-        assert!(!VideoOut::accepts_frame(&shared));
-        assert!(!out.sync_pause(&shared, &mut last_frame, &|| {}));
-        assert!(shared.frame().is_none());
-        assert!(last_frame.is_none());
+    #[test]
+    fn a_quick_change_of_camera_does_not_excuse_a_later_loss() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.connect(Link::Wifi);
+        shared.set_lid(Lid::Open);
+        let mut out = VideoOut::new(&shared, None, false);
+        shared.change_camera();
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        assert!(
+            shared.lose_picture(),
+            "the old camera still sent that picture"
+        );
+        // The new camera came before the cover would.
+        shared.camera_changed_ago(Duration::from_secs(2));
+        out.sync_veil(&shared, Some(Instant::now()), true, &|| {});
+        assert!(!shared.covered());
+        assert!(!shared.lose_picture());
+        assert_eq!(shared.lid(), Lid::Shut);
     }
 }

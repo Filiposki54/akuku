@@ -1,4 +1,4 @@
-use super::{INK, Palette, TextColors, Theme};
+use super::{Palette, Theme};
 use crate::i18n::Text;
 
 /// The window's own theme where the desktop has no palette for Akuku to follow: the system's
@@ -56,25 +56,14 @@ impl ThemeChoice {
     pub(super) fn palette(self) -> Option<Palette> {
         match self.mode()? {
             Theme::Dark => Some(Palette::akuku(true)),
-            Theme::Light => Some(Palette {
-                background: 0xf6_f5_ee,
-                foreground: INK,
-                soft: 0x37_38_39,
-                secondary: 0x49_4a_4b,
-                accent: 0x85_53_00,
-                accent_text: super::WHITE,
-                dot: (INK, 0.22),
-                idle_background: 0xe7_e6_de,
-                preview_text: TextColors::LIGHT,
-                ready: 0x16_66_39,
-                ..Palette::akuku(false)
-            }),
+            Theme::Light => Some(Palette::akuku(false)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::TextColors;
     use super::*;
 
     #[test]
@@ -85,10 +74,10 @@ mod tests {
             match restored.mode() {
                 None => assert!(restored.palette().is_none()),
                 Some(Theme::Light) => {
-                    assert!(restored.palette().unwrap().preview_text == TextColors::LIGHT)
+                    assert!(restored.palette().unwrap().panel_text == TextColors::LIGHT)
                 }
                 Some(Theme::Dark) => {
-                    assert!(restored.palette().unwrap().preview_text == TextColors::DARK)
+                    assert!(restored.palette().unwrap().panel_text == TextColors::DARK)
                 }
             }
         }

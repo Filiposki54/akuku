@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { openTab, phoneTab } from './cdp.mjs';
-import { Page } from './page.mjs';
+import { Page, windowed } from './page.mjs';
 
 const [port, run, verify, bin, root] = process.argv.slice(2);
 const web = process.env.AKUKU_VERIFY_WEB;
@@ -52,7 +52,7 @@ async function trustAndGoLive(page) {
   const t = await page.until((s) => s.trust, 15_000);
   if (!t.trust) throw new Error(`second phone: no trust screen: "${t.status}"`);
   await page.click('#trust');
-  const s = await page.until((x) => x.live, 25_000);
+  const s = await page.goLive(25_000);
   if (!s.live) throw new Error(`second phone not live: "${s.status}" ${s.stats}`);
 }
 
@@ -90,7 +90,12 @@ await check('install-demo', async () => {
     })()`);
     await site.shot(run + '/shots/install.png');
     return [!problem, problem || 'switch installers and return from preview to setup'];
-  } finally { await site.close(); }
+  } finally {
+    await site.close();
+    // The other tab was over the phone page, which covers the picture for good, a moment later.
+    await main.until((x) => x.paused, 2_000);
+    await main.resume(8_000);
+  }
 });
 
 // --- translation: a Polish phone must not rewrite the page (the brand turned into "Koko", the lens into "Strona główna")
@@ -286,7 +291,7 @@ await check('pause', async () => {
   }
   log = await untilWire(main, 'got', (t) => t.startsWith('paused:'), 4_000);
   const label = () => main.tab.eval(`document.querySelector('#pauseLabel').textContent`);
-  const pill = () => main.tab.eval(`document.querySelector('#livePill').textContent`);
+  const pill = () => main.tab.eval(`(document.querySelector('#pill') ?? document.querySelector('#livePill')).textContent`);
   const pausePressed = () => main.tab.eval(`document.querySelector('#pause').getAttribute('aria-pressed') === 'true'`);
   const still = await main.state();
   if (!wireText(log, 'got', (t) => t === 'paused:1')) {
@@ -299,6 +304,8 @@ await check('pause', async () => {
       `this computer predates pause: still live ${still.live} ${still.fps} fps, button "${await label()}", pill "${await pill()}", `
       + `no echo after ${JSON.stringify(log.sent.slice(-1))}`];
   }
+  // The page must not call itself live while others see the cover.
+  const covered = await main.until((x) => x.covered, 4_000);
   await snap(main, 'paused');
   const onLabel = await label();
   const onPill = await pill();
@@ -307,9 +314,209 @@ await check('pause', async () => {
   const off = await main.until((x) => !x.paused && x.live, 8_000);
   const back = await label();
   const offPressed = await pausePressed();
-  return [still.paused && onPressed && still.live && off.live && !offPressed,
-    `paused: ${still.paused}, button "${onLabel}", pill "${onPill}", still live: ${still.live} ${still.fps} fps; `
+  return [covered.paused && onPressed && covered.covered && off.live && !offPressed,
+    `paused: ${covered.paused}, button "${onLabel}", pill "${onPill}", status "${covered.status}", still decoding ${covered.fps} fps; `
     + `resumed: ${off.live}, button "${back}"`];
+});
+
+// --- The lid. A finger on the picture pulls it, and others lose the picture before the finger lets go
+// but get it back only after. An Akuku older than the page does not know "only you see this": then the
+// lid has two places and the page never shows the third.
+const lidLook = () => main.tab.eval(`document.querySelector('#app').className + ': ' + document.querySelector('#pill').textContent`);
+const lidLooks = async (want) => {
+  for (const end = Date.now() + 4_000; !(await lidLook()).startsWith(want) && Date.now() < end;) await main.state();
+  return lidLook();
+};
+await check('lid-gesture', async () => {
+  await main.goLive(8_000);
+  await main.tab.eval('window.reloadMarker = true');
+  const known = await main.tab.eval('peekKnown');
+  await main.finger([0.4, 0.55], { up: false });
+  const covering = await main.until((x) => x.paused, 3_000);
+  await main.finger([0.95], { down: false });
+  const shutLook = await lidLooks('shut');
+  const shut = await main.state();
+  await main.finger([0.75, 0.05], { up: false });
+  await main.tab.eval('new Promise((r) => setTimeout(r, 700))'); // sleep-ok: proves that nothing is uncovered under the finger
+  const held = await main.state();
+  const heldLook = await lidLook();
+  await main.finger([0.05], { down: false });
+  const live = await main.until((x) => x.live, 5_000);
+  const liveLook = await lidLook();
+  return [covering.paused && shut.covered && shutLook.startsWith('shut') && held.paused && live.live && liveLook.startsWith('open') && live.marked,
+    `knows "only you": ${known}; covered with the finger down: ${covering.paused}, let go: "${shutLook}", pulled up and held: covered ${held.paused}, `
+    + `"${heldLook}", let go: "${liveLook}", ${live.live ? 'live' : live.status}, page not reloaded: ${live.marked}`];
+});
+await check('lid-peek', async () => {
+  await main.goLive(8_000);
+  const known = await main.tab.eval('peekKnown');
+  const looks = [];
+  // The pill shuts an open lid and then goes one step up, for a keyboard and a screen reader too.
+  for (const want of known ? ['shut', 'peek', 'open'] : ['shut', 'open']) {
+    await main.click('#pill');
+    const s = await main.until((x) => x.paused === (want !== 'open') && (want !== 'open' || x.live), 5_000);
+    await lidLooks(want);
+    if (want === 'peek') await snap(main, 'peek');
+    looks.push({ want, look: await lidLook(), ok: want === 'open' ? s.live : s.covered });
+  }
+  if (!known && wanted('layout/peek')) {
+    for (const [w] of WIDTHS) appendFileSync(`${run}/result.txt`, `SKIP: [layout/peek-${w}] this computer predates "only you"\n`);
+  }
+  return [looks.every((l) => l.ok && l.look.startsWith(l.want)), `computer knows "only you": ${known}; ${looks.map((l) => l.look).join(', ')}`];
+});
+await check('layout/small', async () => {
+  // The smallest phone with the browser's bars, and a phone on its side.
+  const bad = [];
+  for (const [w, h] of [[360, 600], [667, 331], [780, 360]]) {
+    await main.tab.viewport(w, h);
+    for (const [name, open, close] of [['live', '', ''], ['settings', '#settingsBtn', '#done'], ['details', '#settingsBtn', '#done'], ['lens', '#lensBtn', '#done'], ['covered', '#pause', '#pause']]) {
+      if (open) await main.click(open);
+      if (name === 'details') await main.tab.eval(`selectTab('stream'); $('#more').click()`);
+      if (name === 'covered') await main.until((x) => x.covered, 4_000);
+      await main.tab.eval('new Promise((r) => { let still = 0; (function rest() { still = Lid.frame ? 0 : still + 1; still > 5 ? r() : requestAnimationFrame(rest); })(); })');
+      const l = await main.layout();
+      if (l.W !== w || l.bad.length || l.scrollWidth > w) bad.push(`${name} ${w}x${h}: ${l.bad.join(', ') || l.W}`);
+      await main.tab.shot(`${run}/shots/small-${name}-${w}x${h}.png`);
+      if (name === 'details') await main.click('#more');
+      if (close) await main.click(close);
+      if (name === 'covered') await main.until((x) => x.live, 6_000);
+    }
+  }
+  await main.tab.viewport(...WIDTHS[1]);
+  return [!bad.length, bad.join('; ') || '360x600, 667x331 and 780x360: live, settings, settings with the details, lens and covered fit'];
+});
+await check('contract/lid-hand-keeps-lock', async () => {
+  // Somebody covered the picture at the computer, or locked the phone, while the finger held the lid.
+  // Replayed: the page alone must not ask to uncover.
+  await main.goLive(8_000);
+  await main.tab.eval(`(() => { const send = ws.send.bind(ws); window.__asked = [];
+    window.__end = () => { delete ws.send; };
+    ws.send = (d) => { if (typeof d === 'string' && /^(peek|pause:)/.test(d)) { __asked.push(d); return; } return send(d); }; return true; })()`);
+  const asked = () => main.tab.eval('window.__asked.splice(0).join()');
+  try {
+    await main.finger([0.5, 0.53], { up: false });
+    await main.computerSays('paused:1');
+    await main.finger([0.1], { down: false });
+    const locked = await asked();
+    // The picture was lost under "only you", which the computer says only as a stall.
+    const known = await main.tab.eval('[peekKnown, peek]');
+    await main.tab.eval('peekKnown = peek = true; onPaused(true); true');
+    await main.finger([0.5, 0.53], { up: false });
+    await main.computerSays('stalled:1');
+    await main.computerSays('stalled:0');
+    await main.finger([0.1], { down: false });
+    const lost = await asked();
+    await main.tab.eval(`peekKnown = ${known[0]}; peek = ${known[1]}; onPaused(false); true`);
+    await main.finger([0.75, 0.1], { up: false });
+    await main.tab.eval(`Object.defineProperty(document, 'hidden', {get: () => true, configurable: true}); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; true`);
+    await main.finger([0.1], { down: false });
+    const away = await asked();
+    // The computer covers the picture, and a hand uncovers it there.
+    await main.computerSays('paused:1');
+    await main.computerSays('paused:0');
+    // A computer that never spoke of "only you" is asked only for what it knows, and the page does not claim more.
+    // Every try to raise the lid says what the page showed, also a second one before the answer.
+    await main.tab.eval('peekKnown = true; Lid.ask(Lid.PEEK); peek = true; onPaused(true); Lid.step(); Lid.step(); peek = false; Lid.told(); Lid.step(); onPaused(false); true');
+    const saw = await asked();
+    await main.tab.eval('peekKnown = peek = false; true');
+    await main.click('#pill');
+    await main.computerSays('paused:1');
+    const look = await lidLook();
+    await main.click('#pill');
+    const old = await asked();
+    await main.computerSays('paused:0');
+    await main.tab.eval(`peekKnown = ${known[0]}; true`);
+    return [!locked && !lost && away === 'pause:1' && saw === 'peek:open,pause:0:peek,pause:0:peek,peek' && old === 'pause:1,pause:0' && look.startsWith('shut'),
+      `covered under the finger, then let go open: asked "${locked}"; lost under the finger: "${lost}"; page out of sight under the finger: "${away}"; said what it showed: "${saw}"; computer without "only you": "${old}", "${look}"`];
+  } finally {
+    await main.tab.eval('window.__end(); true');
+    await main.goLive(8_000);
+  }
+});
+
+await check('contract/lock-covers-any-computer', async () => {
+  // Akuku without its window, or older than the lid, does not cover the picture by itself. Replayed: the
+  // page asks for it, also on the next connection, and leaves the USB camera alone, which needs no page.
+  await main.goLive(8_000);
+  const asked = await main.tab.eval(`(() => {
+    const sent = [], send = ws.send, asks = () => sent.splice(0).join();
+    ws.send = (d) => { if (/^pause:/.test(d)) sent.push(d); };
+    const see = (seen) => { Object.defineProperty(document, 'hidden', {get: () => !seen, configurable: true});
+      document.dispatchEvent(new Event('visibilitychange')); };
+    const again = () => { fast = 'unknown'; told = false; ws.onmessage({data: 'fast:off'}); return asks(); };
+    try {
+      see(false); const locked = asks();
+      see(true); const after = again();
+      // Resume was tapped just before the lock, and the computer has not answered yet.
+      // Nor for longer than the lid runs ahead of the answer.
+      told = paused = true; Lid.ask(Lid.OPEN); Lid.wish = null; asks(); see(false); const raced = asks();
+      see(true); Lid.ask(Lid.OPEN); asks(); const later = again();
+      paused = false; told = true; fast = 'on'; see(false); const usb = asks();
+      // The USB camera was still starting at the lock, and fails when the page is back.
+      Away.cover = false; fast = 'starting'; see(false); see(true); fast = 'unknown'; asks();
+      const failed = again();
+      // The same, but it says "on" for a moment before it fails.
+      Away.cover = false; fast = 'starting'; see(false); see(true); asks();
+      ws.onmessage({data: 'fast:on'}); ws.onmessage({data: 'fast:err:gone'});
+      const flicker = asks(); Away.cover = false; fast = 'off';
+      // A new Akuku starts at "only you", and the cover that this page asked for comes a moment later.
+      // A stall that is said in between is no answer to that.
+      paused = peek = false; Away.cover = true; again();
+      for (const data of ['stalled:1', 'peek:1', 'paused:1']) ws.onmessage({data});
+      Lid.ask(Lid.OPEN); Lid.ask(Lid.OPEN); const own = asks();
+      Away.cover = false; Away.asked = true; ws.onopen(); const kept = Away.asked;
+      return [locked, after, raced, later, usb, own, String(kept), failed, flicker];
+    } finally { delete document.hidden; ws.send = send; }
+  })()`);
+  await main.tab.eval('ws.close()');
+  await main.goLive(20_000);
+  return [asked.join('|') === 'pause:1|pause:1|pause:1|||pause:0,pause:0:peek|false|pause:1|pause:1', `locked: "${asked[0]}", next connection: "${asked[1]}", locked right after Resume: "${asked[2]}", connection after a hand uncovered: "${asked[3]}", USB camera: "${asked[4]}", Resume right after the page asked for the cover, twice: "${asked[5]}", remembered on the next connection: ${asked[6]}, USB camera failed after a lock: "${asked[7]}", after a moment: "${asked[8]}"`];
+});
+
+// --- A locked phone, or another app over the page: the page says so at once, because its camera may
+// stop only for a moment. The picture then stays covered until somebody uncovers it, also with an Akuku
+// without its window or older than the lid, which would show it again by itself.
+await check('locked', async () => {
+  await main.goLive(8_000);
+  await main.tab.eval(`(() => { const send = sendText; window.__texts = [];
+    sendText = (text) => { window.__texts.push(text); return send(text); };
+    window.__see = (seen) => {
+      for (const [key, value] of [['hidden', !seen], ['visibilityState', seen ? 'visible' : 'hidden']]) {
+        Object.defineProperty(document, key, { get: () => value, configurable: true });
+      }
+      document.dispatchEvent(new Event('visibilitychange'));
+    }; return true; })()`);
+  const said = () => main.tab.eval(`window.__texts.filter((t) => t.startsWith('away:')).join()`);
+  const says = async (want, ms) => {
+    for (const end = Date.now() + ms; await said() !== want && Date.now() < end;) await sleep(100); // sleep-ok: polls what the page has sent, with a deadline
+    return said();
+  };
+  try {
+    await main.tab.eval('window.__see(false)');
+    const locked = await says('away:1', 2_000);
+    const lid = (await main.until((x) => x.covered, 4_000)).covered;
+    await main.tab.eval('window.__see(true)');
+    const unlocked = await says('away:1,away:0', 2_000);
+    const lifted = lid && (await main.until((x) => !x.covered, 2_000));
+    const back = await main.resume(15_000);
+    // A connection that begins while the phone is locked.
+    await main.tab.eval('window.__see(false); window.__texts = []; ws.close()');
+    const again = await says('away:1', 15_000);
+    await main.tab.eval('window.__see(true)');
+    const live = await main.resume(15_000);
+    // The connection ends while the phone is locked and comes back after.
+    await main.tab.eval('window.__see(false); ws.close(); window.__see(true)');
+    // An Akuku that forgets the cover hears of it before the camera starts.
+    await main.until((x) => x.paused, 15_000);
+    const after = await main.resume(15_000);
+    return [locked === 'away:1' && unlocked === 'away:1,away:0' && lid && lifted.covered
+      && back.live && again === 'away:1' && live.live && live.covered && after.live && after.covered,
+      `locked: "${locked}", unlocked: "${unlocked}", covered: ${lid}, still covered: ${lifted.covered}, `
+      + `live after Resume: ${back.live}; connected while locked: "${again}", covered until Resume: ${!!live.covered}, live: ${live.live}; `
+      + `connected again after it: covered until Resume: ${!!after.covered}, live: ${after.live}`];
+  } finally {
+    await main.tab.eval('delete document.hidden; delete document.visibilityState; true');
+  }
 });
 
 // --- a second phone takes over, and the first one takes it back
@@ -320,9 +527,11 @@ await check('takeover', async () => {
     await snap(other, 'trust');
     await trustAndGoLive(other);
     const s = await main.until((x) => x.takeover, 8_000);
+    // The person holds the first phone again; a page out of sight is not laid out and would stay covered.
+    await main.tab.send('Page.bringToFront');
     if (s.takeover) await snap(main, 'takeover');
     await main.click('#takeover');
-    const back = await main.until((x) => x.live, 25_000);
+    const back = await main.goLive(25_000, (x) => !x.takeover);
     const lost = await other.until((x) => x.takeover, 8_000);
     return [s.takeover && back.live && lost.takeover,
       `first phone: "${s.status}", took back: ${back.live ? 'live' : back.status}, second phone: "${lost.status}"`];
@@ -430,8 +639,8 @@ await check('stale-live', async () => {
   const ms = Date.now() - t0;
   const off = await main.tab.eval(`({
     dim: !document.querySelector('#dim').hidden,
-    stats: getComputedStyle(document.querySelector('#stats')).display !== 'none',
-    lens: getComputedStyle(document.querySelector('#lensChip')).display !== 'none',
+    stats: !!document.querySelector('#stats').getClientRects().length,
+    chips: ['#lensChip', '#info'].some(s => document.querySelector(s)?.getClientRects().length),
     controls: ['mic','lensBtn','pause','dimBtn','r720','r1080','m30','m60','r2160']
       .filter(id => document.querySelector('#' + id)).every(id => document.querySelector('#' + id).disabled),
     settings: document.querySelector('#settingsBtn').disabled,
@@ -453,16 +662,16 @@ await check('stale-live', async () => {
   await main.click('#done');
   await snap(main, 'lost');
   const ok = ms <= 4_500 && s.status !== 'Live on your computer' && !s.track && dimmed && !off.dim
-    && !off.stats && !off.lens && off.controls && !off.settings && before.stored === tapped.stored
+    && !off.stats && !off.chips && off.controls && !off.settings && before.stored === tapped.stored
     && before.pressed === tapped.pressed && !tapped.dim && sheet.open && !sheet.forget && !sheet.lang && sheet.lenses;
   return [ok, `left live after ${ms} ms: "${s.status}", camera off: ${!s.track}, dim before: ${dimmed}, `
-    + `dim/stats/lens hidden: ${!off.dim}/${!off.stats}/${!off.lens}, controls disabled: ${off.controls}, `
+    + `dim/stats/chips hidden: ${!off.dim}/${!off.stats}/${!off.chips}, controls disabled: ${off.controls}, `
     + `settings/local options kept: ${!off.settings}/${!sheet.forget}/${!sheet.lang}, lens choices disabled: ${sheet.lenses}, `
     + `offline mic tap kept "${tapped.stored}" (was "${before.stored}"), dim reopened: ${tapped.dim}`];
 });
 await check('reconnect', async () => {
   akuku('start');
-  const s = await main.until((x) => x.live, 25_000);
+  const s = await main.goLive(25_000);
   const back = await main.tab.eval(`({
     controls: ['mic','lensBtn','pause','dimBtn','r720','r1080','m30'].every(id => !document.querySelector('#' + id).disabled),
     mic: document.querySelector('#mic').getAttribute('aria-pressed'),
@@ -492,7 +701,7 @@ await check('recover', async () => {
   const down = await p.until((x) => /reach the computer/.test(x.status), 15_000);
   await snap(p, 'unreachable');
   akuku('start');
-  const s = await p.until((x) => x.live, 30_000);
+  const s = await p.goLive(30_000);
   last = p;
   return [/reach the computer/.test(down.status) && !down.track && s.live,
     `while down: "${down.status}", camera off: ${!down.track}, after start: ${s.live ? 'live' : s.status}`];
@@ -536,6 +745,34 @@ await check('contract/mic-warning-keeps-live', async () => {
   await page.tab.eval(`Status.aside('Allow this page to use the microphone.')`);
   const s = await page.state();
   return [s.status === 'Live on your computer' && /microphone/.test(s.sub), `status "${s.status}", note "${s.sub}"`];
+});
+await check('contract/cover-never-reads-live', async () => {
+  // After each connection the page waits for the computer: others may still see the cover.
+  const said = [];
+  const now = async () => said.push((await page.state()).status);
+  await page.tab.eval(`told = false; liveText = ''; showLive('Live on your computer')`);
+  await now();
+  await page.computerSays('paused:1');
+  await now();
+  await page.tab.eval(`showLive('Live on your computer')`);
+  await now();
+  await page.computerSays('paused:0');
+  await now();
+  // The picture stands still: others see the cover, and the button still says Pause.
+  await page.computerSays('stalled:1');
+  await now();
+  const pause = await page.tab.eval(`document.querySelector('#pause').getAttribute('aria-pressed') === 'false'`);
+  await page.computerSays('stalled:0');
+  await now();
+  // The computer tells a new connection only what holds now, so what the last one heard is over.
+  await page.computerSays('stalled:1');
+  await page.tab.eval('ws.onopen()');
+  await page.computerSays('paused:0');
+  await now();
+  return [said.join() === 'Connecting to the computer…,Others see the cover,Others see the cover,Live on your computer,'
+    + 'Others see the cover,Live on your computer,Live on your computer' && pause,
+    `not told yet: "${said[0]}", covered: "${said[1]}", camera restarted: "${said[2]}", uncovered: "${said[3]}", `
+    + `stalled: "${said[4]}" and Pause still works: ${pause}, moves again: "${said[5]}", stalled before a new connection: "${said[6]}"`];
 });
 await check('contract/usb-error-stays-readable', async () => {
   // The reason a USB mode failed was gone within 60 ms: the phone's own camera went live over it.
@@ -608,8 +845,68 @@ await check('contract/camera-comes-back', async () => {
   await page.computerSays('fast:err:The phone was unplugged');
   await page.until((x) => /Requested device not found/.test(x.status), 5_000);
   await page.tab.eval('noCamera.end()');
-  const back = await page.until((x) => x.live, 15_000);
+  const back = await page.resume(15_000);
   return [/not found/.test(off.status) && offered && hidden && quiet && back.live, `"${off.status}", button shown: ${offered}; USB starting: button gone ${hidden}, no more requests ${quiet}; then "${back.status}" without a tap`];
+});
+await check('contract/camera-after-hidden', async () => {
+  // The USB camera streamed, Chrome's settings covered the page and Akuku connected again. Chrome on
+  // Android refuses a page out of sight although the camera is allowed, so the page showed "allow
+  // Camera" and stayed off after the person came back. Desktop Chromium does not refuse, so the
+  // refusal is replayed here; the connection, the camera and the permission are real.
+  await page.tab.eval(`(() => {
+    const media = navigator.mediaDevices, open = media.getUserMedia.bind(media), ask = navigator.permissions.query;
+    const fake = window.hiddenCamera = {asked: 0, denied: false};
+    media.getUserMedia = async (c) => {
+      fake.asked++;
+      if (document.hidden || fake.denied) throw new DOMException('Permission denied', 'NotAllowedError');
+      return open(c);
+    };
+    fake.see = (seen) => {
+      for (const [key, value] of [['hidden', !seen], ['visibilityState', seen ? 'visible' : 'hidden']]) {
+        Object.defineProperty(document, key, { get: () => value, configurable: true });
+      }
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    fake.deny = (on) => {
+      fake.denied = on;
+      navigator.permissions.query = on ? async () => ({state: 'denied'}) : ask.bind(navigator.permissions);
+    };
+    fake.end = () => { media.getUserMedia = open; delete navigator.permissions.query; delete document.hidden; delete document.visibilityState; };
+  })()`);
+  const connected = () => page.tab.eval(`ws?.readyState === 1 && fast === 'off'`);
+  const again = async () => {
+    await page.computerSays('fast:on');
+    await page.tab.eval(`hiddenCamera.see(false); fast = 'unknown'; ws.close()`);
+    for (const end = Date.now() + 15_000; !await connected() && Date.now() < end;) await page.state();
+    // Akuku repeats what it says to every new connection.
+    await page.computerSays('fast:off');
+  };
+  try {
+    await again();
+    const away = await page.state();
+    await page.tab.eval('hiddenCamera.see(true)');
+    const back = await page.until((x) => x.track && (x.live || x.covered), 10_000);
+    const covered = back.paused;
+    const live = await page.resume(10_000);
+    // Now the person really refuses the camera.
+    await page.tab.eval('hiddenCamera.deny(true)');
+    await again();
+    const before = await page.tab.eval('hiddenCamera.asked');
+    await page.tab.eval('hiddenCamera.see(true)');
+    const denied = await page.until((x) => /allow Camera/.test(x.status), 5_000);
+    await page.tab.eval('hiddenCamera.see(false); hiddenCamera.see(true); new Promise((r) => setTimeout(r, 1500))'); // sleep-ok: proves that no second request comes
+    const asked = await page.tab.eval('hiddenCamera.asked') - before;
+    const button = await page.shown('#start');
+    // Allowed again in the browser's settings.
+    await page.tab.eval('hiddenCamera.see(false); hiddenCamera.deny(false); hiddenCamera.see(true)');
+    const allowed = await page.resume(10_000);
+    // The page asks for every shape of the camera once at most, and NotAllowedError ends that at the first.
+    return [!!back.track && (!windowed || covered) && live.live && /allow Camera/.test(denied.status) && asked === 1 && button && allowed.live,
+      `out of sight: "${away.status}"; back: camera ${back.track ? 'on' : 'off'} without a tap, "${back.status}"${windowed ? `, still covered: ${covered}` : ''}; `
+      + `refused: "${denied.status}" after ${asked} request, button ${button}; allowed in the settings: ${allowed.live ? 'live' : allowed.status}`];
+  } finally {
+    await page.tab.eval('hiddenCamera.end(); true');
+  }
 });
 await check('contract/h264-after-restart', async () => {
   // #4: after one encoder failure the page stayed on JPEG until a reload.
@@ -632,7 +929,7 @@ await check('contract/4k-in-60fps-says-30fps', async () => {
   const thirty = await prop('#r2160 small', 'textContent');
   await page.computerSays('usb:0');
   await page.computerSays('lenses:');
-  const back = (await page.until((x) => x.live, 20_000)).live;
+  const back = (await page.resume(20_000)).live;
   return [sixty === '30 fps' && enabled && no4k && thirty === 'USB' && back,
     `4K in 60 fps mode: "${sixty}" (enabled: ${enabled}), phone without 4K keeps "USB": ${no4k}, at 30 fps: "${thirty}", live again: ${back}`];
 });
@@ -670,7 +967,7 @@ await check('contract/4k-locks-30fps', async () => {
   const iphone = {...await rate(), capture: after};
   await page.computerSays('size:1280x720');
   await page.computerSays('cable:0');
-  const back = (await page.until((x) => x.live, 20_000)).live;
+  const back = (await page.resume(20_000)).live;
   return [locked(android) && free && before === 60 && says === '30 fps' && locked(iphone) && back,
     `Android 4K: ${JSON.stringify(android)}, 60 fps free again at 1080p: ${free}; `
     + `cable at ${before} fps, 4K button says "${says}", then 4K: ${JSON.stringify(iphone)}, live again: ${back}`];
@@ -713,7 +1010,7 @@ await check('forget', async () => {
   } finally {
     await p.tab.close();
     await page.click('#takeover').catch(() => {});
-    await page.until((x) => x.live, 25_000);
+    await page.goLive(25_000, (x) => !x.takeover);
   }
 });
 await check('contract/pairing-reset', async () => {

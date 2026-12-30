@@ -14,6 +14,18 @@ pub struct Fonts {
     pub mono: FontRef<'static>,
 }
 
+impl Fonts {
+    /// The display face, when it can write all of `text`: one line never mixes two faces.
+    pub fn display_for(&self, text: &str) -> &FontRef<'static> {
+        let writes = text.chars().all(|c| self.display.glyph_id(c).0 != 0);
+        if writes {
+            &self.display
+        } else {
+            &self.extra_bold
+        }
+    }
+}
+
 pub fn fonts() -> &'static Fonts {
     static FONTS: OnceLock<Fonts> = OnceLock::new();
     FONTS.get_or_init(|| Fonts {
@@ -112,58 +124,6 @@ impl Canvas<'_> {
                 self.blend(px, py, color, disc * ring.max(left) * alpha);
             }
         }
-    }
-
-    pub fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, (color, alpha): Paint) {
-        let (rx, ry) = (rx.max(0.5), ry.max(0.5));
-        let (x0, y0) = (
-            (cx - rx).floor().max(0.0) as i32,
-            (cy - ry).floor().max(0.0) as i32,
-        );
-        let (x1, y1) = (
-            (cx + rx).ceil().min(self.w as f32) as i32,
-            (cy + ry).ceil().min(self.h as f32) as i32,
-        );
-        let edge = rx.min(ry);
-        for py in y0..y1 {
-            for px in x0..x1 {
-                let dx = (px as f32 + 0.5 - cx) / rx;
-                let dy = (py as f32 + 0.5 - cy) / ry;
-                let d = ((dx * dx + dy * dy).sqrt() - 1.0) * edge;
-                self.blend(px, py, color, (0.5 - d).clamp(0.0, 1.0) * alpha);
-            }
-        }
-    }
-
-    /// Vector render of `assets/brand/icon.svg` at any size, used by both the window header and
-    /// the paused stream cover so every surface shares one crisp master mark.
-    pub fn brand_icon(&mut self, x: f32, y: f32, size: f32) {
-        const GOLD: u32 = 0xff_c9_00;
-        const INK: u32 = 0x11_11_11;
-        const PUPIL: u32 = 0x2b_2b_2b;
-        const WHITE: u32 = 0xff_ff_ff;
-        const RED: u32 = 0xe8_32_2b;
-        let u = size / 1024.0;
-        self.round_rect(x, y, size, size, 232.0 * u, (GOLD, 1.0));
-        self.circle(x + 512.0 * u, y + 604.0 * u, 304.0 * u, (INK, 1.0));
-        self.circle(x + 512.0 * u, y + 640.0 * u, 116.0 * u, (PUPIL, 1.0));
-        self.circle(x + 598.0 * u, y + 586.0 * u, 40.0 * u, (WHITE, 1.0));
-        self.round_rect(
-            x + 150.0 * u,
-            y + 150.0 * u,
-            724.0 * u,
-            200.0 * u,
-            0.0,
-            (GOLD, 1.0),
-        );
-        self.ellipse(
-            x + 512.0 * u,
-            y + 330.0 * u,
-            440.0 * u,
-            140.0 * u,
-            (GOLD, 1.0),
-        );
-        self.circle(x + 836.0 * u, y + 188.0 * u, 44.0 * u, (RED, 1.0));
     }
 
     pub fn text(
@@ -372,6 +332,21 @@ mod tests {
             measure_spaced(&f.extra_bold, size, "AKUKU", track)
                 > measure(&f.extra_bold, size, "AKUKU")
         );
+    }
+
+    #[test]
+    fn the_display_font_writes_every_word_on_the_lid() {
+        let f = fonts();
+        for lang in crate::i18n::Lang::ALL {
+            for text in lang.text().lid_words() {
+                let whole = std::ptr::eq(f.display_for(text), &f.display);
+                assert!(
+                    whole,
+                    "{lang:?}: {text:?} needs a letter scripts/brand-fonts.sh left out"
+                );
+            }
+        }
+        assert!(std::ptr::eq(f.display_for("Zasłonięte"), &f.extra_bold));
     }
 
     #[test]

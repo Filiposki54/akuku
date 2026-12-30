@@ -5,6 +5,26 @@ a fix-only release bumps PATCH.
 
 ## Unreleased
 
+- New desktop window, the eyelid: "A…" hides you, "A ku…" shows the picture only to you and "A kuku!" shows
+  you to others. With the window, Akuku and every new connection start covered. Space covers you at once. The
+  phone page says "Others see the cover" whenever they do.
+- The start screen shows only the code to scan and one line about USB. The steps, the USB and iPhone hints and
+  the camera's name wait behind **Help** (or H, or F1). What broke still shows at once.
+- New phone page, the same eyelid upright: the picture fills the screen, the buttons lie on the lower lid and
+  Settings rise from it. Pull the picture down to cover yourself, and others lose it while your finger still
+  moves. Pull it up, and they see you when you let go. "A ku…" shows the picture only to you.
+- The phone's camera starts again by itself when you come back to the page from the browser's settings.
+- After the phone was locked, the new page keeps you covered until you uncover the picture, also with
+  Akuku 0.8.0 and with `--no-window`.
+- When the phone's picture freezes, others see the cover after about half a second instead of a frozen
+  picture for two seconds.
+- After the phone was locked, others see you only when you uncover the picture, also in the 60 fps mode over
+  USB if the phone tells when its screen goes off. With `--no-window` a lock covers only the phone browser's
+  camera, and a lost connection comes back as you left it.
+- Background blur: the computer blurs everything behind you, for others and in the preview. Turn it on beside
+  the picture, in the camera panel or in the tray menu.
+- The picture over USB comes back after a stall. If it does not, the camera restarts once, and then the phone
+  says that the picture is gone.
 - Windows 10 works again: AkukuSetup.exe installs there and adds the DirectShow camera that browsers and
   call apps read. The Camera app and other Store apps still need Windows 11.
 

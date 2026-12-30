@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the brand font subsets that Akuku embeds and serves. The outputs go to
-# assets/fonts/ and are committed, so this script only runs when a font changes.
+# assets/fonts/ and into src/phone.html and are committed, so this script only runs
+# when a font changes or the phone page shows a new character.
 #
 # Sources come from google/fonts at a pinned commit. Needs uv (for uvx) and python3.
 set -euo pipefail
@@ -51,14 +52,22 @@ for weight in 400:Regular 700:Bold 800:ExtraBold; do
         --no-hinting --name-IDs='*' --drop-tables+="$DEAD"
 done
 
-# Dela Gothic One: the アクク mark and Latin headings.
+# Dela Gothic One: the アクク mark, Latin headings and the words painted on the lid.
 fetch "ofl/delagothicone/DelaGothicOne-Regular.ttf" "$WORK/DelaGothicOne-Regular.ttf"
 fetch "ofl/delagothicone/OFL.txt" "$OUT/OFL-DelaGothicOne.txt"
+lid_unicodes=$(python3 -c '
+import pathlib, re, sys
+src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+names = "shut_word|peek_word|open_word|ask_word|nobody|only_you|scan|almost|search"
+lines = re.findall(rf"^    lid_(?:{names}):\s*\"([^\"]*)\"", src, re.M)
+assert lines, "no lid words in i18n.rs"
+print(",".join(f"U+{ord(c):04X}" for c in sorted(set("".join(lines)))))
+' "$ROOT/src/i18n.rs")
 subset "$WORK/DelaGothicOne-Regular.ttf" --output-file="$OUT/DelaGothicOne-Regular.ttf" \
-    --unicodes="U+0020-007E,U+30A2,U+30AF,$PUNCT" --layout-features='' \
+    --unicodes="U+0020-007E,U+30A2,U+30AF,$PUNCT,$lid_unicodes" --layout-features='' \
     --no-hinting --name-IDs='*' --drop-tables+="$DEAD"
 
-# The phone page only shows the mark, so it gets its own woff2.
+# The install page only shows the mark, so it gets its own woff2.
 subset "$WORK/DelaGothicOne-Regular.ttf" --output-file="$OUT/web/DelaGothicOne-akuku.woff2" \
     --unicodes="U+0020,U+0041,U+004B,U+0055,U+30A2,U+30AF" \
     --no-hinting --name-IDs='*' --drop-tables+=DSIG --flavor=woff2
@@ -91,4 +100,38 @@ subset "$WORK/NotoSansJP-700.ttf" --output-file="$OUT/NotoSansJP-Bold.ttf" \
     --unicodes="$jp_unicodes" --layout-features='' \
     --no-hinting --name-IDs='*' --drop-tables+="$DEAD"
 
-wc -c "$OUT"/*.ttf "$OUT"/web/*.woff2
+# The phone page is one file that asks no server for anything, so its three fonts are inside it: Dela for
+# the words on the lid and Inter for the rest. Each holds only the characters the page shows. Japanese
+# body text uses the phone's own font.
+PHONE="$ROOT/src/phone.html"
+phone_unicodes() { python3 - "$PHONE" "$1" <<'PY'
+import pathlib, re, sys
+page = re.sub(r"base64,[^)]*", "", pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+if sys.argv[2] == "lid":
+    words = "shutW|peekW|openW|askW|nobody|onlyYou|almost"
+    lines = re.findall(rf"^(?:{words}):'(.*)',$", page, re.M)
+    assert len(lines) == 7, "the page's lid words changed"
+    chars = set("".join(lines) + "\u30a2\u30af")
+else:
+    chars = {c for c in page if ord(c) < 0x3000} | set(map(chr, range(32, 127)))
+print(",".join(f"U+{ord(c):04X}" for c in sorted(chars) if ord(c) >= 32))
+PY
+}
+phone_subset() {
+    subset "$1" --output-file="$2" --unicodes="$3" --layout-features='' \
+        --no-hinting --drop-tables+="$DEAD" --flavor=woff2
+}
+phone_subset "$WORK/DelaGothicOne-Regular.ttf" "$WORK/phone-dela.woff2" "$(phone_unicodes lid)"
+phone_subset "$WORK/Inter-Regular.ttf" "$WORK/phone-400.woff2" "$(phone_unicodes all)"
+phone_subset "$WORK/Inter-Bold.ttf" "$WORK/phone-700.woff2" "$(phone_unicodes all)"
+python3 - "$PHONE" "$WORK"/phone-{dela,400,700}.woff2 <<'PY'
+import base64, pathlib, re, sys
+page = pathlib.Path(sys.argv[1])
+fonts = iter(sys.argv[2:])
+text, n = re.subn(r"(?<=font/woff2;base64,)[^)]*",
+    lambda _: base64.b64encode(pathlib.Path(next(fonts)).read_bytes()).decode(), page.read_text(encoding="utf-8"))
+assert n == 3, "the page's @font-face lines changed"
+page.write_text(text, encoding="utf-8")
+PY
+
+wc -c "$PHONE" "$OUT"/*.ttf "$OUT"/web/*.woff2

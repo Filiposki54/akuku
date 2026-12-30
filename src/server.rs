@@ -22,7 +22,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::cameras::{self, Kind};
 use crate::setup::{SIZES, UHD};
-use crate::shared::{Fast, Link, Orientation, Packet, Shared};
+use crate::shared::{Fast, Lid, Link, Orientation, Packet, Shared};
 
 const REPLACED: u16 = 4000;
 const MAX_CONNECTIONS: usize = 16;
@@ -398,7 +398,7 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
     }
     let direct = shared.direct().filter(|_| shared.fast_wanted());
     if size == UHD && link == Link::Cable && direct.is_none() {
-        shared.set_size(UHD);
+        shared.choose_size(UHD);
         return;
     }
     if size == UHD {
@@ -414,7 +414,7 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
                         .as_ref()
                         .is_some_and(|d| d.camera_id == lens.id && !d.high_speed) => {}
             Some(lens) => {
-                shared.set_size(UHD);
+                shared.choose_size(UHD);
                 shared.start_direct(cameras::plain(lens, UHD));
             }
             None if shared.usb_serial().is_none() => {
@@ -430,7 +430,7 @@ fn choose_size(shared: &Shared, size: (u32, u32), link: Link) {
     if !SIZES.contains(&size) {
         return;
     }
-    shared.set_size(size);
+    shared.choose_size(size);
     crate::setup::save_size(size);
     if let Some(direct) = direct.filter(|d| !d.high_speed) {
         shared.start_direct(direct);
@@ -460,7 +460,9 @@ pub struct Session {
     fast: Option<String>,
     usb: Option<bool>,
     fps: Option<u32>,
+    peek: Option<bool>,
     paused: Option<bool>,
+    stalled: bool,
     size: Option<(u32, u32)>,
     lenses: Option<String>,
     direct: Option<String>,
@@ -487,7 +489,9 @@ impl Session {
             fast: None,
             usb: None,
             fps: None,
+            peek: None,
             paused: None,
+            stalled: false,
             size: None,
             lenses: None,
             direct: None,
@@ -540,8 +544,11 @@ impl Session {
                 shared.set_camera(Some(info.chars().take(80).collect()));
             }
         } else if text == "mode:60" || text.starts_with("lens:") {
+            // The phone has already closed its own camera, even if the other one cannot start.
+            shared.change_camera();
             start_direct(shared, text);
         } else if text == "mode:30" {
+            shared.change_camera();
             if shared.size() == UHD {
                 shared.set_size(SIZES[1]);
             }
@@ -554,7 +561,22 @@ impl Session {
         } else if let Some(on) = text.strip_prefix("mic:") {
             shared.set_mic(on == "1");
         } else if let Some(on) = text.strip_prefix("pause:") {
-            shared.set_paused(on == "1");
+            // Raising the lid says from where, unless the person saw it shut.
+            let (to, seen) = match on {
+                "1" => (Lid::Shut, Lid::Shut),
+                "0:peek" => (Lid::Open, Lid::Peek),
+                _ => (Lid::Open, Lid::Shut),
+            };
+            shared.phone_lid(self.id, to, seen);
+        } else if text == "peek" {
+            shared.phone_lid(self.id, Lid::Peek, Lid::Shut);
+        } else if text == "peek:open" {
+            shared.phone_lid(self.id, Lid::Peek, Lid::Open);
+        } else if let Some(on) = text.strip_prefix("away:") {
+            shared.set_away(self.id, on == "1");
+        } else if text == "restart" {
+            // The phone changes its own camera, because the person chose another lens or frame rate.
+            shared.change_camera();
         } else if let Some(size) = text.strip_prefix("res:").and_then(parse_size) {
             choose_size(shared, size, self.link);
         } else if let Some(orient) = text.strip_prefix("orient:").and_then(Orientation::parse) {
@@ -600,14 +622,38 @@ impl Session {
             out.push(format!("usb:{}", usb as u8));
             self.usb = Some(usb);
         }
+        // `paused:` is 1 for both states of the cover. A page learns from `peek:` that the computer knows
+        // "only you see this", and an older page ignores it. The one that keeps the page from calling an
+        // open lid shut goes first. Both go before `fps:`, which tells the page that this computer has
+        // said all it knows.
+        // Both are of one moment, so a page never hears of an open lid without the stall that covers it, or
+        // that the stall is over without the lid that the loss shut.
+        let (lid, stalled) = shared.lid_and_stall();
+        let peek = lid == Lid::Peek;
+        let paused = lid != Lid::Open;
+        let mut lids = Vec::new();
+        if self.peek != Some(peek) {
+            lids.push(format!("peek:{}", peek as u8));
+            self.peek = Some(peek);
+        }
+        if self.paused != Some(paused) {
+            lids.push(format!("paused:{}", paused as u8));
+            self.paused = Some(paused);
+        }
+        if !paused {
+            lids.reverse();
+        }
+        // A picture that stands still is said before the lid opens, and one that moves again after it shut,
+        // so the page never says "they see you" in between.
+        if self.stalled != stalled {
+            let at = if stalled { 0 } else { lids.len() };
+            lids.insert(at, format!("stalled:{}", stalled as u8));
+            self.stalled = stalled;
+        }
+        out.extend(lids);
         if self.fps != Some(fps) {
             out.push(format!("fps:{fps}"));
             self.fps = Some(fps);
-        }
-        let paused = shared.paused();
-        if self.paused != Some(paused) {
-            out.push(format!("paused:{}", paused as u8));
-            self.paused = Some(paused);
         }
         let lenses = if cable {
             "lenses:".into()
@@ -1025,6 +1071,75 @@ mod tests {
         sess.text("pause:0");
         assert!(!shared.paused());
         assert!(sess.updates().contains(&"paused:0".to_string()));
+        // Others see the cover instead of a picture that stands still. Pause stays what it was.
+        shared.set_stalled(true);
+        assert_eq!(sess.updates(), ["stalled:1"]);
+        // A page that connects now hears of the stall before it hears of the open lid.
+        let next = Session::new(shared.clone(), Link::Wifi, 0).updates();
+        let at = |text: &str| next.iter().position(|u| u == text);
+        assert!(at("stalled:1").unwrap() < at("paused:0").unwrap());
+        shared.set_stalled(false);
+        assert_eq!(sess.updates(), ["stalled:0"]);
+        shared.set_stalled(true);
+        sess.updates();
+        shared.set_lid(Lid::Shut);
+        shared.set_stalled(false);
+        assert_eq!(sess.updates(), ["paused:1", "stalled:0"]);
+    }
+
+    #[test]
+    fn only_the_phone_sees_the_picture_when_it_asks_to_peek() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let mut sess = Session::new(shared.clone(), Link::Wifi, 0);
+        let at = |updates: &[String], text: &str| updates.iter().position(|u| u == text);
+        assert!(at(&sess.updates(), "peek:0").is_some(), "said at once");
+        let covers = shared.covers();
+        sess.text("peek");
+        assert_eq!(shared.lid(), Lid::Peek);
+        assert!(
+            shared.covers() > covers,
+            "a hand on the lid may not undo it"
+        );
+        // An older page hears only the second message, and that one alone says "covered".
+        assert_eq!(sess.updates(), ["peek:1", "paused:1"]);
+        sess.text("pause:1");
+        assert_eq!(shared.lid(), Lid::Shut);
+        assert_eq!(sess.updates(), ["peek:0"]);
+        // The computer shuts the lid while the finger still holds the A ku… it saw.
+        sess.text("peek");
+        sess.updates();
+        shared.set_lid(Lid::Shut);
+        sess.text("pause:0:peek");
+        sess.text("peek:open");
+        assert_eq!(shared.lid(), Lid::Shut, "nobody saw that cover yet");
+        shared.set_lid(Lid::Open);
+        sess.text("peek:open");
+        assert_eq!(shared.lid(), Lid::Peek);
+        sess.text("pause:1");
+        sess.updates();
+        sess.text("peek");
+        sess.updates();
+        sess.text("pause:0:peek");
+        assert_eq!(shared.lid(), Lid::Open);
+        // Never `peek:0` first: with the old `paused:1` it would read as shut.
+        assert_eq!(sess.updates(), ["paused:0", "peek:0"]);
+        sess.text("pause:1");
+        shared.connect(Link::Wifi);
+        sess.text("peek");
+        assert_eq!(shared.lid(), Lid::Shut, "a replaced phone moves nothing");
+    }
+
+    #[test]
+    fn a_phone_page_out_of_sight_is_heard() {
+        let shared = Arc::new(Shared::new("0123456789abcdef0123456789abcdef".into(), None));
+        let sess = Session::new(shared.clone(), Link::Wifi, 0);
+        assert!(!shared.is_away());
+        sess.text("away:1");
+        assert!(shared.is_away());
+        sess.text("away:0");
+        assert!(shared.is_away(), "its camera needs a moment");
+        shared.connect(Link::Wifi);
+        assert!(!shared.is_away(), "a new page looks");
     }
 
     async fn raw_request(addr: SocketAddr, req: &str) -> String {

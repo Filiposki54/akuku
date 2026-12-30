@@ -33,6 +33,7 @@ const MENU_QUIT: usize = 2;
 const MENU_RESET: usize = 3;
 const MENU_UPDATE: usize = 4;
 const MENU_FRAMING: usize = 5;
+const MENU_BLUR: usize = 6;
 const MENU_THEME: usize = 10;
 const MENU_LANG_BASE: usize = 100;
 
@@ -42,6 +43,7 @@ struct State {
     taskbar_created: u32,
     live: bool,
     framing: bool,
+    blur: bool,
     lang: LangChoice,
     update_label: String,
     update_enabled: bool,
@@ -126,6 +128,7 @@ impl Tray {
                 taskbar_created,
                 live: false,
                 framing: false,
+                blur: false,
                 lang,
                 update_label: lang.resolve().text().tray_check_update.into(),
                 update_enabled: true,
@@ -161,6 +164,14 @@ impl Tray {
         STATE.with_borrow_mut(|s| {
             if let Some(state) = s.as_mut() {
                 state.framing = on;
+            }
+        });
+    }
+
+    pub fn set_blur(&self, on: bool) {
+        STATE.with_borrow_mut(|s| {
+            if let Some(state) = s.as_mut() {
+                state.blur = on;
             }
         });
     }
@@ -276,16 +287,17 @@ impl Tray {
     unsafe fn menu(
         hwnd: HWND,
         lang: LangChoice,
-        framing: bool,
+        (framing, blur): (bool, bool),
         update_label: &str,
         update_enabled: bool,
     ) -> Option<Command> {
         let t = lang.resolve().text();
         let menu = unsafe { CreatePopupMenu() }.ok()?;
         let lang_menu = unsafe { CreatePopupMenu() }.ok()?;
-        let (toggle, framing_label, lang_title, reset, update, quit) = (
+        let (toggle, framing_label, blur_label, lang_title, reset, update, quit) = (
             Self::wide(t.tray_toggle),
             Self::wide(t.ctl_auto_framing),
+            Self::wide(t.ctl_blur),
             Self::wide(t.tray_language),
             Self::wide(t.tray_reset_pairing),
             Self::wide(update_label),
@@ -311,17 +323,17 @@ impl Tray {
                 let _ = AppendMenuW(lang_menu, flags, MENU_LANG_BASE + i, PCWSTR(label.as_ptr()));
             }
             let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
-            let framing_flags = if framing {
-                MF_STRING | MF_CHECKED
-            } else {
-                MF_STRING
-            };
-            let _ = AppendMenuW(
-                menu,
-                framing_flags,
-                MENU_FRAMING,
-                PCWSTR(framing_label.as_ptr()),
-            );
+            for (on, id, label) in [
+                (framing, MENU_FRAMING, &framing_label),
+                (blur, MENU_BLUR, &blur_label),
+            ] {
+                let flags = if on {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING
+                };
+                let _ = AppendMenuW(menu, flags, id, PCWSTR(label.as_ptr()));
+            }
             Self::add_themes(menu, t);
             let _ = AppendMenuW(
                 menu,
@@ -346,6 +358,7 @@ impl Tray {
         match chosen {
             MENU_TOGGLE => Some(Command::Toggle),
             MENU_FRAMING => Some(Command::Framing(!framing)),
+            MENU_BLUR => Some(Command::Blur(!blur)),
             MENU_RESET => Some(Command::ResetPairing),
             MENU_UPDATE if update_enabled => Some(Command::Update),
             MENU_QUIT => Some(Command::Quit),
@@ -368,7 +381,7 @@ impl Tray {
         lparam: LPARAM,
     ) -> LRESULT {
         // Clone what is needed and release the borrow: the menu's modal loop calls back in here.
-        let Some((sender, data, taskbar_created, lang, framing, update_label, update_enabled)) =
+        let Some((sender, data, taskbar_created, lang, switches, update_label, update_enabled)) =
             STATE.with_borrow(|s| {
                 s.as_ref().map(|s| {
                     (
@@ -376,7 +389,7 @@ impl Tray {
                         s.data,
                         s.taskbar_created,
                         s.lang,
-                        s.framing,
+                        (s.framing, s.blur),
                         s.update_label.clone(),
                         s.update_enabled,
                     )
@@ -390,7 +403,7 @@ impl Tray {
                 let command = match lparam.0 as u32 {
                     WM_LBUTTONUP => Some(Command::Toggle),
                     WM_RBUTTONUP | WM_CONTEXTMENU => unsafe {
-                        Self::menu(hwnd, lang, framing, &update_label, update_enabled)
+                        Self::menu(hwnd, lang, switches, &update_label, update_enabled)
                     },
                     _ => None,
                 };

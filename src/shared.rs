@@ -3,8 +3,9 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::background::Trouble;
 use crate::cameras::{Direct, Lens};
 use crate::update::{UpdateState, Version};
 
@@ -41,6 +42,18 @@ pub enum NoCamera {
     SecureBoot,
     /// The camera is there but did not open, usually because another program writes to it.
     Busy,
+}
+
+/// Where the eyelid is. Only `Open` lets others see the picture: in the other two the virtual camera
+/// gets the cover.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Lid {
+    /// "A…": nobody sees the picture, not even this window. The phone calls it paused.
+    Shut,
+    /// "A ku…": only this window shows the picture.
+    Peek,
+    /// "A kuku!": everybody sees it.
+    Open,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -248,6 +261,36 @@ impl ActiveLink {
     }
 }
 
+/// Whether the phone page is out of sight: a locked phone, another app or tab. Its camera stops then,
+/// and nobody who locked the phone expects to be on air again just because it is unlocked.
+#[derive(Default)]
+struct Away {
+    hidden: bool,
+    back: Option<Instant>,
+}
+
+impl Away {
+    /// The camera may start again a little after the page is back.
+    const TAIL: Duration = Duration::from_secs(3);
+
+    fn set(&mut self, on: bool) {
+        if self.hidden && !on {
+            self.back = Some(Instant::now());
+        }
+        self.hidden = on;
+    }
+
+    fn counts(&self) -> bool {
+        self.hidden || self.back.is_some_and(|t| t.elapsed() < Self::TAIL)
+    }
+
+    /// Whether a change of camera may keep the lid open through a pause. The phone may tell of a
+    /// change from before the lock only after it, so while the page is out of sight none does.
+    fn excuses(&self, change: Instant) -> bool {
+        !self.hidden && self.back.is_none_or(|t| change > t)
+    }
+}
+
 struct State {
     wifi: Option<PageLink>,
     iphone: Option<PageLink>,
@@ -263,8 +306,22 @@ struct State {
     fast_wanted: bool,
     fast: Fast,
     fps: u32,
+    picture_at: Option<Instant>,
     mic: bool,
-    paused: bool,
+    lid: Lid,
+    /// Akuku runs with its window, so a lost picture comes back covered.
+    window: bool,
+    /// Whether the window needs the picture although the lid is shut, because the lid is moving.
+    lid_moving: bool,
+    /// How many times something else than the window asked for the cover.
+    covers: u32,
+    /// The picture stands still, so others see the cover until it moves again.
+    stalled: bool,
+    /// When somebody last asked for another lens, size or frame rate, which restarts the camera.
+    camera_change: Option<Instant>,
+    /// The phone page came or went while the USB camera streamed.
+    page_changed: bool,
+    away: Away,
     size: (u32, u32),
     base_size: (u32, u32),
     size_busy: bool,
@@ -279,6 +336,49 @@ struct State {
     shutting_down: bool,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     relaunch: Option<PathBuf>,
+}
+
+impl State {
+    fn move_lid(&mut self, lid: Lid) {
+        self.lid = lid;
+        if lid == Lid::Open {
+            // Somebody uncovered the picture after the phone came back.
+            self.away.back = None;
+        }
+    }
+
+    /// A lost phone must not come back on air by itself, so an open lid shuts. Without the window
+    /// only the phone could open it again, so there it stays as the phone left it.
+    fn lose_picture(&mut self) {
+        if !self.window {
+            return;
+        }
+        self.covers += 1;
+        if self.lid == Lid::Open {
+            self.lid = Lid::Shut;
+        }
+    }
+
+    /// The phone page came or went. The USB camera streams without the page, so its picture is not
+    /// lost with it. The next page may be another phone, so its own picture starts covered.
+    fn change_page(&mut self) {
+        self.controls.clear();
+        self.commands.clear();
+        if self.fast == Fast::On {
+            self.page_changed = true;
+        } else {
+            self.away = Away::default();
+            self.lose_picture();
+        }
+    }
+
+    fn set_size(&mut self, size: (u32, u32)) {
+        self.size = size;
+        self.size_refused = false;
+        if size != crate::setup::UHD {
+            self.base_size = size;
+        }
+    }
 }
 
 impl Default for State {
@@ -298,8 +398,16 @@ impl Default for State {
             fast_wanted: false,
             fast: Fast::Off,
             fps: 0,
+            picture_at: None,
             mic: false,
-            paused: false,
+            lid: Lid::Open,
+            window: false,
+            lid_moving: false,
+            covers: 0,
+            stalled: false,
+            camera_change: None,
+            page_changed: false,
+            away: Away::default(),
             size: (1280, 720),
             base_size: (1280, 720),
             size_busy: false,
@@ -327,6 +435,8 @@ pub struct Shared {
     state: Mutex<State>,
     state_dir: OnceLock<PathBuf>,
     framing: AtomicBool,
+    blur: AtomicBool,
+    blur_trouble: Mutex<Option<Trouble>>,
     pub tag: crate::nametag::Tag,
 }
 
@@ -341,6 +451,8 @@ impl Shared {
             wake: Condvar::new(),
             need_key: AtomicBool::new(false),
             framing: AtomicBool::new(false),
+            blur: AtomicBool::new(false),
+            blur_trouble: Mutex::new(None),
             frame: Mutex::new(None),
             state: Mutex::new(State {
                 wifi,
@@ -366,16 +478,10 @@ impl Shared {
             pairing.generation += 1;
         }
         self.want_fast(false);
-        let was_paused = {
-            let mut s = self.state.lock().unwrap();
-            s.active.clear();
-            s.controls.clear();
-            s.commands.clear();
-            std::mem::replace(&mut s.paused, false)
-        };
-        if was_paused {
-            self.push(Packet::Reset);
-        }
+        let mut s = self.state.lock().unwrap();
+        s.active.clear();
+        s.change_page();
+        s.lose_picture();
     }
 
     pub fn wifi_url(&self) -> Option<String> {
@@ -403,8 +509,11 @@ impl Shared {
 
     pub fn connect(&self, link: Link) -> u64 {
         let mut s = self.state.lock().unwrap();
-        s.controls.clear();
-        s.commands.clear();
+        // A phone can come back before its old session ended.
+        s.change_page();
+        // Nobody knows what the phone did while it had no page.
+        s.away.hidden |= s.fast == Fast::On && s.active.link == Link::None;
+        s.away.set(false);
         s.active.connect(link)
     }
 
@@ -413,23 +522,9 @@ impl Shared {
     }
 
     pub fn disconnect(&self, id: u64) {
-        let was_paused = {
-            let mut s = self.state.lock().unwrap();
-            if s.active.disconnect(id) {
-                s.controls.clear();
-                s.commands.clear();
-                let was = s.paused;
-                if was {
-                    s.fast_wanted = false;
-                }
-                s.paused = false;
-                was
-            } else {
-                false
-            }
-        };
-        if was_paused {
-            self.push(Packet::Reset);
+        let mut s = self.state.lock().unwrap();
+        if s.active.disconnect(id) {
+            s.change_page();
         }
     }
 
@@ -532,7 +627,14 @@ impl Shared {
     }
 
     pub fn set_fast(&self, state: Fast) {
-        self.state.lock().unwrap().fast = state;
+        let mut s = self.state.lock().unwrap();
+        // The page sends its own picture from here on.
+        if !matches!(state, Fast::On | Fast::Starting)
+            && (std::mem::take(&mut s.page_changed) || s.away.hidden)
+        {
+            s.lose_picture();
+        }
+        s.fast = state;
     }
 
     pub fn fast(&self) -> Fast {
@@ -689,6 +791,15 @@ impl Shared {
         self.state.lock().unwrap().fps
     }
 
+    /// When the last picture went out to the window and the virtual camera.
+    pub fn set_picture_at(&self, at: Instant) {
+        self.state.lock().unwrap().picture_at = Some(at);
+    }
+
+    pub fn picture_at(&self) -> Option<Instant> {
+        self.state.lock().unwrap().picture_at
+    }
+
     pub fn set_mic(&self, on: bool) {
         let mut s = self.state.lock().unwrap();
         if s.mic != on {
@@ -734,6 +845,28 @@ impl Shared {
         self.framing.load(Ordering::Relaxed)
     }
 
+    /// Turns the background blur on or off and keeps the choice for the next start.
+    pub fn set_blur(&self, on: bool) {
+        if self.blur.swap(on, Ordering::Relaxed) != on
+            && let Some(dir) = self.state_dir.get()
+        {
+            crate::setup::write_blur(dir, on);
+        }
+    }
+
+    pub fn blur(&self) -> bool {
+        self.blur.load(Ordering::Relaxed)
+    }
+
+    /// Why the blur does not work as it should now, for the window.
+    pub fn set_blur_trouble(&self, trouble: Option<Trouble>) {
+        *self.blur_trouble.lock().unwrap() = trouble;
+    }
+
+    pub fn blur_trouble(&self) -> Option<Trouble> {
+        *self.blur_trouble.lock().unwrap()
+    }
+
     pub fn orient(&self) -> Orientation {
         self.state.lock().unwrap().orient
     }
@@ -753,6 +886,7 @@ impl Shared {
     pub fn start_direct(&self, direct: Direct) {
         let mut s = self.state.lock().unwrap();
         s.direct = Some(direct);
+        s.camera_change = Some(Instant::now());
         s.generation += 1;
         if !matches!(s.fast, Fast::On) {
             s.fast = Fast::Starting;
@@ -765,12 +899,16 @@ impl Shared {
     }
 
     pub fn set_size(&self, size: (u32, u32)) {
+        self.state.lock().unwrap().set_size(size);
+    }
+
+    /// A size somebody chose. The phone's camera restarts for it, which is no loss of the picture.
+    pub fn choose_size(&self, size: (u32, u32)) {
         let mut s = self.state.lock().unwrap();
-        s.size = size;
-        s.size_refused = false;
-        if size != crate::setup::UHD {
-            s.base_size = size;
+        if s.size != size {
+            s.camera_change = Some(Instant::now());
         }
+        s.set_size(size);
     }
 
     pub fn base_size(&self) -> (u32, u32) {
@@ -819,14 +957,139 @@ impl Shared {
         self.state.lock().unwrap().mic
     }
 
-    /// Whether the phone's picture is hidden behind the cover while it keeps streaming. Nothing
-    /// restarts: the phone goes on sending and the computer goes on decoding.
-    pub fn set_paused(&self, on: bool) {
-        self.state.lock().unwrap().paused = on;
+    /// The phone moves the lid, which showed `seen` there. Nothing restarts: the phone goes on sending
+    /// and the computer goes on decoding. Only the page that is still connected may ask, so the last
+    /// word of the one before does not uncover the next.
+    pub fn phone_lid(&self, id: u64, to: Lid, seen: Lid) {
+        let mut s = self.state.lock().unwrap();
+        // Somebody covered the picture and the phone had not heard of it yet: it may not undo that.
+        if !s.active.is_active(id) || (to > s.lid && s.lid < seen) {
+            return;
+        }
+        s.covers += u32::from(to != Lid::Open);
+        s.move_lid(to);
     }
 
+    /// Whether the lid gives others the cover instead of the picture.
     pub fn paused(&self) -> bool {
-        self.state.lock().unwrap().paused
+        self.lid() != Lid::Open
+    }
+
+    pub fn lid(&self) -> Lid {
+        self.state.lock().unwrap().lid
+    }
+
+    pub fn set_lid(&self, lid: Lid) {
+        self.state.lock().unwrap().move_lid(lid);
+    }
+
+    pub fn covers(&self) -> u32 {
+        self.state.lock().unwrap().covers
+    }
+
+    /// The hand lets the lid go, which it took when `covers` was this. If somebody locked the phone
+    /// meanwhile, the hand may only cover.
+    pub fn let_go_lid(&self, to: Lid, covers: u32) {
+        let mut s = self.state.lock().unwrap();
+        let to = if s.covers == covers {
+            to
+        } else {
+            to.min(s.lid)
+        };
+        s.move_lid(to);
+    }
+
+    /// With the window, the person decides in it when others see the first picture.
+    pub fn start_covered(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.window = true;
+        s.lid = Lid::Peek;
+    }
+
+    /// The stream stopped, with or without the end of the session. The pause while the phone changes
+    /// to the lens, size or frame rate somebody just asked for is not a loss: then this returns true,
+    /// and the caller asks again until the picture is back, because a pause that lasts is one.
+    pub fn lose_picture(&self) -> bool {
+        const RESTART: Duration = Duration::from_secs(8);
+        let mut s = self.state.lock().unwrap();
+        let restarts = s.active.link != Link::None
+            && s.camera_change
+                .is_some_and(|t| t.elapsed() < RESTART && s.away.excuses(t));
+        if !restarts {
+            s.lose_picture();
+        }
+        restarts
+    }
+
+    /// The phone page went out of sight or came back. The USB camera streams on without the page, so
+    /// only a pause of its picture counts, see `is_away`.
+    pub fn set_away(&self, id: u64, on: bool) {
+        let mut s = self.state.lock().unwrap();
+        if s.active.is_active(id) {
+            s.away.set(on);
+            if on && s.fast != Fast::On {
+                s.lose_picture();
+            }
+        }
+    }
+
+    /// Somebody locked the phone. That is a loss even while the picture still comes.
+    pub fn phone_locked(&self) {
+        self.state.lock().unwrap().lose_picture();
+    }
+
+    /// Whether nobody looks at the phone page, or did not a moment ago. A pause of the picture is a
+    /// loss then, however short.
+    pub fn is_away(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.active.link == Link::None || s.away.counts()
+    }
+
+    pub fn change_camera(&self) {
+        self.state.lock().unwrap().camera_change = Some(Instant::now());
+    }
+
+    /// A picture goes out. Unless the old camera may still have sent it, the change is over and the
+    /// next pause is a loss again.
+    pub fn camera_settled(&self) {
+        const OLD_PICTURES: Duration = Duration::from_secs(1);
+        let mut s = self.state.lock().unwrap();
+        s.camera_change = s.camera_change.filter(|t| t.elapsed() < OLD_PICTURES);
+    }
+
+    #[cfg(test)]
+    pub fn camera_changed_ago(&self, ago: Duration) {
+        self.state.lock().unwrap().camera_change = Instant::now().checked_sub(ago);
+    }
+
+    /// Whether others get the cover, for either reason.
+    pub fn covered(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.lid != Lid::Open || s.stalled
+    }
+
+    pub fn set_stalled(&self, on: bool) {
+        self.state.lock().unwrap().stalled = on;
+    }
+
+    pub fn stalled(&self) -> bool {
+        self.state.lock().unwrap().stalled
+    }
+
+    /// The lid and whether the picture stands still, both of the same moment.
+    pub fn lid_and_stall(&self) -> (Lid, bool) {
+        let s = self.state.lock().unwrap();
+        (s.lid, s.stalled)
+    }
+
+    pub fn set_lid_moving(&self, on: bool) {
+        self.state.lock().unwrap().lid_moving = on;
+    }
+
+    /// Whether the window shows any of the picture, so a shut lid costs no scaling.
+    pub fn lid_shows_picture(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.lid != Lid::Shut || s.lid_moving
     }
 }
 
@@ -884,34 +1147,176 @@ mod tests {
     }
 
     #[test]
-    fn disconnect_and_reset_clear_pause() {
+    fn no_session_starts_on_air() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        let first = shared.connect(Link::Wifi);
+        assert_eq!(shared.lid(), Lid::Peek);
+        assert!(
+            shared.paused(),
+            "the phone must hear that others see the cover"
+        );
+        shared.phone_lid(first, Lid::Open, Lid::Shut);
+        assert_eq!(shared.lid(), Lid::Open, "Resume on the phone is a choice");
+
+        // The phone comes back before its old session is dropped.
+        let second = shared.connect(Link::Wifi);
+        shared.phone_lid(first, Lid::Open, Lid::Shut);
+        assert_eq!(shared.lid(), Lid::Shut);
+        shared.set_lid(Lid::Open);
+        shared.disconnect(first);
+        assert_eq!(shared.lid(), Lid::Open, "only the active session counts");
+        shared.disconnect(second);
+        assert_eq!(shared.lid(), Lid::Shut);
+
+        let third = shared.connect(Link::Wifi);
+        shared.set_lid(Lid::Open);
+        shared.replace_token("new".into());
+        assert_eq!(shared.lid(), Lid::Shut);
+        shared.disconnect(third);
+    }
+
+    #[test]
+    fn only_a_lost_picture_shuts_the_lid() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        shared.lose_picture();
+        assert_eq!(shared.lid(), Lid::Peek, "others see the cover anyway");
+        let page = shared.connect(Link::Usb);
+        shared.set_lid(Lid::Open);
+        shared.lose_picture();
+        assert_eq!(shared.lid(), Lid::Shut);
+
+        // A camera that restarts with the settings somebody chose is not lost.
+        shared.set_lid(Lid::Open);
+        shared.change_camera();
+        assert!(shared.lose_picture());
+        assert_eq!(shared.lid(), Lid::Open);
+        // One that stays away is.
+        shared.camera_changed_ago(Duration::from_secs(9));
+        assert!(!shared.lose_picture());
+        assert_eq!(shared.lid(), Lid::Shut);
+        // Only another size restarts the camera.
+        shared.set_lid(Lid::Open);
+        shared.choose_size(shared.size());
+        assert!(!shared.lose_picture());
+        shared.set_lid(Lid::Open);
+        shared.choose_size((640, 360));
+        assert!(shared.lose_picture());
+        // Nobody chose the size that a USB camera leaves behind when its cable goes.
+        shared.camera_changed_ago(Duration::from_secs(2));
+        shared.camera_settled();
+        shared.set_size((1920, 1080));
+        assert!(!shared.lose_picture());
+        shared.set_lid(Lid::Open);
+
+        // The USB camera streams on without the phone page.
+        shared.set_fast(Fast::On);
+        shared.disconnect(page);
+        shared.connect(Link::Usb);
+        assert_eq!(shared.lid(), Lid::Open);
+        shared.replace_token("new".into());
+        assert_eq!(shared.lid(), Lid::Shut, "a new pairing never starts on air");
+    }
+
+    #[test]
+    fn a_page_out_of_sight_shuts_the_lid_unless_the_usb_camera_streams() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        let old = shared.connect(Link::Usb);
+        let page = shared.connect(Link::Usb);
+        shared.set_lid(Lid::Open);
+        shared.set_away(old, true);
+        assert_eq!(shared.lid(), Lid::Open, "only the active page counts");
+        assert!(!shared.is_away());
+        shared.change_camera();
+        shared.set_away(page, true);
+        assert_eq!(shared.lid(), Lid::Shut, "its camera stops now");
+        shared.set_away(page, false);
+        assert_eq!(shared.lid(), Lid::Shut);
+        assert!(shared.is_away(), "its camera needs a moment");
+        shared.set_lid(Lid::Open);
+        assert!(!shared.is_away(), "somebody uncovered it");
+
+        shared.set_fast(Fast::On);
+        shared.set_lid(Lid::Open);
+        shared.set_away(page, true);
+        assert_eq!(shared.lid(), Lid::Open, "the USB camera streams on");
+        shared.set_fast(Fast::Off);
+        assert_eq!(shared.lid(), Lid::Shut, "the page is still out of sight");
+        shared.connect(Link::Usb);
+        assert!(!shared.is_away());
+
+        // A lens that somebody chose just before the lock reaches the phone only after it.
+        let page = shared.connect(Link::Usb);
+        shared.set_fast(Fast::On);
+        shared.set_lid(Lid::Open);
+        shared.connect(Link::Usb);
+        assert!(!shared.is_away(), "both pages were in sight");
+        shared.disconnect(page);
+        assert!(!shared.is_away());
+        shared.replace_token("new".into());
+        assert!(shared.is_away(), "no page at all");
+    }
+
+    #[test]
+    fn a_page_that_comes_during_the_usb_camera_starts_covered_after_it() {
+        for end in [Fast::Off, Fast::Failed("unplugged".into())] {
+            let shared = Shared::new("tok".into(), None);
+            shared.start_covered();
+            shared.connect(Link::Usb);
+            shared.set_fast(Fast::On);
+            shared.set_lid(Lid::Open);
+            shared.connect(Link::Wifi);
+            // Another lens of the USB camera.
+            shared.set_fast(Fast::Starting);
+            shared.set_fast(Fast::On);
+            assert_eq!(shared.lid(), Lid::Open, "the USB camera streams on");
+            shared.set_fast(end);
+            assert_eq!(shared.lid(), Lid::Shut, "nobody uncovered this phone");
+
+            // The page that was there all along goes on with its own camera.
+            shared.set_fast(Fast::On);
+            shared.set_lid(Lid::Open);
+            shared.set_fast(Fast::Off);
+            assert_eq!(shared.lid(), Lid::Open);
+        }
+    }
+
+    #[test]
+    fn a_hand_on_the_lid_does_not_undo_a_lock() {
+        let shared = Shared::new("tok".into(), None);
+        shared.start_covered();
+        let page = shared.connect(Link::Usb);
+        // What happens while the hand holds the lid, and where it may leave it at most.
+        let let_go = |during: &dyn Fn(), to| {
+            shared.set_lid(Lid::Open);
+            let covers = shared.covers();
+            shared.set_lid(Lid::Peek);
+            during();
+            shared.let_go_lid(to, covers);
+            shared.lid()
+        };
+        let locked = || shared.phone_locked();
+        assert_eq!(let_go(&|| {}, Lid::Open), Lid::Open);
+        assert_eq!(let_go(&locked, Lid::Open), Lid::Peek);
+        assert_eq!(let_go(&locked, Lid::Shut), Lid::Shut);
+        let paused = || shared.phone_lid(page, Lid::Shut, Lid::Shut);
+        assert_eq!(let_go(&paused, Lid::Open), Lid::Shut, "paused on the phone");
+    }
+
+    #[test]
+    fn without_the_window_the_phone_alone_covers_the_picture() {
         let shared = Shared::new("tok".into(), None);
         let first = shared.connect(Link::Wifi);
-        shared.set_paused(true);
-        let second = shared.connect(Link::Wifi);
-
-        // Dropping a replaced session must not unpause the active one.
+        assert!(!shared.paused());
         shared.disconnect(first);
-        assert!(shared.paused());
-
-        // Dropping the active session clears pause, stops USB fast mode and flushes queued frames
-        // so paused video cannot leak after disconnect.
-        shared.want_fast(true);
-        shared.push(Packet::Jpeg(vec![1, 2, 3]));
+        assert!(!shared.paused(), "nobody at the computer could open it");
+        let second = shared.connect(Link::Wifi);
+        shared.phone_lid(second, Lid::Shut, Lid::Shut);
         shared.disconnect(second);
-        assert!(!shared.paused());
-        assert!(!shared.fast_wanted());
-        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
-        assert!(shared.take(Duration::ZERO).is_none());
-
-        let _third = shared.connect(Link::Wifi);
-        shared.set_paused(true);
-        shared.push(Packet::Jpeg(vec![4, 5, 6]));
-        shared.replace_token("new".into());
-        assert!(!shared.paused());
-        assert_eq!(shared.link(), Link::None);
-        assert!(matches!(shared.take(Duration::ZERO), Some(Packet::Reset)));
-        assert!(shared.take(Duration::ZERO).is_none());
+        shared.connect(Link::Wifi);
+        assert!(shared.paused(), "a paused phone does not come back on air");
     }
 
     #[test]

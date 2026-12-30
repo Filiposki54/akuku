@@ -67,11 +67,12 @@ $shot = {
 Start-Sleep 2
 & $shot 'test-windows-window.png'
 
-function Read-Page($port, $like) {
+# Evaluates a line of JavaScript in a page, by default its text.
+function Read-Page($port, $like, $js = 'document.body.innerText') {
   $t = (Invoke-RestMethod "http://127.0.0.1:$port/json") | Where-Object { $_.type -eq 'page' -and $_.url -like $like } | Select-Object -First 1
   $ws = New-Object Net.WebSockets.ClientWebSocket
   $ws.ConnectAsync([Uri]$t.webSocketDebuggerUrl,[Threading.CancellationToken]::None).Wait()
-  $m = '{"id":1,"method":"Runtime.evaluate","params":{"expression":"document.body.innerText","returnByValue":true}}'
+  $m = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json -Compress
   $ws.SendAsync([ArraySegment[byte]][Text.Encoding]::UTF8.GetBytes($m),'Text',$true,[Threading.CancellationToken]::None).Wait()
   $buf = New-Object byte[] 65536
   $r = $ws.ReceiveAsync([ArraySegment[byte]]$buf,[Threading.CancellationToken]::None).Result
@@ -92,19 +93,45 @@ if (Test-Path "$st\rtc-cert.der") {
   Start-Sleep 25
   Log "edge: $((Get-Item $edge).VersionInfo.ProductVersion)"
   try { $page = Read-Page 9333 '*akuku-test*' } catch { Log "page read failed: $_" }
-  Log "page: $($page -replace "`n",' | ')"
 
   Copy-Item (Join-Path $dir 'test-camera.html') "$work\camera.html"
   $cprof = Join-Path $env:TEMP 'akuku-edge-camera'
   Remove-Item $cprof -Recurse -Force -ErrorAction SilentlyContinue
   $c = Start-Process $edge -PassThru -ArgumentList "--user-data-dir=`"$cprof`"",'--no-first-run','--no-default-browser-check','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=9334','--window-position=560,0','--window-size=720,640',"`"$(([Uri]"$work\camera.html").AbsoluteUri)`""
-  $cam = ''
-  for ($n = 0; $n -lt 20 -and $cam -notmatch '^(done|error)'; $n++) {
-    Start-Sleep 2
-    try { $cam = Read-Page 9334 '*camera.html*' } catch {}
+  # What another app gets from each Akuku camera.
+  function Read-Camera {
+    $cam = ''
+    for ($n = 0; $n -lt 20 -and $cam -notmatch '^(done|error)'; $n++) {
+      Start-Sleep 2 # sleep-ok: polls the camera page until it says done, at most 20 times
+      try { $cam = Read-Page 9334 '*camera.html*' } catch {}
+    }
+    $cam
   }
+
+  # Akuku starts covered: the page must say so and other apps must get the cover, until Resume on the
+  # phone shows them the picture. A release before 0.9 has no cover at the start.
+  if ((Get-Content "$work\cam\index.html" -Raw) -match 'Others see the cover') {
+    $covered = $page -match 'Others see the cover'
+    Log "covered_start: $covered"
+    if (-not $covered) { $fail.Add('the phone page does not say that others see the cover') }
+    $cam = Read-Camera
+    Log "camera_app_covered: $($cam -replace "`n",' | ')"
+    if ($cam -notmatch 'cover=yes' -or $cam -match 'cover=(no|blank)') { $fail.Add('another app does not see the cover before Resume') }
+    try { Read-Page 9334 '*camera.html*' "document.getElementById('out').textContent = 'running'; location.reload()" | Out-Null } catch { Log "camera reload failed: $_" }
+  }
+  try {
+    if ($page -match 'Others see the cover') { Read-Page 9333 '*akuku-test*' "document.querySelector('#pause').click()" | Out-Null }
+    for ($n = 0; $n -lt 20 -and $page -notmatch 'Live on your computer'; $n++) {
+      Start-Sleep -Milliseconds 500 # sleep-ok: polls the phone page until it says live, at most 20 times
+      $page = Read-Page 9333 '*akuku-test*'
+    }
+  } catch { Log "resume failed: $_" }
+  Log "page: $($page -replace "`n",' | ')"
+
+  $cam = Read-Camera
   Log "camera_app: $($cam -replace "`n",' | ')"
   & $shot 'test-windows-camera.png'
+  if ($cam -match 'cover=(yes|blank)') { $fail.Add('another app still sees the cover after Resume') }
   $sd = { param($pattern) if ($cam -match "(?m)^${pattern}: \d+x\d+ .*sd=(?<sd>[\d.]+)") { [double]$Matches['sd'] } else { -1 } }
   if ((& $sd 'Akuku') -lt 8) { $fail.Add('the DirectShow Akuku camera shows no picture in a browser') }
   # Windows translates the suffix of the Media Foundation camera: "Akuku (Windows Virtual Camera)" in English.

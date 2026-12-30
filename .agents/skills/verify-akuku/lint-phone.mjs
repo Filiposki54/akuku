@@ -7,7 +7,9 @@
 import { readFileSync } from 'node:fs';
 import { Script } from 'node:vm';
 
-const BUDGET = 86 * 1024; // includes inline pl/es/ja translations (en lives in the HTML)
+// The text and code (with inline pl/es/ja) take 100 KiB, and the three fonts of the desktop window 26 KiB as
+// base64: the page is one file, so they cannot be loaded beside it. About 53 KB travel compressed.
+const BUDGET = 128 * 1024;
 const file = process.argv[2] ?? 'src/phone.html';
 const html = readFileSync(file, 'utf8');
 const errors = [];
