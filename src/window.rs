@@ -506,6 +506,8 @@ struct App {
     waiting: Option<Idle>,
     /// Whether somebody asked for the help. The picture ends it.
     help: bool,
+    /// What stood beside the code last time.
+    said: String,
     /// When the picture was lost, to say so before the code comes back.
     lost: Option<Instant>,
     had_picture: bool,
@@ -2131,6 +2133,7 @@ impl App {
             eyelid: Eyelid::new(),
             waiting: None,
             help: false,
+            said: String::new(),
             lost: None,
             had_picture: false,
             dark: false,
@@ -2539,6 +2542,9 @@ impl App {
             idle.fault = Some(Fault::new(reason, step));
             idle.status = t.status_check_setup;
         }
+        if idle.mood == Mood::Scan && self.qr.is_none() && self.iphone.is_none() {
+            idle.slogan = "";
+        }
         idle
     }
 
@@ -2831,7 +2837,12 @@ impl App {
         if frame.is_none() {
             self.panel_open = false;
             self.eyelid.pull = None;
-            self.waiting = Some(self.idle());
+            let mut idle = self.idle();
+            let says = idle.says();
+            self.help &= idle.mood == Mood::Scan && (says.is_empty() || says == self.said);
+            idle.help = self.help;
+            self.said = says;
+            self.waiting = Some(idle);
         } else {
             self.help = false;
             if !self.eyelid.leaves_idle() {
@@ -4493,6 +4504,17 @@ mod tests {
         assert!(!app.help_key(&h) && !app.help);
         app.modifiers = ModifiersState::empty();
         assert!(app.help_key(&h) && app.help_key(&escape) && !app.help);
+        // So does something new to say, which would not show under it in a small window.
+        paint(&mut app, 480, 360, false);
+        for usb in [UsbState::Unauthorized, UsbState::Ready] {
+            assert!(app.help_key(&h));
+            paint(&mut app, 480, 360, false);
+            assert!(app.help, "nothing new was said");
+            app.shared.set_usb(usb, None);
+            paint(&mut app, 480, 360, false);
+            assert!(!app.help, "{usb:?} is something to do");
+        }
+        app.shared.set_usb(UsbState::Absent, None);
         // The picture ends it, and then the keys belong to the picture.
         assert!(app.help_key(&h));
         app.shared.connect(Link::Wifi);

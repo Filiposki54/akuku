@@ -248,7 +248,9 @@ f11-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(N
 header-button-missing ;; cargo:header_buttons_open_mini_full_screen_and_panel ;; src/window/eyelid.rs: (CameraAction::Mini, Glyph::Mini), ==> (CameraAction::Fullscreen, Glyph::Mini),
 mods-ignored ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: if Self::plain_letter(mods) && c.eq_ignore_ascii_case("f") ==> if c.eq_ignore_ascii_case("f")
 help-stays-open ;; cargo:help_opens_with_a_key_or_a_click_and_ends_with_the_picture ;; src/window.rs: self.help = false; ==> self.help = self.help;
-steps-always-shown ;; cargo:the_code_stands_alone_until_somebody_asks_for_help ;; src/window/idle.rs: let more = help > 0.0; ==> let more = help >= 0.0;
+steps-always-shown ;; cargo:the_code_stands_alone_until_somebody_asks_for_help ;; src/window/idle.rs: let more = help > 0.0; ==> let (more, help) = (true, 1.0);
+help-hides-news ;; cargo:help_opens_with_a_key_or_a_click_and_ends_with_the_picture ;; src/window.rs: self.help &= idle.mood == Mood::Scan ==> self.help &= true || idle.mood == Mood::Scan
+no-code-no-cable ;; cargo:the_code_stands_alone_until_somebody_asks_for_help ;; src/window/idle.rs: if self.other && !code { ==> if false && !code {
 escape-enters ;; cargo:f_and_f11_toggle_full_screen ;; src/window.rs: Key::Named(NamedKey::Escape) if fullscreen => Some(false), ==> Key::Named(NamedKey::Escape) => Some(!fullscreen),
 quality-ignores-camera-in-use ;; cargo:a_camera_in_use_keeps_its_quality_and_the_phone_camera_running ;; src/shared.rs: let refused = s.camera_in_use && s.size != size; ==> let refused = false;
 no-cable-update ;; cargo:iphone_cable_offers_4k_and_wifi_does_not ;; src/server.rs: out.push(format!("cable:{}", cable as u8)); ==> let _ = cable;
@@ -334,7 +336,7 @@ quick-change-never-ends ;; cargo:a_quick_change_of_camera_does_not_excuse_a_late
 old-picture-ends-change ;; cargo:a_quick_change_of_camera_does_not_excuse_a_later_loss ;; src/shared.rs: s.camera_change = s.camera_change.filter(|t| t.elapsed() < OLD_PICTURES); ==> s.camera_change = None;
 next-phone-on-air ;; cargo:a_page_that_comes_during_the_usb_camera_starts_covered_after_it ;; src/shared.rs: self.page_changed = true; ==> ;
 live-before-picture ;; cargo:only_a_new_picture_takes_the_place_of_the_cover ;; src/output.rs: && last.is_some() && !fresh; ==> && false;
-stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let stalled = shared.stalled(); ==> let stalled = false;
+stall-reads-live ;; cargo:pause_text_reaches_the_computer_and_is_echoed ;; src/server.rs: let (lid, stalled) = shared.lid_and_stall(); ==> let (lid, stalled) = (shared.lid(), false);
 hand-undoes-lock ;; cargo:a_hand_on_the_lid_does_not_undo_a_lock ;; src/shared.rs: let to = if s.covers == covers { ==> let to = if s.covers >= covers {
 old-page-uncovers ;; cargo:no_session_starts_on_air ;; src/shared.rs: !s.active.is_active(id) || (to > s.lid ==> (to > s.lid
 click-undoes-lock ;; cargo:a_click_on_the_pill_begins_and_ends_there ;; src/window.rs: self.shared.let_go_lid(to, pull.covers); ==> self.shared.set_lid(to);

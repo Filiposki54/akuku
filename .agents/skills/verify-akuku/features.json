@@ -59,7 +59,7 @@
      "checks": ["cargo/src/iphone.rs::only_hotspot_clients_count", "cargo/src/server.rs::iphone_cable_offers_4k_and_wifi_does_not"]},
     {"id": "window.idle", "what": "The start screen shows the QR code and one line about USB; what the app needs from the person, or what broke, shows beside it at once",
      "checks": ["cargo/src/window.rs::idle_screens_draw_the_code_at_every_size", "cargo/src/window/idle.rs::the_code_stands_alone_until_somebody_asks_for_help", "cargo/src/window.rs::app_icon_is_64_square_rgba_with_transparent_corners"]},
-    {"id": "window.help", "what": "The Help button on the start screen, or H, ? or F1, shows the steps, the USB and iPhone hints and the camera's name; the same again or Escape hides them, and so does the picture",
+    {"id": "window.help", "what": "The Help button on the start screen, or H, ? or F1, shows the steps, the USB and iPhone hints and the camera's name; the same again or Escape hides them, and so do the picture and anything new to say",
      "checks": ["cargo/src/window.rs::help_opens_with_a_key_or_a_click_and_ends_with_the_picture", "cargo/src/window/idle.rs::the_code_stands_alone_until_somebody_asks_for_help"]},
     {"id": "window.live", "what": "The window shows the phone's picture whole, or filling the window when that costs only a sliver of its edges, with its size and frame rate; a lost picture says so",
      "checks": ["cargo/src/window/eyelid.rs::peeking_shows_the_picture_to_its_very_edges", "cargo/src/window.rs::a_lost_picture_says_so_before_the_code_comes_back", "cargo/src/window.rs::reads_the_resolution_from_the_camera_text", "cargo/src/output.rs::fit_rect_handles_exact_letterbox_pillarbox_and_extreme_aspect"]},

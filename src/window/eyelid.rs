@@ -2020,11 +2020,12 @@ impl Eyelid {
         let icon = 15.0 * s;
         let name = self.text(Face::Bold, size, &now.theme.name);
         let long = name.w as f32 + icon + 28.0 * s;
+        let shape = Shape::of(stage);
         // Beside the open camera panel only the symbol fits. Without a picture the name waits for the
-        // mouse, and in a small window it would run into the code.
+        // mouse, and a long one would run into the code or the help.
         let named = match live {
             Some(_) => stage.fades(|w| w >= 740.0 * s),
-            None if Shape::of(stage) == Shape::Side && long > 0.24 * stage.w => 0.0,
+            None if long > stage.w * if shape == Shape::Side { 0.24 } else { 0.4 } => 0.0,
             None => self.theme_name,
         };
         let width = mix(side, long, named);
@@ -2077,7 +2078,7 @@ impl Eyelid {
             let label = self.text(Face::Bold, size, now.text.help);
             let long = label.w as f32 + 24.0 * s;
             // Beside a message in a small window the code stands at the left.
-            let x = if Shape::of(stage) == Shape::Side && !idle.alone() {
+            let x = if shape == Shape::Side && !idle.alone() {
                 right - long
             } else {
                 14.0 * s

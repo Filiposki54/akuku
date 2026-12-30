@@ -54,7 +54,7 @@ only when you uncover the picture. **Space** covers you at once, and from a shut
 to show you. The phone shows the same lid:
 pull the picture down to cover yourself and up to show yourself, or tap Pause and Resume.
 The lid does not mute the microphone.
-With `--no-window` nothing starts covered, a lost connection comes back as you left it, and a lock covers only
+With `--no-window` the lid starts open, a lost connection comes back as you left it, and a lock covers only
 the phone browser's camera, not one that streams over USB without the browser (60 fps, 4K, more lenses).
 
 **Blur** beside the picture hides what is behind you, for others and in the preview. Everything happens on

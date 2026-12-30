@@ -626,10 +626,9 @@ impl Session {
         // "only you see this", and an older page ignores it. The one that keeps the page from calling an
         // open lid shut goes first. Both go before `fps:`, which tells the page that this computer has
         // said all it knows.
-        // The stall is read before the lid: a loss shuts the lid first and ends the stall then, so a page
-        // never hears that the stall is over while the shut lid is not said yet.
-        let stalled = shared.stalled();
-        let lid = shared.lid();
+        // Both are of one moment, so a page never hears of an open lid without the stall that covers it, or
+        // that the stall is over without the lid that the loss shut.
+        let (lid, stalled) = shared.lid_and_stall();
         let peek = lid == Lid::Peek;
         let paused = lid != Lid::Open;
         let mut lids = Vec::new();

@@ -1076,6 +1076,12 @@ impl Shared {
         self.state.lock().unwrap().stalled
     }
 
+    /// The lid and whether the picture stands still, both of the same moment.
+    pub fn lid_and_stall(&self) -> (Lid, bool) {
+        let s = self.state.lock().unwrap();
+        (s.lid, s.stalled)
+    }
+
     pub fn set_lid_moving(&self, on: bool) {
         self.state.lock().unwrap().lid_moving = on;
     }
