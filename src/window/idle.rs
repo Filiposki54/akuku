@@ -202,7 +202,7 @@ impl Idle {
     /// What the app says beside the code. Something new to say puts the help away.
     pub(super) fn says(&self) -> String {
         let mut says = self.title.clone();
-        let fault = self.fault.iter().map(|f| f.detail.as_str());
+        let fault = self.fault.iter().flat_map(|f| [f.headline, &f.detail]);
         says.extend(self.notes.iter().map(String::as_str).chain(fault));
         says
     }
@@ -299,7 +299,8 @@ impl Idle {
         column
     }
 
-    /// What broke and what to do about it, in one column. A window too small for both keeps what broke.
+    /// What broke and what to do about it, in one column. A window too small for both keeps what broke,
+    /// and one line about the cable if that is the only way in.
     /// Without a code the cable is the only way in, so it does not wait for the help.
     fn column(&self, s: f32, size: (f32, f32), colors: TextColors, code: bool) -> Board {
         let (width, room) = size;
@@ -310,6 +311,8 @@ impl Idle {
                 if self.other && !code {
                     parts.push(self.others(k, width, colors));
                 }
+            } else if !code {
+                parts.push(self.hint(k, width, (colors.title, 1.0)));
             }
             Self::stack(k, width, colors, parts)
         };
@@ -674,7 +677,7 @@ mod tests {
                     }
                     words
                 };
-                let lost = Idle {
+                let mut lost = Idle {
                     title: text.idle_connect_phone.into(),
                     other: true,
                     ..Idle::new(text)
@@ -684,6 +687,14 @@ mod tests {
                 for (_, hint) in text.other_paths() {
                     assert!(words.contains(&bare(hint)), "{hint} at {w}x{h}");
                 }
+                lost.fault = Some(Fault::new(
+                    text.no_system_camera_short,
+                    text.reinstall_restore_camera,
+                ));
+                let start = lost.start(&stage, &skin, None, 46.0, 0.0, 0.0);
+                let words = check(&start, false, "no code and no camera").to_lowercase();
+                let cable = bare(text.no_wifi_plug_in_usb).to_lowercase();
+                assert!(words.contains(&cable), "the cable at {w}x{h}: {words}");
                 for notice in [0.0, 1.0] {
                     let top = 46.0 + notice * if w >= 900.0 { 6.0 } else { 48.0 };
                     let start = idle.start(&stage, &skin, Some(&qr), top, notice, 0.0);

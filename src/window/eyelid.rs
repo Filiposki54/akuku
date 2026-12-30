@@ -2022,10 +2022,11 @@ impl Eyelid {
         let long = name.w as f32 + icon + 28.0 * s;
         let shape = Shape::of(stage);
         // Beside the open camera panel only the symbol fits. Without a picture the name waits for the
-        // mouse, and a long one would run into the code or the help.
+        // mouse, and a long one would run into the code, the help or the notice.
         let named = match live {
             Some(_) => stage.fades(|w| w >= 740.0 * s),
-            None if long > stage.w * if shape == Shape::Side { 0.24 } else { 0.4 } => 0.0,
+            None if long > (0.4 * stage.w).min(200.0 * s) => 0.0,
+            None if shape == Shape::Side && long > 0.24 * stage.w => 0.0,
             None => self.theme_name,
         };
         let width = mix(side, long, named);
